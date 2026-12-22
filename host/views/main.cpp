@@ -1,0 +1,162 @@
+// thuthi-browser (CEF Views edition): native Views UI + CEF browser views.
+// No Qt GUI dependency: Qt Core/Network only for local sockets and timers.
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QTimer>
+#include <filesystem>
+
+#include "app.h"
+#include "browser_tabs.h"
+#include "cdp_server.h"
+#include "control_server.h"
+#include "include/base/cef_compiler_specific.h"
+#include "include/cef_app.h"
+#include "include/cef_command_line.h"
+#include "views_window.h"
+
+#if defined(Q_OS_UNIX)
+#include <unistd.h>
+#endif
+#if defined(OS_WIN)
+#include <windows.h>
+#include <shellapi.h>
+#include <string>
+#include <vector>
+#endif
+#if defined(OS_MAC)
+#include "include/wrapper/cef_library_loader.h"
+#endif
+
+static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
+#if defined(OS_MAC)
+  CefScopedLibraryLoader library_loader;
+  if (!library_loader.LoadInMain()) {
+    return 1;
+  }
+#endif
+  QCoreApplication qt_app(argc, argv);
+  qt_app.setApplicationName("thuthi-browser");
+
+  QStringList initialUrls;
+  const QStringList args = QCoreApplication::arguments();
+  for (int i = 1; i < args.size(); ++i) {
+    if (args.at(i).startsWith("--open=")) {
+      const QStringList parts =
+          args.at(i).mid(7).split(',', Qt::SkipEmptyParts);
+      for (const QString& u : parts) {
+        initialUrls.append(u);
+      }
+    }
+  }
+
+  CefSettings settings;
+  settings.no_sandbox = true;
+  settings.windowless_rendering_enabled = false;
+  settings.external_message_pump = true;
+  settings.remote_debugging_port = 0;
+  settings.persist_session_cookies = true;
+  settings.log_severity = LOGSEVERITY_WARNING;
+
+  std::filesystem::path profile =
+      std::filesystem::current_path() / "profile-app";
+#if defined(OS_WIN)
+  CefString(&settings.root_cache_path).FromWString(profile.wstring());
+#else
+  CefString(&settings.root_cache_path).FromString(profile.string());
+#endif
+
+  CefRefPtr<BrowserApp> cef_app(new BrowserApp());
+  if (!CefInitialize(main_args, settings, cef_app.get(), nullptr)) {
+    return CefGetExitCode();
+  }
+
+  ControlServer control_server;
+  QString controlName = qEnvironmentVariable("CB_CONTROL_SOCKET");
+  if (controlName.isEmpty()) {
+#ifdef Q_OS_UNIX
+    controlName = QStringLiteral("thuthi-browser-control-%1").arg(getuid());
+#else
+    controlName = QStringLiteral("thuthi-browser-control");
+#endif
+  }
+  if (!control_server.start(controlName)) {
+    qWarning("control server failed to listen on %s", qPrintable(controlName));
+  } else {
+    qInfo("control socket: %s", qPrintable(control_server.serverName()));
+  }
+
+  CdpServer cdp_server;
+  QString cdpName = qEnvironmentVariable("CB_CDP_SOCKET");
+  if (cdpName.isEmpty()) {
+#ifdef Q_OS_UNIX
+    cdpName = QStringLiteral("thuthi-browser-cdp-%1").arg(getuid());
+#else
+    cdpName = QStringLiteral("thuthi-browser-cdp");
+#endif
+  }
+  if (!cdp_server.start(cdpName)) {
+    qWarning("cdp server failed to listen on %s", qPrintable(cdpName));
+  } else {
+    qInfo("cdp socket: %s", qPrintable(cdp_server.serverName()));
+  }
+
+  QTimer pump_timer;
+  QObject::connect(&pump_timer, &QTimer::timeout,
+                   []() { CefDoMessageLoopWork(); });
+  pump_timer.start(16);
+
+  int result = 0;
+  {
+    ViewsWindow* window = new ViewsWindow();
+    window->Create(initialUrls);
+    result = qt_app.exec();
+  }
+
+  pump_timer.stop();
+  CefDoMessageLoopWork();
+  CefShutdown();
+  return result;
+}
+
+#if defined(OS_WIN)
+NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
+                                         HINSTANCE hPrevInstance,
+                                         PWSTR lpCmdLine,
+                                         int nCmdShow) {
+  int argc = 0;
+  LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  std::vector<std::string> args;
+  std::vector<char*> argv;
+  if (wargv) {
+    for (int i = 0; i < argc; ++i) {
+      int len = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, nullptr, 0,
+                                    nullptr, nullptr);
+      std::string s(len > 0 ? len - 1 : 0, '\0');
+      if (len > 1) {
+        WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, s.data(), len, nullptr,
+                            nullptr);
+      }
+      args.push_back(s);
+    }
+    LocalFree(wargv);
+  }
+  for (std::string& a : args) argv.push_back(a.data());
+  argv.push_back(nullptr);
+  CefMainArgs main_args(hInstance);
+  int exit_code = CefExecuteProcess(main_args, nullptr, nullptr);
+  if (exit_code >= 0) {
+    return exit_code;
+  }
+  return RunApp(main_args, static_cast<int>(args.size()), argv.data());
+}
+#else
+NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
+  CefMainArgs main_args(argc, argv);
+  int exit_code = CefExecuteProcess(main_args, nullptr, nullptr);
+  if (exit_code >= 0) {
+    return exit_code;
+  }
+  return RunApp(main_args, argc, argv);
+}
+#endif

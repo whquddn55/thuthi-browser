@@ -1,0 +1,11 @@
+{
+  "name": "thuthi-browser",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Custom Chromium (CEF) browser with native agent sessions",
+  "dependencies": {
+    "playwright-core": "^1.66.1",
+    "ws": "^8.23.4"
+  }
+}

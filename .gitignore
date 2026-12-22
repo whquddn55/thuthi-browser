@@ -1,0 +1,6 @@
+build/
+third_party/cef/
+node_modules/
+profile-*/
+*.log
+.picker/

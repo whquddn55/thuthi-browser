@@ -1,0 +1,116 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build-${{ matrix.cef }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            cef: linux64
+            qt_host: linux
+            qt_arch: linux_gcc_64
+            cmake_args: ""
+            artifact: thuthi-browser-linux64
+          - os: windows-latest
+            cef: windows64
+            qt_host: windows
+            qt_arch: win64_msvc2022_64
+            cmake_args: ""
+            artifact: thuthi-browser-windows64
+          - os: macos-13
+            cef: macosx64
+            qt_host: mac
+            qt_arch: clang_64
+            cmake_args: "-DPROJECT_ARCH=x86_64 -DCMAKE_OSX_ARCHITECTURES=x86_64"
+            artifact: thuthi-browser-macos-x64
+          - os: macos-14
+            cef: macosarm64
+            qt_host: mac
+            qt_arch: clang_64
+            cmake_args: "-DPROJECT_ARCH=arm64 -DCMAKE_OSX_ARCHITECTURES=arm64"
+            artifact: thuthi-browser-macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt (Core/Network)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.0'
+          host: ${{ matrix.qt_host }}
+          target: desktop
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+
+      - name: Fetch CEF minimal distribution
+        shell: bash
+        run: ./scripts/fetch-cef.sh ${{ matrix.cef }}
+
+      - name: Configure (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" ${{ matrix.cmake_args }}
+
+      - name: Build (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: cmake --build build --target thuthi_browser_views --parallel
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cmake --build build --target thuthi_browser_views --config Release --parallel
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ./scripts/strip-runtime.sh || true
+          cd build/host/poc/Release
+          tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" \
+            thuthi_browser_views libcef.so chrome-sandbox \
+            chrome_100_percent.pak chrome_200_percent.pak resources.pak \
+            icudtl.dat v8_context_snapshot.bin libvk_swiftshader.so \
+            libvulkan.so.1 vk_swiftshader_icd.json locales
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/host/views/Release/* `
+            -DestinationPath thuthi-browser-windows64.zip
+
+      - name: Sign and package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          APP="build/host/views/Release/thuthi_browser_views.app"
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" \
+            "${{ matrix.artifact }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            thuthi-browser-*.tar.gz
+            thuthi-browser-*.zip
+          if-no-files-found: error
+          retention-days: 14
