@@ -19,19 +19,19 @@ jobs:
             qt_arch: linux_gcc_64
             cmake_args: ""
             artifact: thuthi-browser-linux64
-          - os: windows-latest
+          - os: windows-2022
             cef: windows64
             qt_host: windows
             qt_arch: win64_msvc2022_64
             cmake_args: ""
             artifact: thuthi-browser-windows64
-          - os: macos-13
+          - os: macos-15-intel
             cef: macosx64
             qt_host: mac
             qt_arch: clang_64
             cmake_args: "-DPROJECT_ARCH=x86_64 -DCMAKE_OSX_ARCHITECTURES=x86_64"
             artifact: thuthi-browser-macos-x64
-          - os: macos-14
+          - os: macos-15
             cef: macosarm64
             qt_host: mac
             qt_arch: clang_64
@@ -50,6 +50,17 @@ jobs:
           arch: ${{ matrix.qt_arch }}
           cache: true
 
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libx11-dev \
+            xvfb xdotool xfwm4 x11-utils dbus
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+
       - name: Fetch CEF minimal distribution
         shell: bash
         run: ./scripts/fetch-cef.sh ${{ matrix.cef }}
@@ -66,11 +77,18 @@ jobs:
         shell: bash
         run: cmake --build build --target thuthi_browser_views --parallel
 
+      - name: Drive the browser with mouse and keyboard (Linux)
+        if: runner.os == 'Linux'
+        env:
+          CB_DISABLE_GPU: "1"
+        run: python3 tests/ui_test.py --jobs 2
+
       - name: Configure (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF `
+          # Ninja would pick up MinGW here; CEF needs MSVC.
+          cmake -G "Visual Studio 17 2022" -A x64 -B build -DUSE_SANDBOX=OFF `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build (Windows)
@@ -82,10 +100,14 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          ./scripts/strip-runtime.sh || true
+          ./scripts/strip-runtime.sh
           cd build/host/poc/Release
+          # The binary looks for Qt next to itself (RPATH $ORIGIN).
+          cp -L "$QT_ROOT_DIR"/lib/libQt6{Core,Network}.so.6 .
+          cp -L "$QT_ROOT_DIR"/lib/libicu{data,i18n,uc}.so.[0-9]* . || true
           tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" \
             thuthi_browser_views libcef.so chrome-sandbox \
+            $(ls libQt6*.so.6 libicu*.so.* 2>/dev/null) \
             chrome_100_percent.pak chrome_200_percent.pak resources.pak \
             icudtl.dat v8_context_snapshot.bin libvk_swiftshader.so \
             libvulkan.so.1 vk_swiftshader_icd.json locales
@@ -94,6 +116,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations `
+            build/host/views/Release/thuthi_browser_views.exe
           Compress-Archive -Path build/host/views/Release/* `
             -DestinationPath thuthi-browser-windows64.zip
 
@@ -102,6 +126,7 @@ jobs:
         shell: bash
         run: |
           APP="build/host/views/Release/thuthi_browser_views.app"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$APP"
           codesign --force --deep --sign - "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" \
             "${{ matrix.artifact }}.zip"

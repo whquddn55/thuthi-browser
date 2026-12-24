@@ -1,10 +1,26 @@
 // CEF macOS helper process entry point (see CEF cefsimple).
 #include "include/cef_app.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "thb_scheme.h"
 
 #if defined(CEF_USE_SANDBOX)
 #include "include/cef_sandbox_mac.h"
 #endif
+
+namespace {
+
+class HelperApp : public CefApp {
+ public:
+  void OnRegisterCustomSchemes(
+      CefRawPtr<CefSchemeRegistrar> registrar) override {
+    RegisterThbScheme(registrar);
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(HelperApp);
+};
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
 #if defined(CEF_USE_SANDBOX)
@@ -18,5 +34,5 @@ int main(int argc, char* argv[]) {
     return 1;
   }
   CefMainArgs main_args(argc, argv);
-  return CefExecuteProcess(main_args, nullptr, nullptr);
+  return CefExecuteProcess(main_args, new HelperApp(), nullptr);
 }

@@ -1,12 +1,17 @@
 #include "chrome_ui.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QUrl>
+#include <QTimer>
 #include <QUrlQuery>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -29,6 +34,8 @@ ChromeApiHandler g_api_handler;
 // Runs |fn| on the CEF UI thread and waits for it to finish. Scheme/resource
 // handlers execute on the IO thread while the tab model and CefWindow must be
 // touched on the UI thread (the Qt main thread in this app).
+// On timeout this returns false but |fn| still runs later, so |fn| must own
+// everything it uses: capture by value or shared_ptr, never by reference.
 bool RunOnUiThreadSync(const std::function<void()>& fn) {
   if (CefCurrentlyOn(TID_UI)) {
     fn();
@@ -60,6 +67,29 @@ bool RunOnUiThreadSync(const std::function<void()>& fn) {
                            [&task]() { return task->done; });
 }
 
+struct Asset {
+  const char* path;
+  const char* data;
+  size_t size;
+  const char* mime;
+};
+
+const Asset* FindAsset(const QString& path) {
+  using namespace thuthi_assets;
+  static const Asset kAssets[] = {
+      {"/chrome.html", kChromeHtml, kChromeHtmlSize, "text/html"},
+      {"/popup.html", kPopupHtml, kPopupHtmlSize, "text/html"},
+      {"/newtab.html", kNewTabHtml, kNewTabHtmlSize, "text/html"},
+      {"/settings.html", kSettingsHtml, kSettingsHtmlSize, "text/html"},
+      {"/error.html", kErrorHtml, kErrorHtmlSize, "text/html"},
+      {"/tokens.css", kTokensCss, kTokensCssSize, "text/css"},
+  };
+  for (const Asset& asset : kAssets) {
+    if (path == QLatin1String(asset.path)) return &asset;
+  }
+  return nullptr;
+}
+
 class ChromeResourceHandler : public CefResourceHandler {
  public:
   bool Open(CefRefPtr<CefRequest> request,
@@ -71,40 +101,30 @@ class ChromeResourceHandler : public CefResourceHandler {
     QUrl parsed(url);
     const QString path = parsed.path();
 
-    if (path == "/chrome.html" || path == "/") {
-      SetBody(std::string(thuthi_assets::kChromeHtml,
-                          thuthi_assets::kChromeHtmlSize),
-              "text/html");
-    } else if (path == "/newtab.html") {
-      SetBody(std::string(thuthi_assets::kNewTabHtml,
-                          thuthi_assets::kNewTabHtmlSize),
-              "text/html");
-    } else if (path == "/popup.html") {
-      SetBody(std::string(thuthi_assets::kPopupHtml,
-                          thuthi_assets::kPopupHtmlSize),
-              "text/html");
-    } else if (path == "/settings.html") {
-      SetBody(std::string(thuthi_assets::kSettingsHtml,
-                          thuthi_assets::kSettingsHtmlSize),
-              "text/html");
+    if (const Asset* asset = FindAsset(path)) {
+      SetBody(std::string(asset->data, asset->size), asset->mime);
     } else if (path.startsWith("/api/")) {
       QJsonObject params;
-      const QUrlQuery query(parsed);
+      // URLSearchParams encodes spaces as "+", which QUrlQuery keeps literally.
+      // A real plus sign always arrives as %2B.
+      const QUrlQuery query(
+          parsed.query(QUrl::FullyEncoded).replace('+', QLatin1String("%20")));
       for (const auto& item : query.queryItems(QUrl::FullyDecoded)) {
         params.insert(item.first, item.second);
       }
       QJsonObject reply;
-      const bool ok = RunOnUiThreadSync([&]() {
+      auto result = std::make_shared<QJsonObject>();
+      const bool ok = RunOnUiThreadSync([path, params, result]() {
         std::lock_guard<std::mutex> lock(g_handler_mutex);
         if (g_api_handler) {
-          reply = g_api_handler(path, params);
+          *result = g_api_handler(path, params);
         } else {
-          reply.insert("ok", false);
-          reply.insert("error", "chrome api handler is not set");
+          result->insert("ok", false);
+          result->insert("error", "chrome api handler is not set");
         }
       });
+      if (ok) reply = *result;
       if (!ok) {
-        reply = QJsonObject();
         reply.insert("ok", false);
         reply.insert("error", "UI thread did not answer in time");
       } else if (!reply.contains("ok")) {
@@ -247,25 +267,59 @@ void RegisterChromeSchemeHandler() {
 }
 
 ChromeUiView::ChromeUiView(ChromePart part, const QString& custom_url)
-    : part_(part),
-      custom_url_(custom_url),
-      focus_on_create_(custom_url.contains("popup.html")) {}
+    : part_(part), custom_url_(custom_url) {}
 
-void ChromeUiView::FocusBrowser() {
-  if (browser_) {
-    browser_->GetHost()->SetFocus(false);
-    browser_->GetHost()->SetFocus(true);
-  }
+void ChromeUiView::MakeTransparent() {
+  if (!browser_) return;
+  CefRefPtr<CefDictionaryValue> color = CefDictionaryValue::Create();
+  for (const char* channel : {"r", "g", "b", "a"}) color->SetInt(channel, 0);
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetDictionary("color", color);
+  browser_->GetHost()->ExecuteDevToolsMethod(
+      0, "Emulation.setDefaultBackgroundColorOverride", params);
 }
 
-void ChromeUiView::ClickAt(int x, int y) {
+void ChromeUiView::KeepKeyboardReady() {
   if (!browser_) return;
-  CefMouseEvent ev;
-  ev.x = x;
-  ev.y = y;
-  browser_->GetHost()->SendMouseMoveEvent(ev, false);
-  browser_->GetHost()->SendMouseClickEvent(ev, MBT_LEFT, false, 1);
-  browser_->GetHost()->SendMouseClickEvent(ev, MBT_LEFT, true, 1);
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetBool("enabled", true);
+  browser_->GetHost()->ExecuteDevToolsMethod(
+      0, "Emulation.setFocusEmulationEnabled", params);
+}
+
+void ChromeUiView::CopyText(const QString& text) {
+  if (!browser_) return;
+  // execCommand('copy') needs a user gesture, which only DevTools can lend.
+  const QByteArray json =
+      QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact);
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetString("expression",
+                    "thbCopy(" + json.toStdString() + "[0])");
+  params->SetBool("userGesture", true);
+  browser_->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params);
+}
+
+void ChromeUiView::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                             TerminationStatus status,
+                                             int error_code,
+                                             const CefString& error_string) {
+  // Without this page there is no tab strip, toolbar or menu to recover with.
+  qWarning("chrome UI process ended (%d), reloading", error_code);
+  crashes_ = std::min(crashes_ + 1, 6);
+  recovering_ = true;
+  CefRefPtr<ChromeUiView> self = this;
+  QTimer::singleShot(50 << crashes_, QCoreApplication::instance(),
+                     [self, browser]() {
+                       if (self->browser_) browser->Reload();
+                     });
+}
+
+void ChromeUiView::OnDraggableRegionsChanged(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefFrame> frame,
+    const std::vector<CefDraggableRegion>& regions) {
+  drag_regions_ = regions;
+  if (drag_changed_) drag_changed_();
 }
 
 CefRefPtr<CefBrowserView> ChromeUiView::Create() {
@@ -287,20 +341,13 @@ CefRefPtr<CefBrowserView> ChromeUiView::Create() {
 CefSize ChromeUiView::GetPreferredSize(CefRefPtr<CefView> view) {
   switch (part_) {
     case ChromePart::kTop:
-      return CefSize(1, 86);
+      return CefSize(1, 86 + (find_bar_ ? 40 : 0));
     case ChromePart::kToolbar:
-      return CefSize(1, 46);
+      return CefSize(1, 46 + (find_bar_ ? 40 : 0));
     case ChromePart::kSidebar:
       return CefSize(224, 1);
   }
   return CefSize();
-}
-
-bool ChromeUiView::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
-                                 const CefKeyEvent& event,
-                                 CefEventHandle os_event,
-                                 bool* is_keyboard_shortcut) {
-  return false;
 }
 
 bool ChromeUiView::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
@@ -329,9 +376,23 @@ void ChromeUiView::Close() {
 void ChromeUiView::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   CEF_REQUIRE_UI_THREAD();
   browser_ = browser;
-  if (focus_on_create_) {
-    browser_->GetHost()->SetFocus(true);
-  }
+  if (custom_url_.isEmpty()) KeepKeyboardReady();
+}
+
+bool ChromeUiView::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                                 const CefKeyEvent& event,
+                                 CefEventHandle os_event,
+                                 bool* is_keyboard_shortcut) {
+  return event.type == KEYEVENT_RAWKEYDOWN && event.windows_key_code == 27 &&
+         escape_ && escape_();
+}
+
+void ChromeUiView::OnLoadEnd(CefRefPtr<CefBrowser> browser,
+                             CefRefPtr<CefFrame> frame,
+                             int httpStatusCode) {
+  if (!recovering_ || !frame || !frame->IsMain()) return;
+  recovering_ = false;
+  if (recovered_) recovered_();
 }
 
 void ChromeUiView::OnLoadError(CefRefPtr<CefBrowser> browser,
@@ -356,7 +417,7 @@ bool ChromeUiView::OnBeforePopup(
     int popup_id,
     const CefString& target_url,
     const CefString& target_frame_name,
-    WindowOpenDisposition target_disposition,
+    cef_window_open_disposition_t target_disposition,
     bool user_gesture,
     const CefPopupFeatures& popupFeatures,
     CefWindowInfo& windowInfo,

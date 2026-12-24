@@ -4,379 +4,248 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>thuthi-browser chrome</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
-  :root {
-    --surface: #cecece;
-    --surface-hover: #c2c2c2;
-    --surface-pressed: #b6b6b6;
-    --text: #242424;
-    --text-secondary: #4b4b4b;
-    --icon: #444444;
-    --accent: #2169eb;
-    --address-border: #b3b3b3;
-    --line: #b9b9b9;
-    --tab-outline: #e7e7e7;
-    --danger: #e81123;
-  }
-  * { box-sizing: border-box; }
   html, body {
-    margin: 0;
-    height: 100%;
-    overflow: hidden;
-    background: var(--surface);
-    color: var(--text);
-    font-family: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system,
-      "Noto Sans", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", Arial, sans-serif;
-    font-size: 12px;
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-  button {
-    font: inherit;
-    color: inherit;
-    background: transparent;
-    border: 0;
-    padding: 0;
-    margin: 0;
-    outline: none;
-    cursor: default;
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--strip);
+    font-size: var(--f2);
+    user-select: none; -webkit-user-select: none;
   }
   svg { display: block; flex: none; }
-  input { font: inherit; }
+  .drag { -webkit-app-region: drag; }
+  .drag button, .drag input, .drag .tab, .drag .vtab, .drag .group-chip { -webkit-app-region: no-drag; }
 
-  /* ---------- top chrome (tab strip + toolbar) ---------- */
-  .top-chrome { height: 100vh; display: flex; flex-direction: column; }
-  .titlebar {
-    height: 40px;
-    flex: none;
-    display: flex;
-    align-items: flex-end;
-    padding-left: 6px;
-    background: var(--surface);
+  /* one icon button for the whole chrome */
+  .icon-btn {
+    width: var(--h3); height: var(--h3); flex: none;
+    border-radius: var(--r2);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text);
     position: relative;
   }
-  .tab-action-btn {
-    width: 30px; height: 28px;
-    margin: 0 3px 4px 0;
-    border-radius: 8px;
-    display: flex; align-items: center; justify-content: center;
-    color: var(--text-secondary);
-    background: rgba(0, 0, 0, .055);
-    flex: none;
-  }
-  .tab-action-btn:hover { background: var(--surface-hover); }
-  .tab-action-btn:active { background: var(--surface-pressed); }
-  .tab-action-btn svg { width: 14px; height: 14px; }
+  .icon-btn.small { width: var(--h2); height: var(--h2); }
+  .icon-btn:hover { background: var(--hover); }
+  .icon-btn:active, .icon-btn.open { background: var(--pressed); }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .icon-btn.small svg { width: 16px; height: 16px; }
+  .icon-btn:disabled { opacity: .35; }
+  .icon-btn:disabled:hover { background: none; }
 
+  /* ---------- tab strip ---------- */
+  .top-chrome { height: 100vh; display: flex; flex-direction: column; }
+  .titlebar {
+    height: 40px; flex: none;
+    display: flex; align-items: center; gap: var(--s1);
+    padding-left: var(--s2);
+    background: var(--strip);
+  }
   .tabs {
-    height: 40px;
-    min-width: 0;
-    flex: 0 1 auto;
-    width: max-content;
-    max-width: calc(100% - 150px);
-    display: flex;
-    align-items: flex-end;
-    gap: 2px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    align-self: flex-end;
+    height: var(--h4);
+    min-width: 0; flex: 0 1 auto;
+    display: flex; align-items: stretch;
+    overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none;
   }
   .tabs::-webkit-scrollbar { display: none; }
   .tab {
-    height: 34px;
-    min-width: 96px;
-    max-width: 228px;
-    width: 208px;
+    min-width: 72px; max-width: 220px; width: 208px;
     flex: 0 1 auto;
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 0 4px 0 9px;
-    border-radius: 8px 8px 0 0;
-    color: var(--text);
-    border: 1px solid transparent;
-    border-bottom: 0;
+    display: flex; align-items: center; gap: var(--s2);
+    padding: 0 6px 0 10px;
+    border-radius: var(--r3) var(--r3) 0 0;
     position: relative;
     white-space: nowrap;
   }
-  .tab:hover { background: rgba(0,0,0,.07); }
-  .tab.active {
-    background: var(--surface);
-    border-color: var(--tab-outline);
-    box-shadow: 0 1px 0 0 var(--surface), inset 0 1px 0 0 var(--tab-outline);
-    z-index: 1;
+  /* hairline between two inactive tabs */
+  .tab::before {
+    content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px;
+    background: var(--line-strong);
   }
-  .tab.in-group {
-    background: color-mix(in srgb, var(--gc) 24%, transparent);
-  }
-  .tab.in-group:hover {
-    background: color-mix(in srgb, var(--gc) 34%, transparent);
-  }
-  .tab.in-group.active {
-    background: color-mix(in srgb, var(--gc) 18%, #f2f2f2);
-    border-color: color-mix(in srgb, var(--gc) 55%, #dadada);
-    box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--gc) 40%, #ffffff);
-  }
-  .tab .favicon {
+  .tab:first-child::before, .tab.active::before, .tab:hover::before,
+  .tab.active + .tab::before, .tab:hover + .tab::before { opacity: 0; }
+  .tab:hover { background: var(--hover); }
+  .tab.active { background: var(--surface); }
+  .tab.in-group { box-shadow: inset 0 -2px 0 0 var(--gc); }
+  .tab.in-group.active { box-shadow: inset 0 2px 0 0 var(--gc); }
+  .favicon {
     width: 16px; height: 16px; flex: none;
     display: flex; align-items: center; justify-content: center;
-    overflow: hidden;
-    border-radius: 3px;
+    color: var(--muted);
   }
-  .tab .favicon img { width: 16px; height: 16px; object-fit: contain; display: block; }
-  .tab .favicon svg { width: 15px; height: 15px; color: #555; }
-  .tab .tab-title {
-    min-width: 0;
-    flex: 1 1 auto;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 12px;
-    letter-spacing: -.05px;
-  }
-  .tab .tab-tail {
-    width: 20px; height: 20px; flex: none;
+  .favicon img, .favicon svg { width: 16px; height: 16px; object-fit: contain; display: block; }
+  .tab-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .tab-close {
+    width: var(--h1); height: var(--h1); flex: none;
     display: flex; align-items: center; justify-content: center;
-    border-radius: 5px;
+    border-radius: var(--r1);
+    opacity: 0;
   }
-  .tab .tab-close { opacity: 0; }
-  .tab:hover .tab-close, .tab.active .tab-close { opacity: 1; }
-  .tab .tab-close:hover { background: rgba(0,0,0,.11); }
-  .tab .tab-close svg { width: 11px; height: 11px; color: #333; }
-  .tab .spinner {
+  .tab:hover .tab-close, .tab.active .tab-close,
+  .vtab:hover .tab-close, .vtab.active .tab-close, .tab-close:focus-visible { opacity: 1; }
+  .tab-close:hover { background: var(--pressed); }
+  .tab-close svg { width: 10px; height: 10px; }
+  .spinner {
     width: 14px; height: 14px;
-    border: 1.6px solid rgba(60,60,60,.3);
-    border-top-color: #3a3a3a;
+    border: 2px solid var(--line-strong); border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin .8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes tab-in { from { opacity: 0; max-width: 40px; min-width: 0; } }
+  .ready .tab { animation: tab-in var(--fast); }
+  .ready .vtab { animation: fade-in var(--fast); }
+  @keyframes fade-in { from { opacity: 0; } }
+  .tab.dragging, .vtab.dragging { z-index: 2; background: var(--surface); box-shadow: var(--shadow); }
 
   .tab-group { display: contents; }
   .group-chip {
-    height: 26px;
-    margin: 0 2px 4px 0;
-    padding: 0 9px 0 7px;
-    border-radius: 8px;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex: none;
-    max-width: 150px;
-    background: color-mix(in srgb, var(--gc) 72%, #ffffff);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gc) 55%, #ffffff);
-    color: #1e1e1e;
-    font-size: 11.5px;
-    font-weight: 500;
+    height: 24px; align-self: center;
+    margin: 0 var(--s1);
+    padding: 0 var(--s2);
+    border-radius: var(--r2);
+    display: inline-flex; align-items: center; gap: var(--s1);
+    flex: none; max-width: 150px;
+    background: var(--gc); color: #1c1f22;
+    font-size: var(--f2); font-weight: 500;
     white-space: nowrap;
   }
-  .group-chip:hover { filter: brightness(.96); }
-  .group-chip .g-arrow { font-size: 9px; width: 8px; text-align: center; opacity: .8; }
-  .group-chip .g-title { overflow: hidden; text-overflow: ellipsis; }
+  .group-chip:hover, .vgroup-header:hover { filter: brightness(.95); }
+  .group-chip:active, .vgroup-header:active { filter: brightness(.9); }
+  .g-arrow { width: 10px; height: 10px; transition: transform var(--fast); }
+  .g-arrow.closed { transform: rotate(-90deg); }
+  .g-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .titlebar-spacer { flex: 1 1 auto; min-width: 40px; height: 100%; }
 
-  .new-tab-btn {
-    width: 30px; height: 30px; flex: none;
-    margin: 0 4px 4px 2px;
-    border-radius: 8px;
-    display: flex; align-items: center; justify-content: center;
-    color: #3f3f3f;
-  }
-  .new-tab-btn:hover { background: var(--surface-hover); }
-  .new-tab-btn svg { width: 15px; height: 15px; }
-  .titlebar-spacer { flex: 1 1 auto; min-width: 6px; height: 1px; }
-
-  .window-controls { display: flex; align-items: stretch; height: 100%; flex: none; }
-  .win-btn {
-    width: 46px; height: 100%;
-    display: flex; align-items: center; justify-content: center;
-    color: #333;
-  }
-  .win-btn:hover { background: rgba(0,0,0,.1); }
-  .win-btn.close:hover { background: var(--danger); color: #ffffff; }
+  .window-controls { display: flex; align-self: stretch; flex: none; }
+  .win-btn { width: 46px; display: flex; align-items: center; justify-content: center; }
+  .win-btn:hover { background: var(--hover); }
+  .win-btn:active { background: var(--pressed); }
+  .win-btn.close:hover { background: var(--danger); color: #fff; }
   .win-btn svg { width: 10px; height: 10px; }
-  .toolbar .window-controls { height: 46px; align-self: stretch; margin-right: -6px; }
-  .toolbar .win-btn { height: 46px; }
 
   /* ---------- toolbar ---------- */
   .toolbar {
-    height: 46px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    padding: 0 6px 0 5px;
-    gap: 1px;
+    height: 46px; flex: none;
+    display: flex; align-items: center; gap: var(--s1);
+    padding: 0 var(--s2);
     background: var(--surface);
     border-bottom: 1px solid var(--line);
   }
-  .icon-btn {
-    width: 32px; height: 32px; flex: none;
-    border-radius: 7px;
-    display: flex; align-items: center; justify-content: center;
-    color: var(--icon);
-  }
-  .icon-btn:hover { background: rgba(0,0,0,.08); }
-  .icon-btn:active { background: rgba(0,0,0,.13); }
-  .icon-btn svg { width: 18px; height: 18px; }
-  .icon-btn.disabled { opacity: .35; pointer-events: none; }
-  .icon-btn.hidden { display: none; }
-
+  .toolbar .window-controls { margin-right: calc(-1 * var(--s2)); }
   .address-wrap {
-    flex: 1 1 auto;
-    min-width: 120px;
-    height: 34px;
-    margin: 0 5px;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 0 3px 0 8px;
-    background: #ffffff;
-    border: 1px solid var(--address-border);
-    border-radius: 17px;
-    transition: border-color .08s ease, box-shadow .08s ease;
+    flex: 1 1 auto; min-width: 120px; height: var(--h4);
+    margin: 0 var(--s1);
+    display: flex; align-items: center; gap: var(--s1);
+    padding: 0 3px;
+    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--pill);
+    transition: border-color var(--fast), box-shadow var(--fast);
   }
-  .address-wrap:focus-within {
-    border-color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-  .site-info-btn {
-    width: 24px; height: 24px; flex: none;
-    border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    color: #4f4f4f;
-  }
-  .site-info-btn:hover { background: rgba(0,0,0,.07); }
-  .site-info-btn svg { width: 16px; height: 16px; }
+  .address-wrap:hover { border-color: var(--muted); }
+  .address-wrap:focus-within { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .address-wrap .icon-btn { width: 26px; height: 26px; border-radius: 50%; color: var(--muted); }
+  .address-wrap .icon-btn svg { width: 16px; height: 16px; }
   #address {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: 100%;
-    border: 0;
-    outline: 0;
-    background: transparent;
-    color: #1c1c1c;
-    font-size: 13px;
-    padding: 0 4px 0 1px;
-    user-select: text;
-    -webkit-user-select: text;
+    flex: 1 1 auto; min-width: 0; height: 100%;
+    border: 0; outline: 0; background: transparent;
+    font-size: var(--f3); padding: 0 var(--s1);
+    user-select: text; -webkit-user-select: text;
   }
-  #address::placeholder { color: #777777; }
-  #address::selection { background: var(--accent); color: #ffffff; }
-  .address-star {
-    width: 26px; height: 26px; flex: none;
-    border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    color: #4f4f4f;
+  input::placeholder { color: var(--muted); }
+  input::selection { background: var(--accent); color: #fff; }
+  #addressStar.active { color: var(--accent); }
+  #addressStar.active svg { fill: var(--accent); }
+  .toolbar-right { display: flex; align-items: center; gap: var(--s1); flex: none; }
+  /* An agent works in this tab: who, what, and the button to take over. */
+  .agent { display: flex; align-items: center; gap: var(--s2); flex: 0 1 auto; min-width: 0; padding: 0 var(--s1); }
+  .agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gc); flex: none; }
+  .agent.working .agent-dot { animation: agent-pulse 1.6s ease-in-out infinite; }
+  @keyframes agent-pulse { 50% { opacity: .35; } }
+  .agent-text { flex: 0 1 auto; min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-text b { font-weight: 600; }
+  .btn {
+    height: var(--h2); padding: 0 var(--s3); border-radius: var(--r2); flex: none;
+    background: var(--raised); border: 1px solid var(--line-strong); white-space: nowrap;
   }
-  .address-star:hover { background: rgba(0,0,0,.07); }
-  .address-star svg { width: 16px; height: 16px; }
-  .address-star.active { color: var(--accent); }
-  .address-star.active svg { fill: color-mix(in srgb, var(--accent) 22%, transparent); stroke: var(--accent); }
-  .tab.dragging, .vtab.dragging { opacity: .45; }
+  .btn:hover { background: var(--surface); border-color: var(--muted); }
+  .btn:active { background: var(--line); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover, .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); }
+  @media (max-width: 760px) {
+    .agent { flex: none; }
+    .agent-text { display: none; }
+  }
+  @media (max-width: 600px) {
+    .agent:not([hidden]) ~ .toolbar-right > :is([data-panel="favorites"], [data-panel="workspaces"]) { display: none; }
+    .address-wrap:has(~ .agent:not([hidden])) { min-width: 80px; }
+  }
+  .group-chip.waiting, .vgroup-header.waiting { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .progress {
+    position: absolute; left: 6px; right: 6px; bottom: 3px; height: 3px;
+    border-radius: var(--pill); background: var(--line); overflow: hidden;
+  }
+  .progress i { display: block; height: 100%; background: var(--accent); transition: width var(--fast); }
 
-  .toolbar-right { display: flex; align-items: center; gap: 1px; flex: none; }
+  /* ---------- find bar ---------- */
+  .findbar {
+    height: 40px; flex: none;
+    display: flex; align-items: center; justify-content: flex-end; gap: var(--s1);
+    padding: 0 var(--s2);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  .findbar input {
+    width: 260px; height: var(--h2);
+    border: 1px solid var(--line-strong); border-radius: var(--r2);
+    background: var(--raised);
+    padding: 0 var(--s2); font-size: var(--f3);
+    user-select: text; -webkit-user-select: text;
+  }
+  .findbar input:focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
+  .findbar.none input { border-color: var(--danger); outline-color: var(--danger); }
+  .find-count { min-width: 64px; text-align: right; color: var(--muted); padding-right: var(--s1); }
 
-  /* ---------- vertical tabs (sidebar) ---------- */
+  /* ---------- vertical tabs ---------- */
   .sidebar {
     height: 100vh;
-    display: flex;
-    flex-direction: column;
-    background: var(--surface);
-    border-right: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    background: var(--strip);
+    border-right: 1px solid var(--line-strong);
     overflow: hidden;
   }
   .sidebar-header {
-    height: 46px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    padding: 0 6px 0 8px;
-    gap: 4px;
-    border-bottom: 1px solid rgba(0,0,0,.08);
+    height: 46px; flex: none;
+    display: flex; align-items: center; gap: var(--s1);
+    padding: 0 var(--s2);
   }
-  .sidebar-title { flex: 1 1 auto; font-size: 12.5px; font-weight: 600; color: #2b2b2b; padding-left: 2px; }
-  .sidebar-list {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 5px 6px 10px;
-  }
+  .sidebar-title { flex: 1 1 auto; font-weight: 600; }
+  .sidebar-list { flex: 1 1 auto; overflow: hidden auto; padding: 0 var(--s2) var(--s2); }
   .sidebar-list::-webkit-scrollbar { width: 8px; }
-  .sidebar-list::-webkit-scrollbar-thumb { background: rgba(0,0,0,.25); border-radius: 4px; border: 2px solid var(--surface); }
-  .new-tab-row {
-    width: 100%;
-    height: 34px;
-    margin: 1px 0 4px;
-    padding: 0 8px;
-    border-radius: 8px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: #2d2d2d;
-    font-size: 12.5px;
+  .sidebar-list::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: var(--r1); }
+  .vtab, .new-tab-row {
+    width: 100%; height: var(--h4);
+    margin-bottom: 2px; padding: 0 6px 0 10px;
+    border-radius: var(--r2);
+    display: flex; align-items: center; gap: var(--s2);
+    white-space: nowrap; text-align: left;
+    position: relative;
   }
-  .new-tab-row:hover { background: var(--surface-hover); }
-  .new-tab-row svg { width: 15px; height: 15px; color: #444; }
-  .vtab {
-    width: 100%;
-    height: 34px;
-    margin: 1px 0;
-    padding: 0 4px 0 8px;
-    border-radius: 8px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--text);
-    font-size: 12.5px;
-    white-space: nowrap;
-    border: 1px solid transparent;
-  }
-  .vtab:hover { background: rgba(0,0,0,.07); }
-  .vtab.active {
-    background: #f4f4f4;
-    border-color: #d4d4d4;
-    box-shadow: 0 1px 2px rgba(0,0,0,.06);
-  }
-  .vtab.in-group {
-    box-shadow: inset 3px 0 0 var(--gc);
-    background: color-mix(in srgb, var(--gc) 20%, transparent);
-  }
-  .vtab.in-group:hover { background: color-mix(in srgb, var(--gc) 28%, transparent); }
-  .vtab.in-group.active {
-    background: color-mix(in srgb, var(--gc) 16%, #f5f5f5);
-    border-color: color-mix(in srgb, var(--gc) 50%, #d6d6d6);
-    box-shadow: inset 3px 0 0 var(--gc), 0 1px 2px rgba(0,0,0,.06);
-  }
-  .vtab .favicon { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; }
-  .vtab .favicon img { width: 16px; height: 16px; object-fit: contain; display: block; }
-  .vtab .favicon svg { width: 15px; height: 15px; color: #555; }
-  .vtab .tab-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .vtab .tab-tail { width: 22px; height: 22px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 5px; }
-  .vtab .tab-close { opacity: 0; }
-  .vtab:hover .tab-close, .vtab.active .tab-close { opacity: 1; }
-  .vtab .tab-close:hover { background: rgba(0,0,0,.1); }
-  .vtab .tab-close svg { width: 11px; height: 11px; color: #333; }
-  .vtab .spinner { width: 14px; height: 14px; border: 1.6px solid rgba(60,60,60,.3); border-top-color: #3a3a3a; border-radius: 50%; animation: spin .8s linear infinite; }
+  .new-tab-row svg { width: 16px; height: 16px; }
+  .vtab:hover, .new-tab-row:hover { background: var(--hover); }
+  .new-tab-row:active { background: var(--pressed); }
+  .vtab.active { background: var(--surface); }
+  .vtab.in-group { box-shadow: inset 3px 0 0 0 var(--gc); }
   .vgroup-header {
-    width: 100%;
-    height: 28px;
-    margin: 4px 0 2px;
-    padding: 0 8px;
-    border-radius: 8px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: color-mix(in srgb, var(--gc) 72%, #ffffff);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gc) 55%, #ffffff);
-    color: #1e1e1e;
-    font-size: 11.5px;
-    font-weight: 500;
-    text-align: left;
+    width: 100%; height: var(--h2);
+    margin: var(--s1) 0 2px; padding: 0 10px;
+    border-radius: var(--r2);
+    display: flex; align-items: center; gap: var(--s2);
+    background: var(--gc); color: #1c1f22;
+    font-weight: 500; text-align: left;
   }
-  .vgroup-header:hover { filter: brightness(.96); }
-  .vgroup-header .g-arrow { font-size: 9px; width: 8px; text-align: center; opacity: .8; }
-  .vgroup-header .g-title { overflow: hidden; text-overflow: ellipsis; }
-  .vgroup-members { padding-left: 6px; }
-  .sidebar { height: 100vh; }
 </style>
 </head>
 <body>
@@ -394,6 +263,9 @@
   const ICONS = {
     chevronDown: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
     chevronLeft: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>',
+    download: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.5 8.8L10 12.2l3.5-3.4M4 15.5h12"/></svg>',
+    up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>',
+    sidebar: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>',
     plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
     close: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>',
     back: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/><path d="M7.3 10h8.4"/></svg>',
@@ -421,14 +293,13 @@
 
   let state = null;
   let lastActiveId = null;
-  let lastLoading = null;
-  let lastMaximized = null;
-  let addressFocused = false;
   let addressDirty = false;
-  let failedFavicons = new Set();
-  let initialized = false;
-  let draggingId = null;
-  let suppressClickUntil = 0;
+  let addressTypedAt = 0;
+  let lastUrl = '';
+  // Keys can arrive before the browser's own focus request does.
+  const justTyped = () => performance.now() - addressTypedAt < 400;
+  let drag = null;  // the tab being dragged
+  const failedFavicons = new Set();
   const SIDEBAR_W = 224;
 
   const app = document.getElementById('app');
@@ -454,23 +325,92 @@
     if (!tab.url || tab.url === 'about:blank') return ICONS.infoCircle;
     return ICONS.globe;
   }
-  function tailHtml(tab, kind) {
-    if (tab.loading) return '<span class="spinner"></span>';
-    return `<button class="tab-close" data-close="${tab.id}" title="탭 닫기">${ICONS.close}</button>`;
-  }
   function tabHtml(tab, kind, group) {
     const cls = [kind, tab.active ? 'active' : '', group ? 'in-group' : '',
-                 draggingId !== null && String(draggingId) === String(tab.id) ? 'dragging' : ''].filter(Boolean).join(' ');
+                 drag && drag.started && drag.id === String(tab.id) ? 'dragging' : ''].filter(Boolean).join(' ');
     const style = group ? ` style="--gc:${groupColor(group.color)}"` : '';
-    return `<div class="${cls}" data-tab="${tab.id}"${style} title="${esc(tab.title)}&#10;${esc(tab.url)}">` +
-      `<span class="favicon">${faviconHtml(tab)}</span>` +
+    return `<div class="${cls}" data-tab="${tab.id}"${style} title="${esc(tab.title)}&#10;${esc(shownUrl(tab.url))}">` +
+      `<span class="favicon">${tab.loading ? '<span class="spinner"></span>' : faviconHtml(tab)}</span>` +
       `<span class="tab-title">${esc(tab.title)}</span>` +
-      `<span class="tab-tail">${tailHtml(tab, kind)}</span></div>`;
+      `<button class="tab-close" data-close="${tab.id}" title="탭 닫기" tabindex="-1">${ICONS.close}</button></div>`;
+  }
+  // The error page stands in for the page that failed.
+  function shownUrl(url) {
+    if ((url || '').startsWith('thb://chrome/error.html')) {
+      return new URLSearchParams(url.split('?')[1] || '').get('url') || '';
+    }
+    return url || '';
   }
 
-  function renderTabsOnly(s) {
-    if (PART === 'sidebar') renderSidebarTabs(s);
-    else if (PART === 'top') renderTopTabs(s);
+  // Patches |parent| to match |html| while keeping existing nodes. Replacing
+  // them would drop clicks (mousedown and mouseup need the same element) and
+  // restart hover states, spinners and favicon loads on every poll.
+  function nodeKey(n) {
+    if (n.nodeType !== 1) return '';
+    const d = n.dataset;
+    if (d.tab) return 't' + d.tab;
+    if (d.close) return 'c' + d.close;
+    if (d.group) return 'g' + d.group;
+    return d.key || '';
+  }
+  function morphChildren(from, to) {
+    const keyed = new Map();
+    for (const c of from.childNodes) {
+      const k = nodeKey(c);
+      if (k) keyed.set(k, c);
+    }
+    let cur = from.firstChild;
+    for (const next of [...to.childNodes]) {
+      const k = nodeKey(next);
+      let match = k ? keyed.get(k) : null;
+      if (!match && !k && cur && !nodeKey(cur) && cur.nodeName === next.nodeName) match = cur;
+      if (!match || match.nodeName !== next.nodeName) {
+        from.insertBefore(next, cur);
+        continue;
+      }
+      if (match === cur) cur = cur.nextSibling;
+      else from.insertBefore(match, cur);
+      morphNode(match, next);
+    }
+    while (cur) {
+      const after = cur.nextSibling;
+      cur.remove();
+      cur = after;
+    }
+  }
+  function morphNode(from, to) {
+    if (from.nodeType !== 1) {
+      if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+      return;
+    }
+    for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
+    for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+    if (from.innerHTML !== to.innerHTML) morphChildren(from, to);
+  }
+  function patchHtml(parent, html) {
+    if (parent.__html === html) return;
+    parent.__html = html;
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    const before = new Map();
+    for (const el of parent.querySelectorAll('[data-tab]')) before.set(el, el.getBoundingClientRect());
+    morphChildren(parent, t.content);
+    // Slide tabs from where they were instead of jumping.
+    for (const [el, old] of before) {
+      if (!el.isConnected || (drag && drag.started && drag.id === el.dataset.tab)) continue;
+      const now = el.getBoundingClientRect();
+      const dx = old.left - now.left, dy = old.top - now.top;
+      if (Math.abs(dx) + Math.abs(dy) < 2) continue;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }],
+                 { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 120, easing: 'cubic-bezier(.2,0,0,1)' });
+    }
+    followPointer();
+  }
+
+  // Marks the group of an agent that asks the user to take over.
+  function waiting(s, members) {
+    const asks = (s.agents || []).some((a) => a.state === 'handed' && members.some((t) => a.tabIds.includes(t.id)));
+    return asks ? ' waiting' : '';
   }
 
   function renderTopTabs(s) {
@@ -485,16 +425,16 @@
         if (rendered.has(group.id)) continue;
         rendered.add(group.id);
         const members = s.tabs.filter((t) => t.groupId === group.id);
-        parts.push(`<div class="tab-group" style="--gc:${groupColor(group.color)}">` +
-          `<button class="group-chip" data-group="${group.id}" title="${esc(group.title)}">` +
-          `<span class="g-arrow">${group.collapsed ? '▸' : '▾'}</span><span class="g-title">${esc(group.title)}</span></button>` +
+        parts.push(`<div class="tab-group" data-key="wrap${group.id}" style="--gc:${groupColor(group.color)}">` +
+          `<button class="group-chip${waiting(s, members)}" data-group="${group.id}" title="${esc(group.title)}">` +
+          `<svg class="g-arrow ${group.collapsed ? 'closed' : ''}" viewBox="0 0 10 10" fill="currentColor"><path d="M2 3.5h6L5 7z"/></svg><span class="g-title">${esc(group.title)}</span></button>` +
           (group.collapsed ? '' : members.map((t) => tabHtml(t, 'tab', group)).join('')) +
           `</div>`);
       } else {
         parts.push(tabHtml(tab, 'tab', null));
       }
     }
-    container.innerHTML = parts.join('');
+    patchHtml(container, parts.join(''));
   }
 
   function renderSidebarTabs(s) {
@@ -509,16 +449,16 @@
         if (rendered.has(group.id)) continue;
         rendered.add(group.id);
         const members = s.tabs.filter((t) => t.groupId === group.id);
-        parts.push(`<button class="vgroup-header" data-group="${group.id}" style="--gc:${groupColor(group.color)}">` +
-          `<span class="g-arrow">${group.collapsed ? '▸' : '▾'}</span><span class="g-title">${esc(group.title)}</span></button>`);
+        parts.push(`<button class="vgroup-header${waiting(s, members)}" data-group="${group.id}" style="--gc:${groupColor(group.color)}">` +
+          `<svg class="g-arrow ${group.collapsed ? 'closed' : ''}" viewBox="0 0 10 10" fill="currentColor"><path d="M2 3.5h6L5 7z"/></svg><span class="g-title">${esc(group.title)}</span></button>`);
         if (!group.collapsed) {
-          parts.push(`<div class="vgroup-members">${members.map((t) => tabHtml(t, 'vtab', group)).join('')}</div>`);
+          parts.push(`<div class="vgroup-members" data-key="members${group.id}">${members.map((t) => tabHtml(t, 'vtab', group)).join('')}</div>`);
         }
       } else {
         parts.push(tabHtml(tab, 'vtab', null));
       }
     }
-    list.innerHTML = parts.join('');
+    patchHtml(list, parts.join(''));
   }
 
   function windowControlsHtml() {
@@ -529,51 +469,64 @@
 
   function toolbarHtml(withControls) {
     return `
-      <button class="icon-btn" id="navBack" title="뒤로">${ICONS.back}</button>
-      <button class="icon-btn hidden" id="navForward" title="앞으로">${ICONS.forward}</button>
-      <button class="icon-btn" id="navReload" title="새로 고침">${ICONS.reload}</button>
+      <button class="icon-btn" id="navBack" title="뒤로 (Alt+←)">${ICONS.back}</button>
+      <button class="icon-btn" id="navForward" title="앞으로 (Alt+→)">${ICONS.forward}</button>
+      <button class="icon-btn" id="navReload" title="새로 고침 (Ctrl+R)">${ICONS.reload}</button>
       <div class="address-wrap">
-        <button class="site-info-btn" id="siteInfo" title="사이트 정보">${ICONS.info}</button>
-        <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="검색하거나 웹 주소를 입력하세요">
-        <button class="address-star" id="addressStar" title="즐겨찾기에 추가">${ICONS.star}</button>
+        <button class="icon-btn" id="siteInfo" data-panel="pageinfo" title="사이트 정보">${ICONS.info}</button>
+        <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="주소 및 검색창" placeholder="검색하거나 웹 주소를 입력하세요">
+        <button class="icon-btn" id="addressStar" title="즐겨찾기에 추가 (Ctrl+D)">${ICONS.star}</button>
+      </div>
+      <div class="agent" id="agent" hidden>
+        <span class="agent-dot"></span>
+        <span class="agent-text" id="agentText"></span>
+        <button class="btn" id="agentButton"></button>
       </div>
       <div class="toolbar-right">
-        <button class="icon-btn" id="favBtn" title="즐겨찾기">${ICONS.favorites}</button>
-        <button class="icon-btn" id="workspacesBtn" title="작업 공간">${ICONS.people}</button>
-        <button class="icon-btn" id="menuBtn" title="설정 및 기타">${ICONS.more}</button>
+        <button class="icon-btn" id="downloadsBtn" data-panel="downloads" title="다운로드 (Ctrl+J)" hidden>${ICONS.download}<span class="progress" hidden><i></i></span></button>
+        <button class="icon-btn" data-panel="favorites" title="즐겨찾기 (Ctrl+Shift+O)">${ICONS.favorites}</button>
+        <button class="icon-btn" data-panel="workspaces" title="작업 공간">${ICONS.people}</button>
+        <button class="icon-btn" data-panel="main" title="설정 및 기타 (Alt+F)">${ICONS.more}</button>
       </div>
       ${withControls ? `<div class="window-controls">${windowControlsHtml()}</div>` : ''}
     `;
   }
 
+  function findBarHtml() {
+    return `<div class="findbar" id="findbar" hidden>
+      <span class="find-count" id="findCount" aria-live="polite"></span>
+      <input id="findInput" type="text" spellcheck="false" autocomplete="off" aria-label="페이지에서 찾기" placeholder="페이지에서 찾기">
+      <button class="icon-btn small" data-find="0" title="이전 (Shift+Enter)">${ICONS.up}</button>
+      <button class="icon-btn small" data-find="1" title="다음 (Enter)">${ICONS.chevronDown}</button>
+      <button class="icon-btn small" id="findClose" title="닫기 (Esc)">${ICONS.close}</button>
+    </div>`;
+  }
+
   function buildTop() {
-    document.body.style.background = '#cecece';
     app.innerHTML = `
       <div class="top-chrome">
-        <div class="titlebar" id="titlebar">
-          <button class="tab-action-btn" id="verticalToggle" title="세로 탭으로 전환">${ICONS.chevronDown}</button>
+        <div class="titlebar drag" id="titlebar">
+          <button class="icon-btn small" id="verticalToggle" title="세로 탭으로 전환">${ICONS.sidebar}</button>
           <div class="tabs" id="tabs"></div>
-          <button class="new-tab-btn" id="newTabBtn" title="새 탭">${ICONS.plus}</button>
-          <div class="titlebar-spacer" id="titlebarSpacer"></div>
+          <button class="icon-btn small" id="newTabBtn" title="새 탭 (Ctrl+T)">${ICONS.plus}</button>
+          <div class="titlebar-spacer"></div>
           <div class="window-controls">${windowControlsHtml()}</div>
         </div>
         <div class="toolbar">${toolbarHtml(false)}</div>
+        ${findBarHtml()}
       </div>`;
   }
 
   function buildToolbar() {
-    document.body.style.background = '#cecece';
-    app.innerHTML = `<div class="toolbar" id="toolbar">${toolbarHtml(true)}</div>`;
+    app.innerHTML = `<div class="top-chrome"><div class="toolbar drag" id="toolbar">${toolbarHtml(true)}</div>${findBarHtml()}</div>`;
   }
 
   function buildSidebar() {
-    document.body.style.background = '#cecece';
     app.innerHTML = `
       <div class="sidebar">
-        <div class="sidebar-header">
-          <button class="icon-btn" id="horizontalToggle" title="가로 탭으로 전환">${ICONS.chevronLeft}</button>
+        <div class="sidebar-header drag">
+          <button class="icon-btn small" id="horizontalToggle" title="가로 탭으로 전환">${ICONS.sidebar}</button>
           <span class="sidebar-title">탭</span>
-          <button class="icon-btn" id="sidebarNewTab" title="새 탭">${ICONS.plus}</button>
         </div>
         <div class="sidebar-list" id="sidebarList"></div>
       </div>`;
@@ -584,385 +537,364 @@
     else if (PART === 'toolbar') buildToolbar();
     else buildTop();
     bindEvents();
-    initialized = true;
-  }
-
-  function focusAddress(selectAll) {
-    const input = document.getElementById('address');
-    if (!input) return;
-    input.focus();
-    if (selectAll) input.select();
   }
 
   function displayUrl(s) {
-    if (!s) return '';
-    const active = (s.tabs || []).find((t) => t.active);
-    if (!active) return '';
-    if (active.url === NEWTAB_URL) return '';
-    return active.url || '';
+    const active = ((s && s.tabs) || []).find((t) => t.active);
+    if (!active || active.url === NEWTAB_URL || active.url === 'about:blank') return '';
+    return shownUrl(active.url);
+  }
+
+  function setIcon(el, name, title) {
+    if (!el || el.dataset.icon === name) return;
+    el.dataset.icon = name;
+    el.innerHTML = ICONS[name];
+    el.title = title;
   }
 
   function updateToolbar(s) {
     const back = document.getElementById('navBack');
-    const fwd = document.getElementById('navForward');
-    const reload = document.getElementById('navReload');
-    if (back) {
-      back.classList.toggle('disabled', !s.canGoBack);
-    }
-    if (fwd) {
-      fwd.classList.toggle('hidden', !s.canGoForward);
-    }
-    if (reload && lastLoading !== s.loading) {
-      reload.innerHTML = s.loading ? ICONS.stop : ICONS.reload;
-      reload.title = s.loading ? '중지' : '새로 고침';
-    }
-    lastLoading = s.loading;
+    if (!back) return;
+    back.disabled = !s.canGoBack;
+    document.getElementById('navForward').disabled = !s.canGoForward;
+    setIcon(document.getElementById('navReload'), s.loading ? 'stop' : 'reload',
+            s.loading ? '중지 (Esc)' : '새로 고침 (Ctrl+R)');
+
     const input = document.getElementById('address');
-    if (input) {
-      const activeChanged = s.activeId !== lastActiveId;
-      if (activeChanged) {
-        addressDirty = false;
-        input.blur();
-      }
-      if (!addressFocused && !addressDirty) {
-        input.value = displayUrl(s);
-      }
+    // Text the user typed stays until they submit it, press Esc, switch tabs,
+    // or the page moves on while they are not in the address bar.
+    const url = displayUrl(s);
+    const editing = document.activeElement === input;
+    // Characters typed right after opening a tab can get here before the tab.
+    const forNewTab = s.addressFocus && justTyped();
+    if (s.activeId !== lastActiveId ? !forNewTab : url !== lastUrl && !editing) addressDirty = false;
+    lastUrl = url;
+    if (!addressDirty && input.value !== url) {
+      // A redirect must not undo the selection the next key is to replace.
+      const selected = editing && input.selectionStart === 0 &&
+                       input.selectionEnd === input.value.length;
+      input.value = url;
+      if (selected) input.select();
     }
     const star = document.getElementById('addressStar');
-    if (star) {
-      star.classList.toggle('active', !!s.bookmarked);
-      star.title = s.bookmarked ? '즐겨찾기에서 제거' : '즐겨찾기에 추가';
+    star.classList.toggle('active', !!s.bookmarked);
+    star.title = (s.bookmarked ? '즐겨찾기에서 제거' : '즐겨찾기에 추가') + ' (Ctrl+D)';
+    for (const el of document.querySelectorAll('[data-panel]')) {
+      el.classList.toggle('open', s.overlay === el.dataset.panel);
     }
-    const winMax = document.getElementById('winMaxBtn');
-    const maximized = !!(s.window && s.window.maximized);
-    if (winMax && lastMaximized !== maximized) {
-      winMax.innerHTML = maximized ? ICONS.winRestore : ICONS.winMax;
-      winMax.title = maximized ? '복원' : '최대화';
-    }
-    lastMaximized = maximized;
-  }
 
-  function markFailedFavicons() {
-    for (const img of document.querySelectorAll('img[data-favicon]')) {
-      img.onerror = () => {
-        failedFavicons.add(img.dataset.favicon);
-        const parent = img.parentElement;
-        if (parent) parent.innerHTML = ICONS.globe;
-      };
+    const agent = (s.agents || []).find((a) => a.tabIds.includes(s.activeId));
+    const agentBox = document.getElementById('agent');
+    agentBox.hidden = !agent;
+    if (agent) {
+      const working = agent.state === 'working';
+      const what = agent.state === 'taken' ? '내가 제어 중' : agent.status;
+      agentBox.classList.toggle('working', working);
+      agentBox.style.setProperty('--gc', groupColor(agent.color));
+      const text = document.getElementById('agentText');
+      patchHtml(text, `<b>${esc(agent.name)}</b> · ${esc(what)}`);
+      text.title = `${agent.name} · ${what}`;
+      const take = document.getElementById('agentButton');
+      take.dataset.agent = agent.id;
+      take.dataset.user = working ? '1' : '0';
+      take.classList.toggle('primary', !working);
+      take.textContent = working ? '내가 하기' : '돌려주기';
+      take.title = working ? '에이전트를 멈추고 이 탭을 직접 조작합니다' : '에이전트가 이 탭에서 작업을 이어 가게 합니다';
     }
+
+    const downloads = s.downloads || [];
+    const running = downloads.filter((d) => d.state === 'in_progress');
+    const button = document.getElementById('downloadsBtn');
+    button.hidden = downloads.length === 0;
+    const bar = button.querySelector('.progress');
+    bar.hidden = running.length === 0;
+    const total = running.reduce((n, d) => n + d.total, 0);
+    const received = running.reduce((n, d) => n + d.received, 0);
+    bar.firstElementChild.style.width = total > 0 ? `${Math.min(100, received * 100 / total)}%` : '30%';
+
+    const findbar = document.getElementById('findbar');
+    const find = s.find || {};
+    findbar.hidden = !find.open;
+    const searching = !!document.getElementById('findInput').value;
+    findbar.classList.toggle('none', searching && !!find.done && !find.count);
+    document.getElementById('findCount').textContent =
+      !searching || !find.text ? '' : find.count ? `${Math.max(1, find.ordinal)}/${find.count}` : find.done ? '결과 없음' : '';
   }
 
   function render(s) {
     if (!s || !s.ok) return;
     state = s;
-    if (PART === 'sidebar') {
-      renderSidebarTabs(s);
-    } else if (PART === 'top') {
-      renderTopTabs(s);
-    }
+    if (PART === 'sidebar') renderSidebarTabs(s);
+    else if (PART === 'top') renderTopTabs(s);
     updateToolbar(s);
+    const maximized = !!(s.window && s.window.maximized);
+    setIcon(document.getElementById('winMaxBtn'), maximized ? 'winRestore' : 'winMax', maximized ? '이전 크기로 복원' : '최대화');
+    if (s.activeId !== lastActiveId) {
+      const active = document.querySelector(`[data-tab="${s.activeId}"]`);
+      if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
     lastActiveId = s.activeId;
-    markFailedFavicons();
+    // Animate only tabs opened after the first paint.
+    if (!document.body.classList.contains('ready')) {
+      setTimeout(() => document.body.classList.add('ready'), 300);
+    }
   }
+
+  document.addEventListener('error', (ev) => {
+    const url = ev.target.dataset && ev.target.dataset.favicon;
+    if (!url) return;
+    failedFavicons.add(url);
+    if (state) render(state);
+  }, true);
 
   async function refreshOnce() {
     try {
       const res = await fetch('/api/state', { cache: 'no-store' });
-      if (!res.ok) return;
-      const s = await res.json();
-      if (initialized) render(s);
-    } catch (e) { /* retry next tick */ }
+      if (res.ok) render(await res.json());
+    } catch (e) { /* retry on the next tick */ }
   }
 
   async function act(op, params) {
     const query = new URLSearchParams({ op, ...(params || {}) });
-    let reply = null;
     try {
       const res = await fetch('/api/action?' + query.toString(), { cache: 'no-store' });
-      if (res.ok) {
-        reply = await res.json();
-        if (reply && reply.ok === false) console.warn('action failed', reply.error);
-      }
-    } catch (e) { /* ignore */ }
-    await refreshOnce();
-    return reply;
+      const reply = res.ok ? await res.json() : null;
+      if (reply && reply.ok === false) console.warn('action failed', reply.error);
+      return reply;
+    } catch (e) { return null; }
   }
 
-  function partOffsetX() { return PART === 'toolbar' ? SIDEBAR_W : 0; }
-  function openOverlay(type, extra, at) {
-    const o = { type, ...(extra || {}) };
-    if (at && typeof at.x === 'number') {
-      o.x = Math.round(at.x + partOffsetX());
-      o.y = Math.round(at.y);
-    }
-    act('openOverlay', o);
-  }
-  function anchorAt(el) {
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { x: r.left + partOffsetX(), y: r.bottom + 2 };
+  function openMenu(type, extra, x, y) {
+    act('openOverlay', { type, ...extra, x: Math.round(x + (PART === 'toolbar' ? SIDEBAR_W : 0)), y: Math.round(y) });
   }
 
-  function newTab() {
-    act('newTab').then(() => setTimeout(() => focusAddress(true), 60));
-  }
-
-  function installDrag(el) {
+  // Keeps the dragged tab under the pointer while its neighbours move.
+  function followPointer() {
+    if (!drag || !drag.started) return;
+    const el = document.querySelector(`[data-tab="${drag.id}"]`);
     if (!el) return;
-    el.addEventListener('mousedown', (ev) => {
-      if (ev.button !== 0) return;
-      if (ev.target.closest('button, input, [data-tab], .tab-group, .new-tab-btn, .window-controls, .address-wrap')) return;
-      let lastX = ev.screenX, lastY = ev.screenY;
-      let accX = 0, accY = 0, raf = 0;
-      const flush = () => {
-        raf = 0;
-        if (accX || accY) {
-          const dx = accX, dy = accY;
-          accX = 0; accY = 0;
-          act('windowMoveBy', { dx, dy });
-        }
-      };
-      const move = (e) => {
-        accX += e.screenX - lastX;
-        accY += e.screenY - lastY;
-        lastX = e.screenX;
-        lastY = e.screenY;
-        if (!raf) raf = requestAnimationFrame(flush);
-      };
-      const up = () => {
-        if (raf) { cancelAnimationFrame(raf); raf = 0; }
-        flush();
-        window.removeEventListener('mousemove', move);
-        window.removeEventListener('mouseup', up);
-      };
-      window.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', up);
-      ev.preventDefault();
-    });
+    el.style.transform = 'none';
+    const r = el.getBoundingClientRect();
+    const box = el.closest('#tabs, #sidebarList').getBoundingClientRect();
+    if (PART === 'sidebar') {
+      const top = Math.max(box.top, Math.min(box.bottom - r.height, drag.y - drag.offsetY));
+      el.style.transform = `translateY(${top - r.top}px)`;
+    } else {
+      const left = Math.max(box.left, Math.min(box.right - r.width, drag.x - drag.offsetX));
+      el.style.transform = `translateX(${left - r.left}px)`;
+    }
+  }
+
+  function moveDragged() {
+    const vertical = PART === 'sidebar';
+    const self = document.querySelector(`[data-tab="${drag.id}"]`);
+    if (!self || !state) return;
+    const s = self.getBoundingClientRect();
+    const center = vertical ? s.top + s.height / 2 : s.left + s.width / 2;
+    let index = 0;
+    for (const el of document.querySelectorAll('[data-tab]')) {
+      if (el === self) continue;
+      const r = el.getBoundingClientRect();
+      if ((vertical ? r.top + r.height / 2 : r.left + r.width / 2) < center) {
+        index = state.tabs.findIndex((t) => String(t.id) === el.dataset.tab) + 1;
+      }
+    }
+    const from = state.tabs.findIndex((t) => String(t.id) === drag.id);
+    if (from < index) index -= 1;
+    if (index === from || index === drag.sent) return;
+    drag.sent = index;
+    act('moveTab', { id: drag.id, index }).then(() => { if (drag) drag.sent = -1; });
   }
 
   function bindEvents() {
-    installDrag(document.getElementById('titlebar'));
-    installDrag(document.querySelector('.sidebar-header'));
+    document.addEventListener('mousedown', (ev) => {
+      const input = ev.target.closest('input');
+      const panel = ev.target.closest('[data-panel]');
+      if (state && state.overlay && !panel) act('closeOverlay', input ? { keepFocus: '1' } : {});
+      if (input) { act('chromeFocus'); return; }
+      // Buttons act without taking focus from the page or the address bar.
+      ev.preventDefault();
+
+      const tabEl = ev.target.closest('[data-tab]');
+      if (ev.button !== 0 || !tabEl || ev.target.closest('.tab-close')) return;
+      // Like Edge, a tab switches on press.
+      if (!state || String(state.activeId) !== tabEl.dataset.tab) act('activate', { id: tabEl.dataset.tab });
+      const r = tabEl.getBoundingClientRect();
+      drag = { id: tabEl.dataset.tab, x: ev.clientX, y: ev.clientY, startX: ev.clientX, startY: ev.clientY,
+               offsetX: ev.clientX - r.left, offsetY: ev.clientY - r.top, started: false, sent: -1 };
+    });
+    window.addEventListener('mousemove', (ev) => {
+      if (!drag) return;
+      if (!(ev.buttons & 1)) { endDrag(); return; }
+      drag.x = ev.clientX;
+      drag.y = ev.clientY;
+      if (!drag.started) {
+        if (Math.abs(drag.x - drag.startX) + Math.abs(drag.y - drag.startY) < 6) return;
+        drag.started = true;
+        if (state) render(state);
+      }
+      followPointer();
+      moveDragged();
+    });
+    function endDrag() {
+      if (!drag) return;
+      const el = document.querySelector(`[data-tab="${drag.id}"]`);
+      drag = null;
+      if (el && el.style.transform) {
+        el.animate([{ transform: el.style.transform }, { transform: 'none' }], { duration: 120, easing: 'cubic-bezier(.2,0,0,1)' });
+        el.style.transform = '';
+      }
+      if (state) render(state);
+    }
+    window.addEventListener('mouseup', (ev) => {
+      endDrag();
+      // Clicking the chrome hands keyboard focus to it; give it back.
+      if (!ev.target.closest || !ev.target.closest('input, [data-panel]')) act('restoreFocus');
+    });
+
     document.addEventListener('click', (ev) => {
-      if (state && state.overlayOpen) {
-        const isTrigger = ev.target.closest('#menuBtn, #favBtn, #workspacesBtn, #siteInfo');
-        if (!isTrigger) act('closeOverlay');
-      }
-      if (Date.now() < suppressClickUntil && ev.target.closest('[data-tab]')) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        return;
-      }
-      if (ev.target.closest('#addressStar')) {
-        ev.stopPropagation();
-        act('toggleFavorite');
-        return;
-      }
-      if (ev.target.closest('#menuBtn')) {
-        ev.stopPropagation();
-        openOverlay('main', {}, anchorAt(ev.target.closest('#menuBtn')));
-        return;
-      }
-      if (ev.target.closest('#favBtn')) {
-        ev.stopPropagation();
-        openOverlay('favorites', {}, anchorAt(ev.target.closest('#favBtn')));
-        return;
-      }
-      if (ev.target.closest('#workspacesBtn')) {
-        ev.stopPropagation();
-        openOverlay('workspaces', {}, anchorAt(ev.target.closest('#workspacesBtn')));
-        return;
-      }
-      if (ev.target.closest('#siteInfo')) {
-        ev.stopPropagation();
-        openOverlay('pageinfo', {}, anchorAt(ev.target.closest('#siteInfo')));
-        return;
-      }
-      const closeBtn = ev.target.closest('[data-close]');
-      if (closeBtn) {
-        ev.stopPropagation();
-        act('close', { id: closeBtn.dataset.close });
-        return;
-      }
-      const groupBtn = ev.target.closest('[data-group]');
-      if (groupBtn) {
-        const gid = groupBtn.dataset.group;
-        const groups = (state && state.groups) || [];
-        const group = groups.find((g) => String(g.id) === String(gid));
-        act('groupCollapse', { groupId: gid, collapsed: group && group.collapsed ? '0' : '1' });
-        return;
-      }
-      const tab = ev.target.closest('[data-tab]');
-      if (tab) {
-        const id = tab.dataset.tab;
-        if (!state || String(state.activeId) !== String(id)) act('activate', { id });
-        return;
-      }
-      if (ev.target.closest('[data-newtab]') || ev.target.closest('#newTabBtn') || ev.target.closest('#sidebarNewTab')) {
-        newTab();
-        return;
-      }
-      if (ev.target.closest('#verticalToggle')) {
-        act('setLayout', { layout: 'left' });
-        return;
-      }
-      if (ev.target.closest('#horizontalToggle')) {
-        act('setLayout', { layout: 'top' });
-        return;
-      }
-      const winBtn = ev.target.closest('[data-window]');
-      if (winBtn) {
-        const which = winBtn.dataset.window;
-        if (which === 'minimize') act('windowMinimize');
-        else if (which === 'maximize') act('windowMaximize');
-        else if (which === 'close') act('windowClose');
-        return;
-      }
-      const back = ev.target.closest('#navBack');
-      if (back) { act('back'); return; }
-      const fwd = ev.target.closest('#navForward');
-      if (fwd) { act('forward'); return; }
-      const reload = ev.target.closest('#navReload');
-      if (reload) { act(state && state.loading ? 'stop' : 'reload'); return; }
+      const hit = (selector) => ev.target.closest(selector);
+      let el;
+      if ((el = hit('[data-close]'))) act('close', { id: el.dataset.close });
+      else if ((el = hit('[data-panel]'))) {
+        const r = el.getBoundingClientRect();
+        act('openOverlay', { type: el.dataset.panel, toggle: '1',
+          x: Math.round(r.left + (PART === 'toolbar' ? SIDEBAR_W : 0)), y: Math.round(r.bottom + 6) });
+      } else if (hit('#addressStar')) act('toggleFavorite');
+      else if ((el = hit('#agentButton'))) {
+        // The second click of a double click would give it right back.
+        if (ev.detail < 2) act('agentControl', { id: el.dataset.agent, user: el.dataset.user });
+      } else if ((el = hit('[data-group]'))) {
+        const group = ((state && state.groups) || []).find((g) => String(g.id) === el.dataset.group);
+        act('groupCollapse', { groupId: el.dataset.group, collapsed: group && group.collapsed ? '0' : '1' });
+      } else if (hit('[data-newtab], #newTabBtn')) act('newTab');
+      else if (hit('#verticalToggle')) act('setLayout', { layout: 'left' });
+      else if (hit('#horizontalToggle')) act('setLayout', { layout: 'top' });
+      else if ((el = hit('[data-window]'))) act({ minimize: 'windowMinimize', maximize: 'windowMaximize', close: 'windowClose' }[el.dataset.window]);
+      else if (hit('#navBack')) act('back');
+      else if (hit('#navForward')) act('forward');
+      else if (hit('#navReload')) act(state && state.loading ? 'stop' : 'reload', { hard: ev.shiftKey ? '1' : '0' });
+      else if ((el = hit('[data-find]'))) act('findNext', { forward: el.dataset.find });
+      else if (hit('#findClose')) act('findClose');
     });
 
     // Middle click closes a tab.
     document.addEventListener('auxclick', (ev) => {
-      if (ev.button !== 1) return;
-      const tab = ev.target.closest('[data-tab]');
-      if (tab) { ev.preventDefault(); act('close', { id: tab.dataset.tab }); }
+      const tab = ev.button === 1 && ev.target.closest('[data-tab]');
+      if (tab) act('close', { id: tab.dataset.tab });
     });
 
-    // Double-click on an empty titlebar area maximizes/restores like Edge.
-    const strip = document.getElementById('titlebar');
+    // A vertical wheel scrolls the horizontal strip.
+    const strip = document.getElementById('tabs');
     if (strip) {
-      strip.addEventListener('dblclick', (ev) => {
-        if (ev.target.closest('button, [data-tab], input, .tab-group')) return;
-        act('windowMaximize');
-      });
-    }
-
-    const address = document.getElementById('address');
-    if (address) {
-      address.addEventListener('focus', () => { addressFocused = true; });
-      address.addEventListener('blur', () => {
-        addressFocused = false;
-        addressDirty = false;
-        address.value = displayUrl(state);
-      });
-      address.addEventListener('input', () => { addressDirty = true; });
-      address.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          const value = address.value.trim();
-          if (!value) return;
-          addressDirty = false;
-          address.blur();
-          act('navigate', { url: value });
-        } else if (ev.key === 'Escape') {
-          ev.preventDefault();
-          addressDirty = false;
-          address.blur();
-        }
-      });
+      strip.addEventListener('wheel', (ev) => {
+        if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
+        ev.preventDefault();
+        strip.scrollLeft += ev.deltaY;
+      }, { passive: false });
     }
 
     document.addEventListener('contextmenu', (ev) => {
-      if (ev.target.closest('input, textarea')) return;
+      if (ev.target.closest('input')) return;
       ev.preventDefault();
-      const tabEl = ev.target.closest('[data-tab]');
-      const groupEl = ev.target.closest('[data-group]');
-      if (tabEl) {
-        openOverlay('tab', { tabId: tabEl.dataset.tab }, { x: ev.clientX, y: ev.clientY });
-      } else if (groupEl) {
-        openOverlay('group', { groupId: groupEl.dataset.group }, { x: ev.clientX, y: ev.clientY });
-      } else if (state && state.overlayOpen) {
-        act('closeOverlay');
-      }
+      const tab = ev.target.closest('[data-tab]');
+      const group = ev.target.closest('[data-group]');
+      if (tab) openMenu('tab', { tabId: tab.dataset.tab }, ev.clientX, ev.clientY);
+      else if (group) openMenu('group', { groupId: group.dataset.group }, ev.clientX, ev.clientY);
     });
 
-    // Drag to reorder tabs (horizontal strip or vertical sidebar).
-    document.addEventListener('mousedown', (ev) => {
-      if (ev.button !== 0) return;
-      const tabEl = ev.target.closest('[data-tab]');
-      if (!tabEl || ev.target.closest('.tab-close')) return;
-      const id = tabEl.dataset.tab;
-      const startX = ev.clientX, startY = ev.clientY;
-      let started = false, lastIndex = -1;
-      const move = (e) => {
-        if (!started) {
-          if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 6) return;
-          started = true;
-          draggingId = id;
-          if (state && state.tabs) renderTabsOnly(state);
-        }
-        e.preventDefault();
-        if (!state || !state.tabs) return;
-        const els = document.elementsFromPoint(e.clientX, e.clientY);
-        let target = null;
-        for (const el of els) {
-          const t = el.closest && el.closest('[data-tab]');
-          if (t && t.dataset.tab !== id) { target = t; break; }
-        }
-        if (!target) return;
-        const fromIndex = state.tabs.findIndex(t => String(t.id) === String(id));
-        const targetIndex = state.tabs.findIndex(t => String(t.id) === String(target.dataset.tab));
-        if (fromIndex < 0 || targetIndex < 0) return;
-        const r = target.getBoundingClientRect();
-        const before = (PART === 'sidebar')
-          ? (e.clientY < r.top + r.height / 2)
-          : (e.clientX < r.left + r.width / 2);
-        let idx = targetIndex + (before ? 0 : 1);
-        if (fromIndex < idx) idx -= 1;
-        idx = Math.max(0, Math.min(state.tabs.length - 1, idx));
-        if (idx === fromIndex || idx === lastIndex) return;
-        lastIndex = idx;
-        act('moveTab', { id, index: idx });
-      };
-      const up = () => {
-        window.removeEventListener('mousemove', move);
-        window.removeEventListener('mouseup', up);
-        if (started) {
-          draggingId = null;
-          suppressClickUntil = Date.now() + 220;
-          if (state) renderTabsOnly(state);
-        }
-      };
-      window.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', up);
-    });
+    const address = document.getElementById('address');
+    if (address) bindAddress(address);
+    const find = document.getElementById('findInput');
+    if (find) bindFind(find);
 
+    // Keys typed before an input had focus still belong to the open field.
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && state && state.overlayOpen) {
-        ev.preventDefault();
-        act('closeOverlay');
-        return;
-      }
-      const ctrl = ev.ctrlKey || ev.metaKey;
-      const key = (ev.key || '').toLowerCase();
-      if (ctrl && !ev.shiftKey && !ev.altKey) {
-        if (key === 'l') { ev.preventDefault(); focusAddress(true); return; }
-        if (key === 't') { ev.preventDefault(); newTab(); return; }
-        if (key === 'w') {
-          ev.preventDefault();
-          if (state && state.activeId !== undefined) act('close', { id: state.activeId });
-          return;
-        }
-        if (key === 'r') { ev.preventDefault(); act('reload'); return; }
-        if (key === 'f') { ev.preventDefault(); act('closeOverlay'); act('openFind'); return; }
-        if (key === 'p') { ev.preventDefault(); openOverlay('print', {}); return; }
-      }
-      if (ev.key === 'F5') { ev.preventDefault(); act('reload'); return; }
-      if (ev.altKey && ev.key === 'ArrowLeft') { ev.preventDefault(); act('back'); return; }
-      if (ev.altKey && ev.key === 'ArrowRight') { ev.preventDefault(); act('forward'); return; }
+      if (document.activeElement !== document.body || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      if (ev.key.length !== 1 && ev.key !== 'Process') return;
+      if (state && state.overlay) return;  // a menu is open, letters mean nothing
+      const target = state && state.find && state.find.open ? find : address;
+      if (!target) return;
+      target.focus();
+      const draft = target === address && addressDirty;
+      if (!draft && !justTyped()) target.select();
     });
   }
+
+  function bindAddress(address) {
+    address.addEventListener('input', () => { addressDirty = true; addressTypedAt = performance.now(); });
+    address.addEventListener('blur', () => {
+      // Not only a click elsewhere ends up here: opening a tab makes the whole
+      // page lose focus for a moment.
+      if (!addressDirty) address.value = displayUrl(state);
+    });
+    // The first click selects everything, a second one places the caret.
+    let wasFocused = true;
+    address.addEventListener('mousedown', () => { wasFocused = document.activeElement === address; });
+    address.addEventListener('mouseup', () => {
+      if (!wasFocused && address.selectionStart === address.selectionEnd) address.select();
+    });
+    address.addEventListener('keydown', (ev) => {
+      if (ev.isComposing) return;
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const url = address.value.trim();
+        addressTypedAt = 0;
+        addressDirty = false;
+        if (url) act('navigate', { url });
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (addressDirty) {
+          addressDirty = false;
+          address.value = displayUrl(state);
+          address.select();
+        } else {
+          act('focusContent');
+        }
+      }
+    });
+  }
+
+  function bindFind(find) {
+    find.addEventListener('input', () => act('find', { text: find.value }));
+    find.addEventListener('keydown', (ev) => {
+      if (ev.isComposing) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); act('findNext', { forward: ev.shiftKey ? '0' : '1' }); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); act('findClose'); }
+    });
+  }
+
+  // Entry points for the browser process.
+  window.thbState = render;
+  window.thbBlur = () => { if (document.activeElement !== document.body) document.activeElement.blur(); };
+  window.thbFocusAddress = () => {
+    const address = document.getElementById('address');
+    address.focus();
+    if (!justTyped()) address.select();
+  };
+  window.thbOpenFind = () => {
+    document.getElementById('findbar').hidden = false;
+    const find = document.getElementById('findInput');
+    find.focus();
+    find.select();
+    if (find.value) act('find', { text: find.value });
+  };
+  window.thbCloseFind = () => { document.getElementById('findbar').hidden = true; };
+  window.thbCopy = (text) => {
+    const area = document.createElement('textarea');
+    const focused = document.activeElement;
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+    if (focused) focused.focus();
+  };
 
   init();
   (async function loop() {
     await refreshOnce();
-    setTimeout(loop, 180);
+    setTimeout(loop, 2000);  // the browser pushes changes; this is a safety net
   })();
 })();
 </script>

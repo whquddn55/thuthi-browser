@@ -2,15 +2,19 @@
 
 #include <QObject>
 #include <QString>
+#include <QHash>
+#include <QList>
+#include <QStringList>
 #include <QTimer>
 #include <QUuid>
 #include <atomic>
+#include <functional>
 
 #include "include/cef_browser.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_browser_view_delegate.h"
 #include "include/cef_client.h"
-#include "include/cef_devtools_message_observer.h"
+#include "include/cef_context_menu_handler.h"
 #include "include/cef_display_handler.h"
 #include "include/cef_focus_handler.h"
 #include "include/cef_keyboard_handler.h"
@@ -19,8 +23,27 @@
 #include "include/cef_print_handler.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_load_handler.h"
+#include "include/cef_permission_handler.h"
+#include "include/cef_request_handler.h"
 
 class BrowserTabs;
+
+// ~/Downloads, created on demand.
+QString DownloadsDir();
+
+// A question a page is waiting on: a permission or an HTTP login.
+struct TabPrompt {
+  int id = 0;
+  QString kind;  // permission | auth
+  QString origin;
+  QStringList items;  // permission names, or the auth realm
+  quint64 cef_id = 0;
+  std::function<void(bool ok, const QString& user, const QString& password)>
+      reply;
+};
+
+// Takes |view| out of its window and ends its page, shortly after the call.
+void DestroyBrowserView(CefRefPtr<CefBrowserView> view);
 
 // One browser tab rendered by a CEF Views CefBrowserView (native child view
 // inside the CefWindow, GPU compositing path). No Qt GUI dependency.
@@ -34,7 +57,9 @@ class BrowserTab : public QObject,
                    public CefDownloadHandler,
                    public CefFindHandler,
                    public CefPrintHandler,
-                   public CefDevToolsMessageObserver,
+                   public CefRequestHandler,
+                   public CefContextMenuHandler,
+                   public CefPermissionHandler,
                    public CefBrowserViewDelegate {
   Q_OBJECT
 
@@ -46,13 +71,32 @@ class BrowserTab : public QObject,
   QString targetId() const { return target_id_; }
   QString title() const { return title_; }
   QString url() const { return url_; }
-  QString faviconUrl() const { return favicon_url_; }
+  QString faviconUrl() const { return favicon_url_; }        // data: URL
+  QString faviconSource() const { return favicon_source_; }  // where it came from
   bool loading() const { return loading_; }
   bool discarded() const { return discarded_; }
   bool hasBrowser() const { return browser_ != nullptr; }
   bool isActive() const { return active_; }
   int groupId() const { return group_id_; }
   void setGroupId(int id) { group_id_ = id; }
+  // Agent tabs are opened over CDP. They keep rendering behind the active tab
+  // so that input and screenshots work, and never take focus on their own.
+  bool isAgent() const { return agent_; }
+  void setAgent(bool agent) { agent_ = agent; }
+  // The user took the tab over from its agent, for now or for good.
+  void setUserInControl(bool value) { user_in_control_ = value; }
+  // Questions of the page go to the agent, and what it opens stays behind.
+  bool agentDriven() const { return agent_ && !user_in_control_; }
+  void setInitialUrl(const QString& url) { url_ = url; }
+  // Shows a saved tab without loading it until it is activated.
+  void setRestored(const QString& url, const QString& title,
+                   const QString& favicon);
+  void toggleDevTools();
+  int openerId() const { return opener_id_; }
+  void setOpenerId(int id) { opener_id_ = id; }
+  const QList<TabPrompt>& prompts() const { return prompts_; }
+  void answerPrompt(int promptId, bool ok, const QString& user = QString(),
+                    const QString& password = QString());
   CefRefPtr<CefBrowser> browser() const { return browser_; }
   CefRefPtr<CefBrowserView> browserView() const { return browser_view_; }
 
@@ -64,7 +108,10 @@ class BrowserTab : public QObject,
   void setActive(bool active);
   void resizeView(int width, int height) {}
   void closeForGood();
+  bool referenced() const { return ref_count_.load() > 0; }
   void setPinned(bool pinned);
+  // Frees the page after it was out of sight for BrowserTabs::discardDelay().
+  void startDiscardTimer();
   void ensureBrowser();
 
   // CefClient
@@ -76,6 +123,13 @@ class BrowserTab : public QObject,
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
   CefRefPtr<CefPrintHandler> GetPrintHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override {
+    return this;
+  }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override {
+    return this;
+  }
 
   // CefLifeSpanHandler
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
@@ -85,7 +139,7 @@ class BrowserTab : public QObject,
                      int popup_id,
                      const CefString& target_url,
                      const CefString& target_frame_name,
-                     WindowOpenDisposition target_disposition,
+                     cef_window_open_disposition_t target_disposition,
                      bool user_gesture,
                      const CefPopupFeatures& popupFeatures,
                      CefWindowInfo& windowInfo,
@@ -93,8 +147,63 @@ class BrowserTab : public QObject,
                      CefBrowserSettings& settings,
                      CefRefPtr<CefDictionaryValue>& extra_info,
                      bool* no_javascript_access) override;
+  bool DoClose(CefRefPtr<CefBrowser> browser) override;
+  void OnBeforePopupAborted(CefRefPtr<CefBrowser> browser,
+                            int popup_id) override;
+
+  // CefContextMenuHandler
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefFrame> frame,
+                           CefRefPtr<CefContextMenuParams> params,
+                           CefRefPtr<CefMenuModel> model) override;
+  bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
+                            CefRefPtr<CefFrame> frame,
+                            CefRefPtr<CefContextMenuParams> params,
+                            int command_id,
+                            EventFlags event_flags) override;
+
+  // CefRequestHandler
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
+                        CefRefPtr<CefFrame> frame,
+                        const CefString& target_url,
+                        cef_window_open_disposition_t target_disposition,
+                        bool user_gesture) override;
+  bool GetAuthCredentials(CefRefPtr<CefBrowser> browser,
+                          const CefString& origin_url,
+                          bool isProxy,
+                          const CefString& host,
+                          int port,
+                          const CefString& realm,
+                          const CefString& scheme,
+                          CefRefPtr<CefAuthCallback> callback) override;
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                 TerminationStatus status,
+                                 int error_code,
+                                 const CefString& error_string) override;
+
+  // CefPermissionHandler
+  bool OnRequestMediaAccessPermission(
+      CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefFrame> frame,
+      const CefString& requesting_origin,
+      uint32_t requested_permissions,
+      CefRefPtr<CefMediaAccessCallback> callback) override;
+  bool OnShowPermissionPrompt(
+      CefRefPtr<CefBrowser> browser,
+      uint64_t prompt_id,
+      const CefString& requesting_origin,
+      uint32_t requested_permissions,
+      CefRefPtr<CefPermissionPromptCallback> callback) override;
+  void OnDismissPermissionPrompt(
+      CefRefPtr<CefBrowser> browser,
+      uint64_t prompt_id,
+      cef_permission_request_result_t result) override;
 
   // CefLoadHandler
+  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
+                            bool isLoading,
+                            bool canGoBack,
+                            bool canGoForward) override;
   void OnLoadStart(CefRefPtr<CefBrowser> browser,
                    CefRefPtr<CefFrame> frame,
                    TransitionType transition_type) override;
@@ -104,12 +213,12 @@ class BrowserTab : public QObject,
 
   // CefFocusHandler
   void OnGotFocus(CefRefPtr<CefBrowser> browser) override;
+  bool OnSetFocus(CefRefPtr<CefBrowser> browser, FocusSource source) override;
 
   // CefKeyboardHandler
-  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
-                     const CefKeyEvent& event,
-                     CefEventHandle os_event,
-                     bool* is_keyboard_shortcut) override;
+  bool OnKeyEvent(CefRefPtr<CefBrowser> browser,
+                  const CefKeyEvent& event,
+                  CefEventHandle os_event) override;
 
   // CefDownloadHandler
   bool OnBeforeDownload(CefRefPtr<CefBrowser> browser,
@@ -145,74 +254,93 @@ class BrowserTab : public QObject,
                           int device_units_per_inch) override;
 
   // CefDisplayHandler
+  void OnAddressChange(CefRefPtr<CefBrowser> browser,
+                       CefRefPtr<CefFrame> frame,
+                       const CefString& url) override;
+  void OnFullscreenModeChange(CefRefPtr<CefBrowser> browser,
+                              bool fullscreen) override;
   void OnTitleChange(CefRefPtr<CefBrowser> browser,
                      const CefString& title) override;
   void OnFaviconURLChange(
       CefRefPtr<CefBrowser> browser,
       const std::vector<CefString>& icon_urls) override;
 
-  // CefDevToolsMessageObserver
-  void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,
-                              int message_id,
-                              bool success,
-                              const void* result,
-                              size_t result_size) override;
-  void OnDevToolsEvent(CefRefPtr<CefBrowser> browser,
-                       const CefString& method,
-                       const void* params,
-                       size_t params_size) override;
 
   // CefBrowserViewDelegate
   cef_runtime_style_t GetBrowserRuntimeStyle() override {
     return CEF_RUNTIME_STYLE_ALLOY;
   }
+  CefRefPtr<CefBrowserViewDelegate> GetDelegateForPopupBrowserView(
+      CefRefPtr<CefBrowserView> browser_view,
+      const CefBrowserSettings& settings,
+      CefRefPtr<CefClient> client,
+      bool is_devtools) override;
+  bool OnPopupBrowserViewCreated(CefRefPtr<CefBrowserView> browser_view,
+                                 CefRefPtr<CefBrowserView> popup_browser_view,
+                                 bool is_devtools) override;
 
  signals:
   void metaChanged();
   void focusGained();
+  void focusLost();  // its process ended and a new one took over
   void findResult(int count, int ordinal, bool finalUpdate);
   void closed();
   void browserReady();
   void willDiscard();
-  void devToolsMethodResult(int messageId, bool success, const QByteArray& result);
-  void devToolsEvent(const QString& method, const QByteArray& params);
+  void promptsChanged();
+  void fullscreenRequested(bool fullscreen);
 
  private:
+  struct PendingPopup {
+    BrowserTab* tab = nullptr;
+    bool background = false;
+  };
+
+  void addPrompt(TabPrompt prompt);
+  void dismissPrompts();
   void onDiscardTimeout();
-  void startDiscardTimer();
 
   int id_;
   QString target_id_;
   BrowserTabs* manager_;
   CefRefPtr<CefBrowser> browser_;
   CefRefPtr<CefBrowserView> browser_view_;
-  CefRefPtr<CefRegistration> devtools_registration_;
   int viewWidth_ = 1024;
   int viewHeight_ = 700;
   CefWindowHandle parentHandle_ = 0;
   QString title_;
   QString url_;
-  QString favicon_url_;
+  QString favicon_url_;  // data: URL
+  QString favicon_source_;
+  int favicon_request_ = 0;
   QString pendingUrl_;
   bool loading_ = false;
   bool active_ = false;
-  bool closing_ = false;
+  bool refocus_ = false;
+  std::atomic<bool> closing_{false};
   bool browser_creating_ = false;
   bool discardRequested_ = false;
   bool discarded_ = false;
   bool pinned_ = false;
+  std::atomic<bool> agent_{false};  // these two are read on the IO thread too
+  std::atomic<bool> user_in_control_{false};
   int group_id_ = 0;
-  int discardDelayMs_ = 60000;
+  int opener_id_ = 0;
+  int next_prompt_id_ = 1;
+  QList<TabPrompt> prompts_;
+  QHash<int, PendingPopup> popups_;  // CEF popup id -> tab being created
+  CefRefPtr<CefRegistration> busy_check_;
+  int busy_check_id_ = 0;
   QTimer discardTimer_;
 
   // Manual refcounting: QObject (the tab manager) owns this object's lifetime.
   void AddRef() const override { ref_count_.fetch_add(1); }
-  bool Release() const override {
-    ref_count_.fetch_sub(1);
-    return false;
-  }
+  bool Release() const override;
   bool HasOneRef() const override { return ref_count_.load() == 1; }
   bool HasAtLeastOneRef() const override { return ref_count_.load() >= 1; }
+
+  void discard();
+  void destroyView();
 
   mutable std::atomic<int> ref_count_{0};
   DISALLOW_COPY_AND_ASSIGN(BrowserTab);

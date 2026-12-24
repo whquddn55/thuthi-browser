@@ -13,12 +13,18 @@ add_custom_command(
           "kNewTabHtml=${CMAKE_SOURCE_DIR}/ui/chrome/newtab.html"
           "kPopupHtml=${CMAKE_SOURCE_DIR}/ui/chrome/popup.html"
           "kSettingsHtml=${CMAKE_SOURCE_DIR}/ui/chrome/settings.html"
+          "kErrorHtml=${CMAKE_SOURCE_DIR}/ui/chrome/error.html"
+          "kTokensCss=${CMAKE_SOURCE_DIR}/ui/chrome/tokens.css"
+          "kPbBridge=${CMAKE_SOURCE_DIR}/scripts/pb-bridge.mjs"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
     "${CMAKE_SOURCE_DIR}/ui/chrome/chrome.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/newtab.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/popup.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/settings.html"
+    "${CMAKE_SOURCE_DIR}/ui/chrome/error.html"
+    "${CMAKE_SOURCE_DIR}/ui/chrome/tokens.css"
+    "${CMAKE_SOURCE_DIR}/scripts/pb-bridge.mjs"
   COMMENT "Embedding thuthi-browser chrome UI assets"
   VERBATIM)
 
@@ -37,16 +43,18 @@ set(VIEWS_SRCS
   chrome_ui.h
   control_server.cpp
   control_server.h
+  pb_bridge.cpp
+  pb_bridge.h
+  thb_scheme.h
   views_window.cpp
   views_window.h
-  window_util.cpp
-  window_util.h
+  url_util.cpp
+  url_util.h
   "${CHROME_ASSETS_H}"
 )
 set(CMAKE_AUTOMOC ON)
 
 if(OS_LINUX)
-  find_package(X11 REQUIRED)
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
   # Reuse the runtime files already copied by the POC target.
   set(CEF_APP_OUT_DIR "${CMAKE_BINARY_DIR}/host/poc/Release")
@@ -58,7 +66,7 @@ if(OS_LINUX)
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   target_link_libraries(${CEF_APP_TARGET} PRIVATE
     Qt6::Core Qt6::Network
-    libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} X11::X11
+    libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS}
   )
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper cef_poc)
 
@@ -129,6 +137,7 @@ elseif(OS_MAC)
     add_executable(${_helper_target} MACOSX_BUNDLE
       ${CMAKE_CURRENT_SOURCE_DIR}/mac/process_helper_mac.cc)
     SET_EXECUTABLE_TARGET_PROPERTIES(${_helper_target})
+    target_include_directories(${_helper_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_dependencies(${_helper_target} libcef_dll_wrapper)
     target_link_libraries(${_helper_target} PRIVATE
       libcef_dll_wrapper ${CEF_STANDARD_LIBS})

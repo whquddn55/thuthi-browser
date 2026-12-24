@@ -1,114 +1,114 @@
 # thuthi-browser
 
-확장 없이 병렬 브라우저 에이전트 기능을 브라우저에 내장하는 프로젝트.
-CEF(Chromium 158) + C++ 네이티브 호스트 + QML 네이티브 UI를 목표로 한다.
-
-## 방향 (2026-12-22 결정)
+확장 프로그램 없이 병렬 브라우저 에이전트를 쓸 수 있는 가벼운 데스크톱 브라우저.
+CEF(Chromium 158) 위에 네이티브 창과 HTML/CSS 크롬 UI, 자체 제어 API와 CDP 서버를 얹었다.
 
 - 엔진: CEF 158.0.7 (Chromium 158.0.8127.108) minimal
-- 데스크톱 UI: Qt Quick (QML) 네이티브, 웹 UI 렌더러 없음
-- Android: Kotlin + 시스템 WebView 셸 (추후)
-- 에이전트 기능: parallel-browser 확장이 하던 일(전용 창, 세션 탭 그룹, CDP 제어, 기록, 가드)을 CEF 호스트가 직접 소유
-- Playwright: CEF의 CDP 엔드포인트로 `connectOverCDP`, 부족한 browser-level 명령은 호스트의 CDP 게이트웨이로 보완
-- 메모리: 비활성 탭 discard, 렌더러 프로세스 수 제한, 불필요 Chromium 기능 제거
+- 창: CEF Views. 화면은 `thb://chrome` 페이지(HTML/CSS/JS). Qt는 Core/Network만 쓴다
+- 에이전트: parallel-browser CLI/데몬이 확장 없이 이 브라우저의 탭을 조작한다
+- TCP 포트를 열지 않는다. 제어와 CDP 모두 유닉스 소켓 / Windows named pipe
+
+## 빌드와 실행
+
+CMake 3.21+, Ninja, C++20 컴파일러, Qt6 Core/Network가 필요하다.
+
+```bash
+scripts/fetch-cef.sh linux64      # macosx64 / macosarm64 / windows64 / windows32
+cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
+ninja -C build thuthi_browser_views
+scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거 (1.4GB → 461MB)
+
+./build/host/poc/Release/thuthi_browser_views https://example.com
+```
+
+| 플랫폼 | 출력 | 상태 |
+| --- | --- | --- |
+| Linux x64 | `build/host/poc/Release/thuthi_browser_views` | 빌드·실행·UI 시험 통과 |
+| Windows | `build/host/views/Release/thuthi_browser_views.exe` | 코드와 CI 설정만 있음. 빌드·실행 미검증 |
+| macOS | `build/host/views/Release/thuthi_browser_views.app` | 코드와 CI 설정만 있음. 빌드·실행 미검증 |
+
+`fetch-cef.sh`는 검증한 CEF 버전을 고정해서 받는다. 최신판은 `fetch-cef.sh linux64 latest`.
+
+### 실행 옵션
+
+| 옵션 | 뜻 |
+| --- | --- |
+| `URL ...`, `--open=a,b` | 열 페이지. 있는 파일 경로도 된다. 이미 실행 중이면 그 창에 탭으로 열린다 |
+| `--tabs=top\|left`, `CB_TABS_POSITION` | 탭 위치 |
+| `CB_PROFILE_DIR` | 프로필 폴더 |
+| `CB_PARALLEL_BROWSER=0\|1` | parallel-browser 연결을 이번 실행만 끄거나 켠다 |
+| `CB_TAB_DISCARD_MS` | 보지 않은 탭을 재울 때까지의 시간. `0`은 재우지 않음 |
+| `CB_DISABLE_GPU=1` | GPU 없는 환경용 |
+| `CB_SINGLE_PROCESS=1` | 실험용. 크래시 격리가 없어진다 |
+
+프로필은 `CB_PROFILE_DIR` → 현재 폴더의 `profile-app`(이미 있을 때만) → 사용자 데이터 폴더
+(리눅스 `~/.local/share/thuthi-browser`) 순서로 정한다.
+
+## 기능
+
+- 탭: 그룹(색·이름·접기), 드래그 정렬, 위/왼쪽 배치, 닫은 탭 다시 열기, 이전 탭·창 크기 복원, 오래 안 쓴 탭 재우기(선택)
+- 주소창 검색(Bing/Google/네이버), 즐겨찾기, 방문 기록, 작업 공간, 다운로드
+- 페이지 내 찾기, 확대/축소, 전체 화면, PDF로 저장, 개발자 도구
+- 권한 요청, HTTP 로그인, 멈춘 페이지 복구
+- 팝업(`window.opener` 유지)은 새 탭으로 열린다. 기본은 허용이고, 설정의 **팝업 차단**을 켜면 클릭 없이 열리는 것만 막는다
+- 없는 것: 확장 프로그램(CEF minimal에 API가 없음), 여러 창(Ctrl+N), MS 계정, Copilot
+
+주요 단축키: `Ctrl+T/W/Shift+T`, `Ctrl+Tab`, `Ctrl+1..9`, `Ctrl+L`, `Ctrl+F`, `Ctrl+R`, `Ctrl+P`, `Ctrl+J`,
+`Ctrl+ +/-/0`, `Alt+←/→`, `F5`, `F11`, `F12`, `Ctrl+Shift+W`.
+
+## parallel-browser
+
+설정 → 에이전트에서 **parallel-browser 연결**을 켠다(기본 꺼짐). Node.js가 필요하다. 브라우저가
+내장한 브리지(`scripts/pb-bridge.mjs`)를 직접 실행하고, 브라우저가 끝나면 함께 끝난다.
+
+에이전트 세션은 탭 그룹이 되고 항상 뒤에서 열린다. 사용자의 포커스와 입력을 가져가지 않는다.
+에이전트 탭을 보고 있으면 툴바에 세션 이름·상태와 **내가 하기** 버튼이 나온다(페이지에는 아무것도 덧그리지 않는다).
+누르면 에이전트가 멈추고 권한 요청·확인 창·파일 선택이 사용자에게 온다. **돌려주기**를 누르면 이어서 작업한다.
+에이전트가 먼저 넘기면(`handOff`) 이유가 툴바에 뜨고 탭 그룹에 테두리가 생긴다. 탭·그룹 오른쪽 클릭 메뉴로도 할 수 있다.
+
+다른 브라우저의 확장이 릴레이를 이미 쓰고 있으면 양보하고 설정에 그 사실을 표시한다.
+
+## 제어 API와 CDP
+
+```bash
+node scripts/thuthi-browser.mjs --help
+node scripts/thuthi-browser.mjs open https://example.org     # 뒤에 열린다
+node scripts/thuthi-browser.mjs group create --title 작업 --color blue --tabs 1,2
+
+curl -s --unix-socket /tmp/thuthi-browser-control-$(id -u) http://localhost/tabs
+node scripts/poc-cdp.mjs     # Playwright connectOverCDP('ws+unix://...') 점검
+```
+
+## 시험
+
+```bash
+tests/ui_test.py                       # 전부 (약 40초)
+tests/ui_test.py find menu             # 골라서
+tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
+```
+
+실제 마우스와 키보드 입력으로 브라우저를 조작한다. 시험마다 별도의 Xvfb 화면, 프로필, 소켓을 쓰므로
+사용 중인 브라우저에 영향을 주지 않는다. `xvfb xdotool xfwm4 x11-utils dbus`가 필요하다.
 
 ## 폴더
 
-- `host/poc/` CEF 최소 실행 확인용 POC (cefreference의 cefsimple 기반)
-- `third_party/cef/` CEF 158 minimal 리눅스 x64 배포판 (1.6GB, git에 넣지 않음)
-- `scripts/` 검증 스크립트
-- `docs/` 결정과 실측 기록
-- `build/` CMake/Ninja 빌드 출력
+- `host/views/` 브라우저 본체 (Linux/Windows/macOS 공통)
+- `ui/chrome/` 크롬 UI, 새 탭·설정·오류 페이지. 빌드할 때 실행 파일에 들어간다
+- `scripts/` CLI, 브리지, CEF 내려받기, 점검 스크립트
+- `tests/` UI 시험
+- `host/app/`, `host/poc/` 리눅스 전용 초기 시제품 (QML, 최소 실행)
+- `docs/` 초기 실측 기록
 
-## POC 실행
+## 측정값 (2026-12-24, Linux x64, 로컬 페이지, PSS 합계)
 
-```bash
-# 빌드 (이미 되어 있으면 생략)
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
-ninja -C build -j8
+| | 1탭 | 5탭 | 가만히 둘 때 CPU |
+| --- | --- | --- | --- |
+| 현재 | 378MB | 412MB | 1% 미만 |
+| 이전 (c7bb78f) | 366MB | 416MB | 107% |
 
-# 실행 (X 디스플레이 필요. 이 환경은 :99)
-cd build/host/poc/Release
-DISPLAY=:99 ./cef_poc --url=https://example.com
+## 남은 일
 
-# 다른 터미널에서 Playwright 접속 확인
-node scripts/poc-cdp.mjs
-```
-
-## 현재 상태 (2026-12-22)
-
-- [x] CEF 158 최소 앱 빌드, X11에서 실행, CDP 엔드포인트 열림
-- [x] Playwright `connectOverCDP`로 기존 탭 접속, `evaluate` 동작
-- [x] QML 네이티브 셸(`host/app/`) + CEF OSR 콘텐츠 렌더링, 주소창 이동
-- [x] CDP 게이트웨이 프로토타입(`scripts/cdp-gateway.mjs`)으로 Playwright `ctx.newPage()`/`goto`/`close` 통과
-- [x] `NO_STACK_PROTECTOR`를 `main`에 적용해 서브프로세스 stack smashing 제거
-- [x] 다중 탭 UI (탭 스트립, 활성/닫기/새 탭) + 백그라운드 탭 discard(재생성)
-- [x] 호스트 제어 API: Unix 도메인 소켓 / Windows named pipe (TCP 포트 없음)
-- [x] 탭 그룹(색·제목·접기·닫기·해제) + 탭 스트립 상단/왼쪽 전환 — 제어 API, CLI(`scripts/thuthi-browser.mjs`)
-- [x] Edge 스타일 크롬 UI — HTML/CSS/JS(`thb://chrome` 스킴, `CefBrowserView`)로 탭/툴바/주소창/그룹/세로 탭/새 탭 페이지/창 컨트롤 구현
-- [x] Linux X11 프레임리스 창(자체 타이틀바) + HTML 타이틀바 드래그/더블클릭 최대화
-- [x] Edge 메뉴/패널 동작 구현: 즐겨찾기(★ 토글·영속화), 방문 기록, 작업 공간 저장/열기, 설정 페이지,
-      다운로드 저장·목록, 확대/축소/전체 화면, 페이지 정보, 탭/그룹 우클릭 메뉴(그룹 색/이름/접기/해제/닫기),
-      탭 드래그 재정렬, 전역 단축키
-- [x] 페이지 내 찾기(Ctrl+F, 하이라이트·개수·다음/이전) + 인쇄(Ctrl+P → PDF 저장) — MS 계정 인증·Copilot Chat은 제외
-- [x] Playwright `newPage`/`closeTarget` → 호스트 탭 생성/닫기 (CDP 게이트웨이 프로토타입)
-- [x] CDP 게이트웨이를 C++ 호스트 안으로 내장 (CEF per-browser DevTools API), Unix 소켓으로 서빙
-- [x] Playwright `connectOverCDP('ws+unix:///tmp/thuthi-browser-cdp-<uid>:/devtools/browser')`로 포트 없이 접속, `newPage`/`closeTarget`이 호스트 탭 생성/닫기
-- [x] CEF Views 에디션(`thuthi_browser_views`): Qt GUI 제거, 네이티브 Views UI + CefBrowserView → 1탭 326~327MB (Edge 444~529MB, Qt 에디션 370MB)
-- [ ] Views 에디션 백그라운드 탭 discard (버그로 비활성화 중)
-- [x] parallel-browser 브리지 (`scripts/pb-bridge.mjs`): 확장 없이 parallel-browser CLI/데몬이 우리 브라우저의 CDP 유닉스 소켓을 구동 (session/goto/evaluate/close + 녹화 record.start/stop 검증)
-- [x] 메모리 기본 최적화 (Qt 소프트웨어 scene graph, CEF --disable-gpu 기본, libcef strip)
-- [x] 크래시 격리·GPU 가속 유지 기본값: 멀티프로세스, GPU 켬, 탭별 렌더러, discard 60초 → 1탭 370MB / 5탭+discard 369MB
-- [x] Edge 대비 메모리 우위 확인 (격리 사본 Edge 1탭 444~529MB / 5탭 503~589MB vs 우리 370MB / 369MB, PSS 기준)
-- [x] 옵션: `CB_DISABLE_GPU=1`(-21MB), `CB_SINGLE_PROCESS=1`(실험용, 크래시 격리 없음)
-- [ ] macOS/Windows 빌드, Android WebView 셸
-
-## 앱 실행
-
-```bash
-# 빌드 후
-cd build/host/poc/Release          # 런타임 파일을 공유하는 출력 폴더
-DISPLAY=:99 ./thuthi_browser_app --open=https://example.com
-# 기본: 멀티프로세스(탭별 렌더러, 크래시 격리) + GPU 켬 + Qt 소프트웨어 scene graph
-# CB_DISABLE_GPU=1 로 GPU 끔(-21MB), CB_SINGLE_PROCESS=1 은 실험용(크래시 격리 없음)
-# 빌드 후 scripts/strip-runtime.sh 로 libcef.so 디버그 정보 제거 (1.4GB -> 461MB)
-# TCP 포트 없음.
-# 제어 API: /tmp/thuthi-browser-control-<uid> (Unix 도메인 소켓, Windows는 named pipe)
-# CDP API:  /tmp/thuthi-browser-cdp-<uid>     (Playwright용 WebSocket-over-Unix)
-
-# 탭 제어
-curl -s --unix-socket /tmp/thuthi-browser-control-$(id -u) http://localhost/tabs
-curl -s --unix-socket /tmp/thuthi-browser-control-$(id -u) -X POST http://localhost/tabs -d '{"url":"https://example.org"}'
-
-# 탭 그룹 / 탭 스트립 위치 (CLI)
-node scripts/thuthi-browser.mjs group create --title 작업 --color blue --tabs 1,2
-node scripts/thuthi-browser.mjs layout left
-node scripts/thuthi-browser.mjs --help
-
-# Playwright (포트 없이 Unix 소켓으로 접속)
-node scripts/poc-cdp.mjs
-# 스크립트 내부: chromium.connectOverCDP('ws+unix:///tmp/thuthi-browser-cdp-<uid>:/devtools/browser')
-```
-
-## 크로스플랫폼 빌드 (CEF Views 에디션)
-
-`host/views`가 맥/윈도우/리눅스 공통 에디션이다. 각 OS에서 맞는 CEF 배포판을 받아 빌드한다.
-
-```bash
-# 1) 해당 플랫폼의 CEF minimal 배포판 받기 (최신 stable 자동 선택)
-scripts/fetch-cef.sh linux64      # 또는 macosx64 / macosarm64 / windows64 / windows32
-
-# 2) 빌드 (Qt6 Core/Network 필요)
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
-ninja -C build thuthi_browser_views
-```
-
-- Linux: `build/host/views/Release/thuthi_browser_views`
-- Windows: `build/host/views/Release/thuthi_browser_views.exe` (`wWinMain` 엔트리, named pipe `\\.\pipe\thuthi-browser-control|thuthi-browser-cdp`)
-- macOS: `build/host/views/Release/thuthi_browser_views.app` (CEF framework + Helper 앱 5종 번들, `mac/Info.plist.in`, `helper-Info.plist.in`, `process_helper_mac.cc`)
-- QML 에디션(`host/app`)과 POC(`host/poc`)는 리눅스 전용 프로토타입이라 리눅스에서만 빌드된다.
-
-### 플랫폼별 상태
-
-- Linux x64: 기본 빌드·실행·CDP·Playwright·parallel-browser 브리지 검증 완료.
-- Windows/macOS: CMake 분기, 엔트리 포인트(`wWinMain`, `CefScopedLibraryLoader`), 번들/헬퍼, 소켓/브리지 경로를 추가했으나 **이 리눅스 머신에서는 실제 빌드·실행 검증을 못 했다.** 특히 macOS는 Cocoa `NSApplication`(CefAppProtocol) 이벤트 루프 통합을 맥에서 검증해야 한다. Windows CEF/Qt 툴체인으로 빌드 검증이 다음 단계다.
+- Windows/macOS 실제 빌드와 실행 확인. macOS는 Cocoa 이벤트 루프 통합 포함
+- CEF 샌드박스 켜기 (`USE_SANDBOX=OFF`로 빌드한다)
+- 여러 창
+- Android: Kotlin + 시스템 WebView 셸

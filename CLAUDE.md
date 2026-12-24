@@ -38,89 +38,77 @@ scripts/strip-runtime.sh
 ## 구조
 
 - `host/views/` — 크로스플랫폼 CEF Views 에디션 (Qt Core/Network만 링크, GUI 없음)
-  - **UI 구조**: Edge와 같은 둥근 탭/툴바/주소창은 CEF Views 위젯으로 못 그려서, 크롬 UI 전체를
-    `CefBrowserView`에 로드한 HTML/CSS/JS(`thb://chrome/chrome.html`)로 렌더링한다.
-    창 껍데기(CEF Views)는 오른쪽 세로 박스 `[chrome 뷰(상단 86px 또는 툴바 46px)] + [콘텐츠 패널]`
-    이고 왼쪽 세로 탭 모드에서는 루트 가로 박스 앞에 사이드바 크롬 뷰(224px)를 붙인다.
-  - `main.cpp`: `QCoreApplication`, `external_message_pump`, 16ms `QTimer`로 `CefDoMessageLoopWork()`,
-    `ControlServer`/`CdpServer`/`thb://` 스킴 핸들러 시작. Windows는 `wWinMain`.
-    서브프로세스에도 `BrowserApp`을 넘겨 `OnRegisterCustomSchemes`가 모든 프로세스에서 돌게 한다.
-  - `views_window.*`: `CefWindowDelegate` 창 껍데기. 콘텐츠 `CefBrowserView`를 `content_`에 붙이고
-    비활성 탭은 `SetVisible(false)`. 레이아웃 전환 시 크롬 `CefBrowserView`만 다시 만든다(콘텐츠는 재부착 안 함).
-    `thb://chrome/api/state`·`/api/action` 요청을 UI 스레드에서 처리해 탭/그룹/레이아웃/창 제어,
-    즐겨찾기·방문 기록·작업 공간·설정·다운로드 상태 제공.
-    메뉴/패널은 `CefWindow::AddOverlayView(CEF_DOCKING_MODE_CUSTOM)`로 `thb://chrome/popup.html?type=...`를
-    띄우고, 팝업이 내용 높이를 보고하면 `resizeOverlay`로 오버레이 높이를 맞춘다.
-    사용자 UI 데이터는 `profile-app/thuthi-ui.json`(즐겨찾기·기록·작업 공간·설정)에 저장한다.
-    탭을 닫을 때는 `tabWillClose`에서 `CefBrowserView`를 부모에서 뗀 뒤 `CloseBrowser`한다.
-  - `chrome_ui.*`: `thb://chrome/*` 리소스 핸들러(HTML은 임베드 자산, API는 `CefPostTask(TID_UI)`로
-    UI 스레드에 동기 위임), 크롬 UI용 `ChromeUiView`(CefClient/CefLifeSpanHandler/CefBrowserViewDelegate,
-    preferred size로 상단 86 / 툴바 46 / 사이드바 224 지정, 커스텀 URL로 오버레이 `popup.html`도 로드).
-    IO 스레드에서 모델·창을 직접 만지지 않는다.
-  - `window_util.*`: Linux X11에서 `_MOTIF_WM_HINTS`로 WM 장식을 끄고(Edge처럼 자체 타이틀바)
-    HTML 타이틀바 드래그용 `XMoveWindow` 이동을 제공. 다른 OS는 no-op.
-  - `ui/chrome/chrome.html`: Edge 스타일 라이트 크롬 UI(탭 스트립·그룹 칩·툴바·주소창·메뉴·
-    창 컨트롤·세로 탭 사이드바). 폴링으로 `/api/state`를 읽고 동작은 `/api/action`으로 보낸다.
-    탭/그룹 우클릭 메뉴, 탭 드래그 재정렬, 오버레이 바깥 클릭·Esc 닫기, 단축키 지원.
-  - `ui/chrome/popup.html`: 오버레이 메뉴/패널(기본 메뉴, 탭/그룹 컨텍스트 메뉴, 즐겨찾기,
-    기록, 작업 공간, 다운로드, 확장 프로그램, 페이지 정보, 인쇄). 내용 높이에 맞춰 오버레이 크기를 조정한다.
-    MS 계정 인증·Copilot Chat은 의도적으로 없음. 확장 프로그램은 CEF minimal에 확장 로딩 API가 없어 안내만 표시한다.
-  - 페이지 내 찾기(Ctrl+F)는 오버레이가 아니라 활성 탭 문서에 shadow DOM 위젯을 주입한다
-    (`ViewsWindow::openFindInPage` / `kFindInPageJs`). 매치 하이라이트·개수·다음/이전·Esc 닫기를 페이지
-    안에서 처리하고 포커스는 콘텐츠 `CefBrowserView`로 넘긴다. 인쇄(Ctrl+P)는 패널에서 `PrintToPDF`로 저장한다.
-  - `ui/chrome/newtab.html`·`ui/chrome/settings.html`: 새 탭 페이지, 내부 `thb://chrome/settings.html`
-    설정 페이지(탭 레이아웃·새 탭 페이지·검색 엔진 — 실제 `setSetting` 동작).
-  - `scripts/embed-assets.py`가 위 HTML들을 C++ 헤더로 임베드한다.
-  - `browser_tab.*`: 탭 1개. `CefBrowserView` 생성, DevTools 옵저버 등록, 탭 메타(URL/제목/loading/favicon), `groupId`.
-    단축키(Ctrl+T/W/L/R/F/P, F5, F11, Alt+←/→), 다운로드는 `~/Downloads`에 저장하고 목록을 모델에 올린다
-    (`CefDownloadHandler`). `CefPrintHandler`로 `PrintToPDF` 종이 크기를 제공하고 PDF는 `~/Downloads`에 저장한다.
-    **QObject가 수명을 소유**하므로 `AddRef`/`Release` 수동 구현(`delete this` 금지).
-  - `browser_tabs.*`: 탭 목록/활성 인덱스/탭 그룹(`TabGroup`: id/제목/색/접힘)/탭 스트립 위치(`top`/`left`) 상태와 시그널.
-    그룹 API: `createGroup`, `setGroupTitle/Color/Collapsed`, `closeGroup`, `ungroupGroup`, `setTabGroup`.
-  - `control_server.*`: 유닉스 소켓 HTTP API. `GET/POST /tabs`, `/tabs/activate`, `/tabs/close`, `/tabs/move`, `/navigate`,
-    `GET/POST /groups`, `/groups/update`, `/groups/close`, `/groups/ungroup`, `/tabs/group`,
-    `GET /settings`, `POST /settings/tabs-position` (`top`|`left`).
-  - `scripts/thuthi-browser.mjs`: 제어 소켓 CLI. `tabs`, `open`, `activate`, `close`, `move`, `navigate`,
-    `groups`, `group create|update|collapse|close|ungroup|tab`, `layout [top|left]`.
-  - `cdp_server.*`: 유닉스 소켓 위 자체 WebSocket + CDP 서버.
-    - 세션 명령은 `CefBrowserHost::ExecuteDevToolsMethod(0, ...)` + `CefDevToolsMessageObserver`로 전달.
-    - `Runtime.enable` 전에 `Runtime.disable`을 먼저 호출(재접속 시 기본 컨텍스트 replay 보장).
-    - `Target.createTarget` → 호스트 탭 생성, `Target.closeTarget` → 탭 닫기.
+  - **UI 구조**: 크롬 UI 전체를 `CefBrowserView`에 로드한 HTML/CSS/JS(`thb://chrome/chrome.html`)로 그린다.
+    창 껍데기(CEF Views)는 세로 박스 `[chrome 뷰(탭 줄+툴바 86px 또는 툴바 46px, 찾기 막대가 열리면 더 높음)] + [콘텐츠 패널]`
+    이고, 왼쪽 세로 탭 모드에서는 그 앞에 사이드바 크롬 뷰(224px)를 붙인다.
+  - `main.cpp`: 리눅스는 `CefRunMessageLoop()`가 Qt 이벤트까지 돌리고(`CanUseCefMessageLoop`), 나머지는
+    `external_message_pump`를 쓴다. 주기적 타이머로 폴링하지 않는다(유휴 CPU 0에 가까워야 한다).
+    같은 프로필로 두 번째 실행하면 첫 브라우저가 넘겨받으므로 종료 코드 24를 0으로 바꾼다.
+  - `app.*`: `CefApp`. 안전한 플래그만 추가. `ProfileDir()`(프로필 위치), `UrlsFromArguments`(실행 인자),
+    `OnAlreadyRunningAppRelaunch`(두 번째 실행 → 기존 창에 탭. 항상 true를 돌려줘야 CEF 기본 창이 안 뜬다).
+  - `thb_scheme.h`: `thb` 스킴 등록. 모든 프로세스(맥 Helper 포함)에서 같은 플래그로 등록한다.
+  - `views_window.*`: 창, 탭 뷰 배치, 포커스, 단축키(`kShortcuts` → `CefWindow::SetAccelerator`), 오버레이,
+    `/api/state`·`/api/action` 처리, 저장(`thuthi-ui.json`: 즐겨찾기·기록·작업 공간·설정·세션·창 크기).
+    상태가 바뀌면 `notifyUi()`가 페이지의 `thbState(...)`를 부른다. 크롬 페이지는 폴링하지 않는다.
+  - 창은 frameless다. 드래그는 `-webkit-app-region`(CEF draggable regions), 크기 조절은 바깥 4px 테두리로 한다.
+  - `chrome_ui.*`: `thb://chrome/*` 리소스와 API 핸들러, 크롬 페이지용 `ChromeUiView`.
+    페이지 프로세스가 죽으면 다시 불러오고 포커스를 되돌린다.
+  - `browser_tab.*`: 탭 1개. 팝업(`window.opener` 유지), 권한·로그인 요청(`TabPrompt`), 다운로드, 개발자 도구 창,
+    오류 페이지, 재우기(`discard`). **QObject가 수명을 소유**하므로 `AddRef`/`Release`를 직접 구현한다(`delete this` 금지).
+    닫힌 탭은 참조가 모두 풀린 뒤 `BrowserTabs::reapTab`이 지운다.
+  - `browser_tabs.*`: 탭 목록·활성 탭·그룹·다운로드·찾기 상태와 시그널. 닫은 뒤 갈 탭은 `indexAfterClosing`이 정한다.
+  - `control_server.*`: 유닉스 소켓 HTTP API. `GET/POST /tabs`, `/tabs/activate|close|move|group`, `/navigate`,
+    `GET/POST /groups`, `/groups/update|close|ungroup`, `GET /settings`, `POST /settings/tabs-position`.
+    `POST /tabs`는 기본으로 뒤에 연다(`"activate": true`로 앞에).
+  - `cdp_server.*`: 유닉스 소켓 위 자체 WebSocket + CDP 서버. 탭마다 DevTools 에이전트 하나를 모든 클라이언트가 공유하고,
+    `SendDevToolsMessage`로 원문을 그대로 중계한다. 다른 출처 iframe·워커는 자식 세션이다.
+    - `Runtime.enable` 전에 `Runtime.disable`을 먼저 보낸다(재접속 시 기본 컨텍스트 replay 보장).
     - `Target.attachedToTarget`을 `createTarget` 응답보다 먼저 보낸다.
-  - `app.*`: `CefApp`/`CefBrowserProcessHandler`. `OnBeforeCommandLineProcessing`에서 안전한 플래그만 추가.
+    - CDP로 연 탭은 에이전트 탭(`TabOptions.agent`)이다. 항상 뒤에서 그려지고 포커스를 받지 않는다.
+    - 넘겨받기: 브리지가 `ThuthiBrowser.setAgentSession`으로 세션을 알리면 툴바에 버튼이 나오고, 누르면
+      `ThuthiBrowser.controlRequested`가 브리지로 간다. 사용자가 맡은 동안은 `BrowserTab::agentDriven()`이 false다.
+      버튼은 크롬 UI에만 둔다. 페이지 위에 덧그리지 않는다.
+  - `pb_bridge.*`: 설정에서 켜면 내장한 `scripts/pb-bridge.mjs`를 프로필 폴더에 풀어 Node로 실행한다.
+    stdin 파이프가 닫히면 브리지가 스스로 끝난다. stdout의 `[pb-bridge] status {json}` 줄을 읽어 설정 화면에 보여 준다.
+  - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
+- `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
+  - `tokens.css`: 색·간격·모서리·높이·글자 크기. 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
+  - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`, `settings.html`, `error.html`.
+  - 오버레이(`popup.html`)는 하나를 미리 만들어 1px로 접어 두고(`kOverlayFolded`) 다시 쓴다. `SetVisible(true)`나 재생성은 포커스를 빼앗는다.
+- `scripts/thuthi-browser.mjs` — 제어 소켓 CLI (`tabs`, `open`, `activate`, `close`, `move`, `navigate`, `groups`, `group ...`, `layout`)
 - `host/app/` — 리눅스 QML OSR 에디션 (`thuthi_browser_app`). Qt Quick 소프트웨어 scene graph,
   `CefRenderHandler` OSR, `CB_TAB_DISCARD_MS`(기본 60초) 백그라운드 탭 discard 동작.
   - QML은 창 생성 전 `qputenv("QT_QUICK_BACKEND", "software")` (기본값).
-- `scripts/pb-bridge.mjs` — parallel-browser 확장 역할을 대신하는 브리지.
-  - parallel-browser 릴레이(`ws://127.0.0.1:9333/ext`, `PB_RELAY_URL`)에 붙고, 브라우저 CDP 소켓에 CDP 클라이언트로 접속.
-  - 세션을 네이티브 탭 그룹으로 매핑(제어 API로 그룹 생성·탭 배정·제목/색 동기화, `group.collapse` → 그룹 접기).
-  - **tabId는 숫자**여야 한다(데몬이 `Number(tabId)`로 녹화 키를 만든다). `tabToTarget`/`targetToTab` 매핑 유지.
-  - `Page.startScreencast`/`Page.stopScreencast`는 CEF가 메서드 결과를 주지 않으므로 기다리지 않고 `{}` 응답.
-  - CDP 이벤트는 `cdp.event`로 중계(녹화 `Page.screencastFrame` 포함).
-- `scripts/fetch-cef.sh <platform>` — CEF minimal 배포판 다운로드/압축 해제.
+- `scripts/pb-bridge.mjs` — parallel-browser 확장 역할을 대신하는 브리지. **파일 하나, Node 내장 모듈만** 쓴다(브라우저가 내장해서 실행하므로).
+  - parallel-browser 릴레이(`ws://127.0.0.1:9333/ext`, `PB_RELAY_URL`)에 클라이언트로 붙고, 브라우저의 CDP·제어 소켓을 쓴다.
+  - 세션 = 탭 그룹. `tabId`는 숫자여야 한다(데몬이 `Number(tabId)`로 녹화 키를 만든다).
+  - 다른 브라우저의 확장이 릴레이를 쓰고 있으면 `busy`로 양보한다.
+- `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
-- `.github/workflows/build.yml` — Linux/Windows/macOS(x64·arm64) 빌드·패키징.
+- `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).
+- `.github/workflows/build.yml` — Linux/Windows/macOS(x64·arm64) 빌드·패키징, 리눅스에서 UI 시험.
 
 ## 주의사항
 
 - `main` 진입점에는 `NO_STACK_PROTECTOR`를 둔다(서브프로세스 stack smashing 방지).
 - CEF `IMPLEMENT_REFCOUNTING`을 QObject와 같이 쓰지 않는다. Release에서 `delete this`가 실행돼 댕글링이 생긴다.
-- Views 에디션의 백그라운드 탭 discard는 현재 비활성화 상태다. 숨긴 `CefBrowserView`를 닫으면 창이 닫히거나
-  `CloseBrowser`가 끝나지 않는 CEF Views 생명주기 문제가 있어, 고치기 전에는 되살리지 않는다.
-- `thb://chrome`은 내부 전용 커스텀 스킴이다(TCP 포트 아님). `CefRegisterSchemeHandlerFactory` 호출 전에
-  모든 프로세스에서 `OnRegisterCustomSchemes`로 `STANDARD|SECURE|DISPLAY_ISOLATED|CORS_ENABLED|FETCH_ENABLED`를
-  등록해야 한다. 리소스 응답은 `SetMimeType("text/html")`로 주고 `Content-Type` 헤더를 중복 지정하지 않는다.
-- 크롬 HTML 페이지의 `/api/*` 요청은 IO 스레드에서 오므로 `ChromeUiView` 관련 모델/창 조작은 반드시
-  `RunOnUiThreadSync`로 UI 스레드에서 실행한다. 리소스 핸들러의 `Read`는 마지막 청크에서도 `true`를 반환하고
-  다음 호출에서 `false`(bytes_read=0)로 끝내야 페이지가 실패하지 않는다.
-- `CefWindow::AddOverlayView`로 띄운 `popup.html` 오버레이 `CefBrowserView`는 마우스 클릭은 받지만
-  키보드 포커스(`document.hasFocus()`)가 잡히지 않는다(포커스 뷰 지정·`SetFocus(true)` 모두 무효).
-  그래서 입력이 필요한 UI는 오버레이에 두지 않는다: 페이지 내 찾기(Ctrl+F)는 활성 탭 문서에 shadow DOM
-  위젯을 주입하고(`openFindInPage`), 오버레이 메뉴/패널은 클릭·버튼 위주로 둔다. 타이핑이 필요한 이름 입력은
-  마우스로 입력칸을 클릭하면 동작한다(그룹 설정/작업 공간).
-- 탭을 닫거나 레이아웃을 바꿀 때 `CefBrowserView`를 부모에서 먼저 분리해야 CEF 창이 통째로 닫히지 않는다.
-  `views_window`의 `tabWillClose`/`closeOverlay`가 이 순서를 지킨다.
-- `CdpServer`의 세션/탭 매핑은 스레드 안전을 가정하지 않는다. 모든 CEF·소켓 콜백은 Qt 메인 스레드(= CEF UI 스레드)에서 처리한다.
+- **탭 뷰 없애기**: 브라우저는 뷰가 뷰 트리의 일부로 지워질 때만 실제로 끝난다. 떼어 낸 뷰에 `CloseBrowser()`를 부르거나
+  참조만 버리면 페이지가 계속 돈다. 부모에서 먼저 뗀 다음(`tabWillClose`/`tabWillDiscard`) `BrowserTab::destroyView()`로 닫는다.
+- **포커스**: 어디에 타이핑되는지가 가장 깨지기 쉬운 부분이다. 아래를 바꾸면 `tests/ui_test.py`를 여러 번 돌린다.
+  - `focus_content_`가 "포커스가 있어야 할 곳"이다(페이지 또는 크롬 UI). 옮길 때는 `focusContent()`/`focusAddress()`/`refocus()`만 쓴다.
+  - `CefView::RequestFocus()`는 비동기다. 포커스를 가진 뷰를 먼저 숨기면 Tab 키로 옮긴 것처럼 처리되어 다음 페이지 입력칸이
+    전체 선택되고, 다음 타이핑이 글을 덮어쓴다. 그래서 `hideInactiveTabs`를 포커스 이동 뒤로 미룬다.
+  - 크롬 페이지에는 포커스 에뮬레이션(`KeepKeyboardReady`)을 켜 둔다. 스스로 포커스를 잃은 줄 모르므로 `thbBlur()`로 알린다.
+  - 저절로 뜨는 오버레이(권한 요청, 다운로드 패널)는 포커스를 옮기지 않는다(`overlay_keeps_focus_`). 닫을 때 포커스가 거기 있었으면 `returnFocus()`로 되돌린다.
+- 팝업은 기본 허용이다(설정 `blockPopups`). Chromium 자체 차단은 콘텐츠 설정 `POPUPS`로 함께 바꾼다.
+- 탭 재우기는 기본 꺼짐이다(뒤로 가기 기록이 사라진다). 재생 중·글 입력·다운로드·팝업 연 탭·CDP에 붙은 탭·에이전트 탭은 재우지 않는다.
+- `thb://chrome`은 내부 전용 커스텀 스킴이다(TCP 포트 아님). `STANDARD|SECURE|DISPLAY_ISOLATED|CORS_ENABLED|FETCH_ENABLED`로
+  등록한다. 리소스 응답은 `SetMimeType("text/html")`로 주고 `Content-Type` 헤더를 중복 지정하지 않는다.
+- 크롬 페이지의 `/api/*` 요청은 IO 스레드에서 오므로 모델/창 조작은 반드시 `RunOnUiThreadSync`로 UI 스레드에서 실행한다.
+  리소스 핸들러의 `Read`는 마지막 청크에서도 `true`를 반환하고 다음 호출에서 `false`(bytes_read=0)로 끝내야 한다.
+- 쿠키 암호화는 `password-store=basic`이다(키링이 없는 환경에서 시작이 멈추지 않게).
+- `CdpServer`는 스레드 안전을 가정하지 않는다. 모든 CEF·소켓 콜백은 Qt 메인 스레드(= CEF UI 스레드)에서 처리한다.
+  `CefShutdown()` 전에 `PbBridge::shutdown()`과 `CdpServer::shutdown()`을 부른다.
 - 병렬브라우저 브리지 테스트는 Edge 확장과 릴레이 소켓이 충돌하므로 전용 포트를 쓴다:
   `PC_RELAY_PORT=9433 PC_CTRL_PORT=9436` + `PB_RELAY_URL=ws://127.0.0.1:9433/ext`.
 - macOS는 Cocoa `NSApplication`/`CefAppProtocol` 이벤트 루프 통합이 아직 검증되지 않았다.
@@ -129,14 +117,17 @@ scripts/strip-runtime.sh
 ## 검증
 
 ```bash
-# 리눅스 스모크 (Xvfb :98 등 디스플레이 필요)
-DISPLAY=:98 ./build/host/poc/Release/thuthi_browser_views --open=file:///tmp/page.html
-curl -s --unix-socket /tmp/thuthi-browser-control-$(id -u) http://localhost/tabs
+# UI 회귀 시험. 시험마다 별도 Xvfb·프로필·소켓을 쓰므로 실행 중인 브라우저를 건드리지 않는다.
+# 필요: xvfb xdotool xfwm4 x11-utils dbus
+tests/ui_test.py [--binary 경로] [--jobs N] [--shots 폴더] [이름 ...]
+
+# 직접 띄워 볼 때도 소켓과 프로필을 나눈다
+DISPLAY=:98 CB_PROFILE_DIR=/tmp/p CB_CONTROL_SOCKET=/tmp/p.ctl CB_CDP_SOCKET=/tmp/p.cdp \
+  ./build/host/poc/Release/thuthi_browser_views https://example.com
+curl -s --unix-socket /tmp/p.ctl http://localhost/tabs
 
 # Playwright 연결 (브라우저 실행 중)
 node scripts/poc-cdp.mjs
-
-# 찾기(Ctrl+F): 페이지에 주입되는 하이라이트 바 / 인쇄(Ctrl+P): 패널에서 PDF로 ~/Downloads 저장
 
 # 탭 그룹 / 탭 스트립 위치 CLI
 node scripts/thuthi-browser.mjs open https://example.org
@@ -144,7 +135,8 @@ node scripts/thuthi-browser.mjs group create --title 작업 --color blue --tabs 
 node scripts/thuthi-browser.mjs group collapse 1
 node scripts/thuthi-browser.mjs layout left      # 상단/왼쪽 전환 (또는 --tabs=left, CB_TABS_POSITION=left)
 
-# parallel-browser 브리지 (전용 데몬 포트)
+# parallel-browser 브리지 (전용 데몬 포트). 내장 브리지로 볼 때는 브라우저를
+# PB_RELAY_URL=ws://127.0.0.1:9433/ext PC_CTRL_PORT=9436 CB_PARALLEL_BROWSER=1 로 띄운다.
 PC_RELAY_PORT=9433 PC_CTRL_PORT=9436 parallel-browser daemon start &
 PB_RELAY_URL=ws://127.0.0.1:9433/ext node scripts/pb-bridge.mjs &
 PC_RELAY_PORT=9433 PC_CTRL_PORT=9436 parallel-browser nodejs <<'EOF'

@@ -7,89 +7,45 @@
 #include <QLocalSocket>
 #include <QSet>
 #include <QUuid>
-#include <climits>
-#include <cmath>
 
 #include "browser_tab.h"
 #include "browser_tabs.h"
 #include "include/cef_browser.h"
-#include "include/cef_values.h"
+#include "include/cef_devtools_message_observer.h"
 #include "include/cef_version.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_window.h"
 
 namespace {
-
-CefRefPtr<CefDictionaryValue> toCefDict(const QJsonObject& obj);
-
-CefRefPtr<CefValue> toCefValue(const QJsonValue& v) {
-  CefRefPtr<CefValue> cv = CefValue::Create();
-  switch (v.type()) {
-    case QJsonValue::Bool:
-      cv->SetBool(v.toBool());
-      break;
-    case QJsonValue::Double: {
-      const double d = v.toDouble();
-      if (std::isfinite(d) && std::floor(d) == d && d >= INT_MIN &&
-          d <= INT_MAX) {
-        cv->SetInt(static_cast<int>(d));
-      } else {
-        cv->SetDouble(d);
-      }
-      break;
-    }
-    case QJsonValue::String:
-      cv->SetString(CefString(v.toString().toUtf8().toStdString()));
-      break;
-    case QJsonValue::Array: {
-      CefRefPtr<CefListValue> list = CefListValue::Create();
-      const QJsonArray arr = v.toArray();
-      for (int i = 0; i < arr.size(); ++i) {
-        list->SetValue(i, toCefValue(arr.at(i)));
-      }
-      cv->SetList(list);
-      break;
-    }
-    case QJsonValue::Object:
-      cv->SetDictionary(toCefDict(v.toObject()));
-      break;
-    default:
-      cv->SetNull();
-      break;
-  }
-  return cv;
-}
-
-CefRefPtr<CefDictionaryValue> toCefDict(const QJsonObject& obj) {
-  CefRefPtr<CefDictionaryValue> dict = CefDictionaryValue::Create();
-  for (auto it = obj.begin(); it != obj.end(); ++it) {
-    dict->SetValue(CefString(it.key().toUtf8().toStdString()),
-                   toCefValue(it.value()));
-  }
-  return dict;
-}
-
-QJsonValue parseJsonBytes(const QByteArray& bytes) {
-  if (bytes.trimmed().isEmpty()) {
-    return QJsonObject();
-  }
-  QJsonParseError err;
-  const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
-  if (err.error != QJsonParseError::NoError) {
-    return QJsonObject();
-  }
-  if (doc.isObject()) {
-    return doc.object();
-  }
-  if (doc.isArray()) {
-    return doc.array();
-  }
-  return QJsonObject();
-}
 
 QString newHexId() {
   return QUuid::createUuid().toRfc4122().toHex().toUpper();
 }
 
 }  // namespace
+
+// Receives the raw protocol messages of one tab. Raw, because only those say
+// which child session (cross-origin iframe, worker) a message belongs to.
+class CdpServer::AgentObserver : public CefDevToolsMessageObserver {
+ public:
+  AgentObserver(CdpServer* server, int tabId)
+      : server_(server), tab_id_(tabId) {}
+
+  bool OnDevToolsMessage(CefRefPtr<CefBrowser> browser,
+                         const void* message,
+                         size_t message_size) override {
+    server_->onAgentMessage(
+        tab_id_, QByteArray(static_cast<const char*>(message),
+                            static_cast<qsizetype>(message_size)));
+    return true;
+  }
+
+ private:
+  CdpServer* const server_;
+  const int tab_id_;
+
+  IMPLEMENT_REFCOUNTING(AgentObserver);
+};
 
 CdpServer::CdpServer(QObject* parent) : QObject(parent) {
   browserTargetId_ = newHexId();
@@ -102,8 +58,30 @@ CdpServer::CdpServer(QObject* parent) : QObject(parent) {
           &CdpServer::onTabMetaChanged);
   connect(tabs, &BrowserTabs::tabBrowserReady, this,
           &CdpServer::onTabBrowserReady);
+  connect(tabs, &BrowserTabs::agentControlRequested, this,
+          &CdpServer::onAgentControlRequested);
   connect(&server_, &QLocalServer::newConnection, this,
           &CdpServer::onNewConnection);
+}
+
+CdpServer::~CdpServer() {
+  shutdown();
+}
+
+void CdpServer::shutdown() {
+  server_.close();
+  // The sockets are children of server_. Left connected, they would report
+  // their end to this object while its members are already being destroyed.
+  for (Client* client : std::as_const(clients_)) {
+    client->socket->disconnect(this);
+    client->socket->abort();
+    delete client;
+  }
+  clients_.clear();
+  sessions_.clear();
+  agentSessions_.clear();
+  // CEF objects have to be released before CefShutdown().
+  agents_.clear();
 }
 
 bool CdpServer::start(const QString& socketName) {
@@ -126,6 +104,13 @@ void CdpServer::onNewConnection() {
   }
 }
 
+void CdpServer::onAgentControlRequested(const QString& id, bool user) {
+  if (!agentSessions_.contains(id)) return;
+  sendJson(agentSessions_.value(id),
+           {{"method", "ThuthiBrowser.controlRequested"},
+            {"params", QJsonObject{{"id", id}, {"user", user}}}});
+}
+
 void CdpServer::removeClient(int clientId) {
   Client* client = clients_.take(clientId);
   if (!client) {
@@ -141,11 +126,11 @@ void CdpServer::removeClient(int clientId) {
     }
   }
   for (int tabId : affectedTabs) {
-    if (!hasSessionForTab(tabId)) {
-      if (BrowserTab* tab = BrowserTabs::instance()->tabById(tabId)) {
-        tab->setPinned(false);
-      }
-    }
+    releaseTab(tabId);
+  }
+  for (const QString& id : agentSessions_.keys(clientId)) {
+    agentSessions_.remove(id);
+    BrowserTabs::instance()->removeAgentSession(id);
   }
   if (client->socket) {
     client->socket->disconnect(this);
@@ -361,8 +346,13 @@ QJsonObject CdpServer::targetInfo(int tabId) const {
   ti["title"] = tab->title();
   ti["url"] = tab->url();
   ti["attached"] = true;
-  ti["canAccessOpener"] = false;
+  BrowserTab* opener = BrowserTabs::instance()->tabById(tab->openerId());
+  ti["canAccessOpener"] = opener != nullptr;
+  if (opener) {
+    ti["openerId"] = opener->targetId();
+  }
   ti["browserContextId"] = browserContextId_;
+  ti["tabId"] = tabId;  // not in CDP: the id the control API uses
   return ti;
 }
 
@@ -379,7 +369,8 @@ QJsonObject CdpServer::browserTargetInfo() const {
 
 QString CdpServer::createSession(int clientId, int tabId, QString* targetIdOut) {
   for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
-    if (it->clientId == clientId && it->tabId == tabId) {
+    if (it->clientId == clientId && it->tabId == tabId &&
+        it->agentSession.isEmpty()) {
       if (targetIdOut) {
         *targetIdOut = it->targetId;
       }
@@ -400,7 +391,8 @@ QString CdpServer::createSession(int clientId, int tabId, QString* targetIdOut) 
     *targetIdOut = session.targetId;
   }
   tab->setPinned(true);
-  if (!tab->hasBrowser()) {
+  // A popup has its view before its browser is reported to the tab.
+  if (!tab->hasBrowser() && !tab->browserView()) {
     tab->ensureBrowser();
   }
   return session.sessionId;
@@ -411,12 +403,32 @@ void CdpServer::closeSession(const QString& sessionId) {
   if (it == sessions_.end()) {
     return;
   }
-  const int tabId = it->tabId;
-  sessions_.erase(it);
-  if (!hasSessionForTab(tabId)) {
-    if (BrowserTab* tab = BrowserTabs::instance()->tabById(tabId)) {
-      tab->setPinned(false);
-    }
+  const Session session = it.value();
+  dropClientChildren(session);
+  sessions_.remove(sessionId);
+  releaseTab(session.tabId);
+}
+
+// After a client let go of |tabId|: what only it had asked for is undone.
+void CdpServer::releaseTab(int tabId) {
+  const QList<QString> attached =
+      agents_.contains(tabId) ? agents_[tabId].autoAttach.keys()
+                              : QList<QString>();
+  for (const QString& agentSession : attached) {
+    updateAutoAttach(tabId, agentSession);
+  }
+  if (hasSessionForTab(tabId)) {
+    return;
+  }
+  if (agents_.value(tabId).observer) {
+    // The agent outlives its clients. Left on, these would hang every request
+    // and swallow every file dialog of the tab with nobody there to answer.
+    sendToAgent(tabId, QString(), "Fetch.disable", QJsonObject());
+    sendToAgent(tabId, QString(), "Page.setInterceptFileChooserDialog",
+                QJsonObject{{"enabled", false}});
+  }
+  if (BrowserTab* tab = BrowserTabs::instance()->tabById(tabId)) {
+    tab->setPinned(false);
   }
 }
 
@@ -508,16 +520,57 @@ void CdpServer::handleBrowserCommand(int clientId,
     return;
   }
   if (method == "Browser.getWindowForTarget") {
+    // All tabs share the one window.
+    BrowserTab* tab = tabs->activeTab();
+    CefRefPtr<CefWindow> window =
+        tab && tab->browserView() ? tab->browserView()->GetWindow() : nullptr;
+    if (!window) {
+      replyError(clientId, id, QString(), -32000, "Browser window not found");
+      return;
+    }
+    const CefRect rect = window->GetBounds();
     QJsonObject bounds;
-    bounds["left"] = 0;
-    bounds["top"] = 0;
-    bounds["width"] = 1200;
-    bounds["height"] = 800;
-    bounds["windowState"] = "normal";
+    bounds["left"] = rect.x;
+    bounds["top"] = rect.y;
+    bounds["width"] = rect.width;
+    bounds["height"] = rect.height;
+    bounds["windowState"] = window->IsMinimized()    ? "minimized"
+                            : window->IsFullscreen() ? "fullscreen"
+                            : window->IsMaximized()  ? "maximized"
+                                                     : "normal";
     QJsonObject result;
     result["windowId"] = 1;
     result["bounds"] = bounds;
     replyResult(clientId, id, QString(), result);
+    return;
+  }
+  // Not in CDP. A client that drives tabs for an agent describes the agent, so
+  // that the toolbar can offer the user to take over; the answer to that comes
+  // as ThuthiBrowser.controlRequested. It lasts as long as the connection.
+  if (method == "ThuthiBrowser.setAgentSession") {
+    AgentSession session;
+    session.id = params.value("id").toString();
+    session.name = params.value("name").toString();
+    session.color = params.value("color").toString();
+    session.status = params.value("status").toString();
+    session.state = params.value("state").toString("working");
+    for (const QJsonValue& tab : params.value("tabIds").toArray()) {
+      session.tab_ids.append(tab.toInt());
+    }
+    if (session.id.isEmpty()) {
+      replyError(clientId, id, QString(), -32602, "id is missing");
+      return;
+    }
+    agentSessions_.insert(session.id, clientId);
+    tabs->setAgentSession(session);
+    replyResult(clientId, id, QString(), QJsonObject());
+    return;
+  }
+  if (method == "ThuthiBrowser.removeAgentSession") {
+    const QString session = params.value("id").toString();
+    agentSessions_.remove(session);
+    tabs->removeAgentSession(session);
+    replyResult(clientId, id, QString(), QJsonObject());
     return;
   }
   if (method == "Browser.close") {
@@ -575,12 +628,12 @@ void CdpServer::handleBrowserCommand(int clientId,
     if (url.isEmpty()) {
       url = "about:blank";
     }
-    tabs->createTab(url);
-    BrowserTab* tab = tabs->activeTab();
-    if (!tab) {
-      replyError(clientId, id, QString(), -32000, "failed to create tab");
-      return;
-    }
+    // Never disturb the tab the user is looking at: foreground only on request.
+    TabOptions options;
+    options.activate = !params.value("background").toBool(true);
+    options.agent = true;
+    options.group_id = params.value("groupId").toInt(0);  // not in CDP
+    BrowserTab* tab = tabs->openTab(url, options);
     QJsonObject result;
     result["targetId"] = tab->targetId();
     replyResult(clientId, id, QString(), result);
@@ -651,20 +704,23 @@ void CdpServer::handleSessionCommand(int clientId,
     return;
   }
   const int tabId = it->tabId;
+  const bool isTab = it->agentSession.isEmpty();
+  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  if (!tab) {
+    replyError(clientId, id, sessionId, -32000, "tab not found");
+    return;
+  }
 
   if (method == "Target.getTargetInfo") {
     QJsonObject result;
-    result["targetInfo"] = targetInfo(tabId);
+    result["targetInfo"] =
+        isTab ? targetInfo(tabId)
+              : agents_[tabId].children.value(it->agentSession).targetInfo;
     replyResult(clientId, id, sessionId, result);
     return;
   }
-  if (method == "Target.setAutoAttach") {
-    // OOPIF auto-attach is not forwarded to CEF yet.
-    replyResult(clientId, id, sessionId, QJsonObject());
-    return;
-  }
-  if (method == "Runtime.runIfWaitingForDebugger" ||
-      method == "Inspector.enable") {
+  if (isTab && (method == "Runtime.runIfWaitingForDebugger" ||
+                method == "Inspector.enable")) {
     replyResult(clientId, id, sessionId, QJsonObject());
     return;
   }
@@ -673,55 +729,245 @@ void CdpServer::handleSessionCommand(int clientId,
     replyResult(clientId, id, sessionId, QJsonObject());
     return;
   }
-  forwardSessionCommand(clientId, id, sessionId, tabId, method, params);
-}
-
-void CdpServer::forwardSessionCommand(int clientId,
-                                      int originalId,
-                                      const QString& sessionId,
-                                      int tabId,
-                                      const QString& method,
-                                      const QJsonObject& params) {
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
-  if (!tab) {
-    replyError(clientId, originalId, sessionId, -32000, "tab not found");
-    return;
-  }
   if (!tab->browser()) {
     QueuedCommand cmd;
     cmd.clientId = clientId;
-    cmd.originalId = originalId;
+    cmd.originalId = id;
     cmd.sessionId = sessionId;
     cmd.method = method;
     cmd.params = params;
     queued_[tabId].append(cmd);
-    tab->ensureBrowser();
+    if (!tab->browserView()) {
+      tab->ensureBrowser();
+    }
     return;
   }
-  // CEF keeps the per-browser DevTools agent enabled across our sessions.
-  // Re-enabling Runtime without disabling first makes CEF skip replaying the
-  // existing default execution context, so Playwright's next connection
-  // would never learn the page's main-world context id.
+  if (method == "Target.setAutoAttach") {
+    const bool wasAttaching = it->autoAttach;
+    it->autoAttach = params.value("autoAttach").toBool();
+    it->waitForDebugger = params.value("waitForDebuggerOnStart").toBool();
+    const Session session = it.value();
+    if (!session.autoAttach) {
+      dropClientChildren(session);
+    } else if (!wasAttaching) {
+      // Children another client already caused to be attached.
+      const QHash<QString, Child> children = agents_[tabId].children;
+      for (auto child = children.begin(); child != children.end(); ++child) {
+        if (child->parent == session.agentSession) {
+          attachChild(session, child.key(), false);
+        }
+      }
+    }
+    Pending pending;
+    pending.clientId = clientId;
+    pending.originalId = id;
+    pending.sessionId = sessionId;
+    pending.agentSession = session.agentSession;
+    if (!updateAutoAttach(tabId, session.agentSession, &pending)) {
+      replyResult(clientId, id, sessionId, QJsonObject());
+    }
+    return;
+  }
+  forwardSessionCommand(id, it.value(), method, params);
+}
+
+void CdpServer::forwardSessionCommand(int id,
+                                      const Session session,
+                                      const QString& method,
+                                      const QJsonObject& params) {
+  // The agent stays enabled across our clients. Re-enabling Runtime without
+  // disabling first makes it skip replaying the existing default execution
+  // context, so Playwright's next connection would never learn the page's
+  // main-world context id.
   if (method == "Runtime.enable") {
-    tab->browser()->GetHost()->ExecuteDevToolsMethod(
-        0, CefString("Runtime.disable"), nullptr);
-  }
-  CefRefPtr<CefDictionaryValue> dict;
-  if (!params.isEmpty()) {
-    dict = toCefDict(params);
-  }
-  const int cefId = tab->browser()->GetHost()->ExecuteDevToolsMethod(
-      0, CefString(method.toUtf8().toStdString()), dict);
-  if (cefId == 0) {
-    replyError(clientId, originalId, sessionId, -32000,
-               "ExecuteDevToolsMethod failed: " + method);
-    return;
+    sendToAgent(session.tabId, session.agentSession, "Runtime.disable",
+                QJsonObject());
   }
   Pending pending;
-  pending.clientId = clientId;
-  pending.originalId = originalId;
-  pending.sessionId = sessionId;
-  pending_[tabId].insert(cefId, pending);
+  pending.clientId = session.clientId;
+  pending.originalId = id;
+  pending.sessionId = session.sessionId;
+  pending.agentSession = session.agentSession;
+  if (!sendToAgent(session.tabId, session.agentSession, method, params,
+                   &pending)) {
+    replyError(session.clientId, id, session.sessionId, -32000,
+               "SendDevToolsMessage failed: " + method);
+  }
+}
+
+bool CdpServer::sendToAgent(int tabId,
+                            const QString& agentSession,
+                            const QString& method,
+                            const QJsonObject& params,
+                            const Pending* pending) {
+  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  if (!tab || !tab->browser()) {
+    return false;
+  }
+  CefRefPtr<CefBrowserHost> host = tab->browser()->GetHost();
+  Agent& agent = agents_[tabId];
+  if (!agent.observer) {
+    agent.observer =
+        host->AddDevToolsMessageObserver(new AgentObserver(this, tabId));
+    agent.browserId = tab->browser()->GetIdentifier();
+  }
+  const int messageId = nextAgentMessageId_++;
+  QJsonObject message;
+  message["id"] = messageId;
+  message["method"] = method;
+  message["params"] = params;
+  if (!agentSession.isEmpty()) {
+    message["sessionId"] = agentSession;
+  }
+  // The answer can arrive before SendDevToolsMessage returns.
+  if (pending) {
+    agent.pending.insert(messageId, *pending);
+  }
+  const QByteArray json =
+      QJsonDocument(message).toJson(QJsonDocument::Compact);
+  if (!host->SendDevToolsMessage(json.constData(),
+                                 static_cast<size_t>(json.size()))) {
+    if (agents_.contains(tabId)) {
+      agents_[tabId].pending.remove(messageId);
+    }
+    return false;
+  }
+  return true;
+}
+
+bool CdpServer::updateAutoAttach(int tabId,
+                                 const QString& agentSession,
+                                 const Pending* pending) {
+  int wanted = kOff;
+  for (const Session& session : std::as_const(sessions_)) {
+    if (session.tabId == tabId && session.agentSession == agentSession &&
+        session.autoAttach) {
+      wanted = qMax(wanted, session.waitForDebugger ? int(kAttachAndWait)
+                                                    : int(kAttach));
+    }
+  }
+  const int current = agents_[tabId].autoAttach.value(agentSession, kOff);
+  if (wanted == current) {
+    return false;
+  }
+  if (wanted == kOff) {
+    agents_[tabId].autoAttach.remove(agentSession);
+  } else {
+    agents_[tabId].autoAttach.insert(agentSession, wanted);
+  }
+  if (current == kAttachAndWait) {
+    // Whoever wanted them paused is gone and would never resume them.
+    const QHash<QString, Child> children = agents_[tabId].children;
+    for (auto it = children.begin(); it != children.end(); ++it) {
+      if (it->parent == agentSession) {
+        sendToAgent(tabId, it.key(), "Runtime.runIfWaitingForDebugger",
+                    QJsonObject());
+      }
+    }
+  }
+  return sendToAgent(tabId, agentSession, "Target.setAutoAttach",
+                     QJsonObject{{"autoAttach", wanted != kOff},
+                                 {"waitForDebuggerOnStart",
+                                  wanted == kAttachAndWait},
+                                 {"flatten", true}},
+                     pending);
+}
+
+void CdpServer::attachChild(const Session& parent,
+                            const QString& agentSession,
+                            bool waitingForDebugger) {
+  const QJsonObject info =
+      agents_[parent.tabId].children.value(agentSession).targetInfo;
+  Session session;
+  session.sessionId = newHexId();
+  session.clientId = parent.clientId;
+  session.tabId = parent.tabId;
+  session.targetId = info.value("targetId").toString();
+  session.agentSession = agentSession;
+  sessions_.insert(session.sessionId, session);
+
+  QJsonObject params;
+  params["sessionId"] = session.sessionId;
+  params["targetInfo"] = info;
+  params["waitingForDebugger"] = waitingForDebugger;
+  QJsonObject msg;
+  msg["method"] = "Target.attachedToTarget";
+  msg["params"] = params;
+  msg["sessionId"] = parent.sessionId;
+  sendJson(session.clientId, msg);
+}
+
+void CdpServer::dropChild(int tabId, const QString& agentSession) {
+  if (!agents_.contains(tabId) ||
+      !agents_[tabId].children.contains(agentSession)) {
+    return;
+  }
+  const QHash<QString, Child> children = agents_[tabId].children;
+  for (auto it = children.begin(); it != children.end(); ++it) {
+    if (it->parent == agentSession) {
+      dropChild(tabId, it.key());
+    }
+  }
+  failPending(tabId, agentSession);
+  const QString parent = children.value(agentSession).parent;
+  agents_[tabId].children.remove(agentSession);
+  agents_[tabId].autoAttach.remove(agentSession);
+
+  QVector<Session> gone;
+  QHash<int, QString> parentSessions;  // client id -> its parent session
+  for (const Session& session : std::as_const(sessions_)) {
+    if (session.tabId != tabId) continue;
+    if (session.agentSession == agentSession) gone.append(session);
+    if (session.agentSession == parent) {
+      parentSessions.insert(session.clientId, session.sessionId);
+    }
+  }
+  for (const Session& session : gone) {
+    sessions_.remove(session.sessionId);
+    sendDetached(session, parentSessions.value(session.clientId));
+  }
+}
+
+void CdpServer::dropClientChildren(const Session& parent) {
+  if (!agents_.contains(parent.tabId)) return;
+  const QHash<QString, Child> children = agents_[parent.tabId].children;
+  const QList<Session> sessions = sessions_.values();
+  for (const Session& session : sessions) {
+    if (session.clientId != parent.clientId ||
+        session.tabId != parent.tabId || session.agentSession.isEmpty() ||
+        children.value(session.agentSession).parent != parent.agentSession) {
+      continue;
+    }
+    dropClientChildren(session);
+    sessions_.remove(session.sessionId);
+    sendDetached(session, parent.sessionId);
+  }
+}
+
+void CdpServer::sendDetached(const Session& session,
+                             const QString& parentSessionId) {
+  QJsonObject params;
+  params["sessionId"] = session.sessionId;
+  params["targetId"] = session.targetId;
+  QJsonObject msg;
+  msg["method"] = "Target.detachedFromTarget";
+  msg["params"] = params;
+  if (!parentSessionId.isEmpty()) {
+    msg["sessionId"] = parentSessionId;
+  }
+  sendJson(session.clientId, msg);
+}
+
+void CdpServer::failPending(int tabId, const QString& agentSession) {
+  const QList<int> ids = agents_[tabId].pending.keys();
+  for (int messageId : ids) {
+    if (agents_[tabId].pending.value(messageId).agentSession != agentSession) {
+      continue;
+    }
+    const Pending pending = agents_[tabId].pending.take(messageId);
+    replyError(pending.clientId, pending.originalId, pending.sessionId, -32000,
+               "Target closed");
+  }
 }
 
 void CdpServer::onTabCreated(int tabId) {
@@ -729,15 +975,6 @@ void CdpServer::onTabCreated(int tabId) {
   if (!tab) {
     return;
   }
-  connect(tab, &BrowserTab::devToolsMethodResult, this,
-          [this, tabId](int messageId, bool success, const QByteArray& result) {
-            onDevToolsResult(tabId, messageId, success, result);
-          });
-  connect(tab, &BrowserTab::devToolsEvent, this,
-          [this, tabId](const QString& method, const QByteArray& params) {
-            onDevToolsEvent(tabId, method, params);
-          });
-
   const QList<int> clientIds = clients_.keys();
   for (int clientId : clientIds) {
     Client* client = clients_.value(clientId);
@@ -753,26 +990,26 @@ void CdpServer::onTabCreated(int tabId) {
 }
 
 void CdpServer::onTabClosed(int tabId) {
-  QVector<Session> closing;
-  for (auto it = sessions_.begin(); it != sessions_.end();) {
-    if (it->tabId == tabId) {
-      closing.append(it.value());
-      it = sessions_.erase(it);
-    } else {
-      ++it;
+  if (agents_.contains(tabId)) {
+    const QList<QString> children = agents_[tabId].children.keys();
+    for (const QString& agentSession : children) {
+      dropChild(tabId, agentSession);
+    }
+    failPending(tabId, QString());
+    agents_.remove(tabId);
+  }
+  const QVector<QueuedCommand> queued = queued_.take(tabId);
+  for (const QueuedCommand& cmd : queued) {
+    replyError(cmd.clientId, cmd.originalId, cmd.sessionId, -32000,
+               "Target closed");
+  }
+  const QList<Session> sessions = sessions_.values();
+  for (const Session& session : sessions) {
+    if (session.tabId == tabId) {
+      sessions_.remove(session.sessionId);
+      sendDetached(session, QString());
     }
   }
-  for (const Session& session : closing) {
-    QJsonObject params;
-    params["sessionId"] = session.sessionId;
-    params["targetId"] = session.targetId;
-    QJsonObject msg;
-    msg["method"] = "Target.detachedFromTarget";
-    msg["params"] = params;
-    sendJson(session.clientId, msg);
-  }
-  pending_.remove(tabId);
-  queued_.remove(tabId);
 }
 
 void CdpServer::onTabMetaChanged(int tabId) {
@@ -793,59 +1030,80 @@ void CdpServer::onTabMetaChanged(int tabId) {
 }
 
 void CdpServer::onTabBrowserReady(int tabId) {
+  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  if (!tab || !tab->browser()) {
+    return;
+  }
+  // A new browser comes with a new agent.
+  const Agent agent = agents_.value(tabId);
+  if (agent.observer &&
+      agent.browserId != tab->browser()->GetIdentifier()) {
+    agents_.remove(tabId);
+    updateAutoAttach(tabId, QString());
+  }
   const QVector<QueuedCommand> cmds = queued_.take(tabId);
   for (const QueuedCommand& cmd : cmds) {
-    forwardSessionCommand(cmd.clientId, cmd.originalId, cmd.sessionId, tabId,
-                          cmd.method, cmd.params);
+    handleSessionCommand(cmd.clientId, cmd.originalId, cmd.sessionId,
+                         cmd.method, cmd.params);
   }
 }
 
-void CdpServer::onDevToolsResult(int tabId,
-                                 int messageId,
-                                 bool success,
-                                 const QByteArray& result) {
-  auto tabIt = pending_.find(tabId);
-  if (tabIt == pending_.end()) {
+void CdpServer::onAgentMessage(int tabId, const QByteArray& message) {
+  if (!agents_.contains(tabId)) {
     return;
   }
-  auto it = tabIt->find(messageId);
-  if (it == tabIt->end()) {
+  QJsonObject msg = QJsonDocument::fromJson(message).object();
+  const QString agentSession = msg.value("sessionId").toString();
+
+  if (msg.contains("id")) {
+    Agent& agent = agents_[tabId];
+    const auto it = agent.pending.constFind(msg.value("id").toInt());
+    if (it == agent.pending.constEnd()) {
+      return;
+    }
+    const Pending pending = it.value();
+    agent.pending.erase(it);
+    msg["id"] = pending.originalId;
+    msg["sessionId"] = pending.sessionId;
+    sendJson(pending.clientId, msg);
     return;
   }
-  const Pending pending = it.value();
-  tabIt->erase(it);
 
-  QJsonObject msg;
-  msg["id"] = pending.originalId;
-  msg["sessionId"] = pending.sessionId;
-  if (success) {
-    msg["result"] = parseJsonBytes(result);
-  } else {
-    const QJsonValue err = parseJsonBytes(result);
-    if (err.isObject() && !err.toObject().isEmpty()) {
-      msg["error"] = err;
-    } else {
-      QJsonObject fallback;
-      fallback["code"] = -32000;
-      fallback["message"] = "DevTools method failed";
-      msg["error"] = fallback;
+  const QString method = msg.value("method").toString();
+  const QJsonObject params = msg.value("params").toObject();
+  if (method == "Target.attachedToTarget") {
+    const QString childSession = params.value("sessionId").toString();
+    Child child;
+    child.parent = agentSession;
+    child.targetInfo = params.value("targetInfo").toObject();
+    agents_[tabId].children.insert(childSession, child);
+    const QList<Session> sessions = sessions_.values();
+    for (const Session& session : sessions) {
+      if (session.tabId == tabId && session.agentSession == agentSession &&
+          session.autoAttach) {
+        attachChild(session, childSession,
+                    params.value("waitingForDebugger").toBool());
+      }
+    }
+    return;
+  }
+  if (method == "Target.detachedFromTarget") {
+    dropChild(tabId, params.value("sessionId").toString());
+    return;
+  }
+  if (method == "Target.targetInfoChanged") {
+    const QJsonObject info = params.value("targetInfo").toObject();
+    for (Child& child : agents_[tabId].children) {
+      if (child.targetInfo.value("targetId") == info.value("targetId")) {
+        child.targetInfo = info;
+      }
     }
   }
-  sendJson(pending.clientId, msg);
-}
-
-void CdpServer::onDevToolsEvent(int tabId,
-                                const QString& method,
-                                const QByteArray& params) {
-  const QJsonValue parsed = parseJsonBytes(params);
-  for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
-    if (it->tabId != tabId) {
-      continue;
+  const QList<Session> sessions = sessions_.values();
+  for (const Session& session : sessions) {
+    if (session.tabId == tabId && session.agentSession == agentSession) {
+      msg["sessionId"] = session.sessionId;
+      sendJson(session.clientId, msg);
     }
-    QJsonObject msg;
-    msg["method"] = method;
-    msg["params"] = parsed;
-    msg["sessionId"] = it->sessionId;
-    sendJson(it->clientId, msg);
   }
 }

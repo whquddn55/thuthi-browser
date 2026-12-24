@@ -710,18 +710,22 @@ void CdpServer::forwardSessionCommand(int clientId,
   if (!params.isEmpty()) {
     dict = toCefDict(params);
   }
-  const int cefId = tab->browser()->GetHost()->ExecuteDevToolsMethod(
-      0, CefString(method.toUtf8().toStdString()), dict);
-  if (cefId == 0) {
-    replyError(clientId, originalId, sessionId, -32000,
-               "ExecuteDevToolsMethod failed: " + method);
-    return;
-  }
+  // CEF can deliver the result synchronously from ExecuteDevToolsMethod, so the
+  // pending entry has to exist before the call. Ids must increase per browser;
+  // stepping by two leaves room for the auto-assigned Runtime.disable above.
+  static int nextCefId = 1;
+  const int cefId = (nextCefId += 2);
   Pending pending;
   pending.clientId = clientId;
   pending.originalId = originalId;
   pending.sessionId = sessionId;
   pending_[tabId].insert(cefId, pending);
+  if (tab->browser()->GetHost()->ExecuteDevToolsMethod(
+          cefId, CefString(method.toUtf8().toStdString()), dict) == 0) {
+    pending_[tabId].remove(cefId);
+    replyError(clientId, originalId, sessionId, -32000,
+               "ExecuteDevToolsMethod failed: " + method);
+  }
 }
 
 void CdpServer::onTabCreated(int tabId) {

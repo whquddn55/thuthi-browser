@@ -4,13 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>새 탭</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
-  * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    font-family: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system,
-      "Noto Sans", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", Arial, sans-serif;
-    color: #262626;
     background:
       radial-gradient(900px 520px at 12% 8%, rgba(110, 170, 255, .28), transparent 62%),
       radial-gradient(820px 520px at 88% 12%, rgba(102, 214, 190, .20), transparent 62%),
@@ -23,7 +20,7 @@
     overflow-x: hidden;
   }
   .wrap { width: min(660px, 92vw); margin-top: 17vh; display: flex; flex-direction: column; align-items: center; }
-  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: #1f2a3a; font-size: 15px; font-weight: 600; letter-spacing: -.1px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: #1f2a3a; font-size: var(--f4); font-weight: 600; letter-spacing: -.1px; }
   .brand svg { width: 34px; height: 34px; }
   .search {
     width: 100%;
@@ -32,17 +29,17 @@
     align-items: center;
     gap: 10px;
     padding: 0 8px 0 18px;
-    background: #ffffff;
-    border: 1px solid #d7dde8;
+    background: var(--raised);
+    border: 1px solid var(--line);
     border-radius: 26px;
     box-shadow: 0 3px 14px rgba(35, 60, 110, .10), 0 1px 2px rgba(0,0,0,.04);
     transition: border-color .12s ease, box-shadow .12s ease;
   }
   .search:focus-within {
-    border-color: #2169eb;
-    box-shadow: 0 3px 16px rgba(33, 105, 235, .18), 0 0 0 1px #2169eb;
+    border-color: var(--accent);
+    box-shadow: 0 3px 16px rgba(33, 105, 235, .18), 0 0 0 1px var(--accent);
   }
-  .search svg.magnifier { width: 20px; height: 20px; color: #5b6472; flex: none; }
+  .search svg.magnifier { width: 20px; height: 20px; color: var(--muted); flex: none; }
   .search input {
     flex: 1;
     min-width: 0;
@@ -50,25 +47,23 @@
     border: 0;
     outline: 0;
     background: transparent;
-    font-size: 15px;
+    font-size: var(--f4);
     color: #23262c;
-    font-family: inherit;
   }
-  .search input::placeholder { color: #8a93a1; }
+  .search input::placeholder { color: var(--muted); }
   .search button {
     height: 38px;
     padding: 0 16px;
     border: 0;
     border-radius: 19px;
-    background: #2169eb;
+    background: var(--accent);
     color: #fff;
-    font-size: 13px;
+    font-size: var(--f3);
     font-weight: 600;
-    font-family: inherit;
-    cursor: pointer;
+    cursor: default;
     flex: none;
   }
-  .search button:hover { background: #1a5cd4; }
+  .search button:hover { background: var(--accent-hover); }
   .shortcuts {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
@@ -85,7 +80,7 @@
     border-radius: 12px;
     text-decoration: none;
     color: #333a46;
-    font-size: 12px;
+    font-size: var(--f2);
     transition: background .1s ease;
   }
   .shortcut:hover { background: rgba(255,255,255,.75); }
@@ -99,7 +94,7 @@
     box-shadow: 0 2px 6px rgba(30,50,90,.14);
   }
   .shortcut span.label { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .footer { margin-top: auto; padding: 18px 0 16px; color: #8a93a1; font-size: 11.5px; }
+  .footer { margin-top: auto; padding: 18px 0 16px; color: var(--muted); font-size: var(--f1); }
   @media (max-width: 560px) {
     .shortcuts { grid-template-columns: repeat(3, 1fr); }
     .wrap { margin-top: 11vh; }
@@ -121,7 +116,7 @@
         <path fill="url(#edge-wave)" d="M7.5 12.6C11.2 6.8 19.4 4.9 25.8 8.7c5 3 7.2 8.2 6.6 13.7-.5 5.2-4.8 9-10 9.2-4.2.2-7.4-1.9-10.3-5-3.4-3.7-5.8-5.8-9.2-5.8-1.6 0-1.1-.5 4.6-8.2z"/>
         <path fill="#3aa7f0" opacity=".78" d="M32.6 26.1c-4.6 6.3-14.8 7.9-21.4 3.3-4.7-3.3-6.6-8.6-6.1-13.9.5-4.9 4.5-8.7 9.9-8.9 4.2-.2 7.1 1.9 9.7 5.2 3.5 4.4 5.9 5.9 9 5.9 1.5 0 1.1-.3-1.1 8.4z" opacity=".55"/>
       </svg>
-      <span>Microsoft Edge</span>
+      <span>thuthi-browser</span>
     </div>
     <form class="search" id="searchForm" autocomplete="off">
       <svg class="magnifier" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
@@ -153,11 +148,15 @@
   </div>
   <div class="footer">thuthi-browser</div>
   <script>
+    fetch('/api/state').then((r) => r.json()).then((s) => {
+      const name = { bing: 'Bing', google: 'Google', naver: 'NAVER' }[s.settings.searchEngine];
+      if (name) document.getElementById('q').placeholder = `${name}에서 검색하거나 주소 입력`;
+    }).catch(() => {});
     document.getElementById('searchForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const q = document.getElementById('q').value.trim();
       if (!q) return;
-      location.href = 'https://www.bing.com/search?q=' + encodeURIComponent(q);
+      fetch('/api/action?' + new URLSearchParams({ op: 'navigate', url: q }));
     });
   </script>
 </body>

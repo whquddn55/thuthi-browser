@@ -3,8 +3,8 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
 #include <QTimer>
-#include <filesystem>
 
 #include "app.h"
 #include "browser_tabs.h"
@@ -14,6 +14,7 @@
 #include "include/base/cef_compiler_specific.h"
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
+#include "pb_bridge.h"
 #include "views_window.h"
 
 #if defined(Q_OS_UNIX)
@@ -39,39 +40,31 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   QCoreApplication qt_app(argc, argv);
   qt_app.setApplicationName("thuthi-browser");
 
-  QStringList initialUrls;
-  const QStringList args = QCoreApplication::arguments();
-  for (int i = 1; i < args.size(); ++i) {
-    if (args.at(i).startsWith("--open=")) {
-      const QStringList parts =
-          args.at(i).mid(7).split(',', Qt::SkipEmptyParts);
-      for (const QString& u : parts) {
-        initialUrls.append(u);
-      }
-    } else if (args.at(i).startsWith("--tabs=")) {
-      BrowserTabs::instance()->setTabsPosition(args.at(i).mid(7));
+  const QStringList args = QCoreApplication::arguments().mid(1);
+  const QStringList initialUrls = UrlsFromArguments(args, QDir::currentPath());
+  for (const QString& arg : args) {
+    if (arg.startsWith("--tabs=")) {
+      BrowserTabs::instance()->forceTabsPosition(arg.mid(7));
     }
   }
 
   CefSettings settings;
   settings.no_sandbox = true;
   settings.windowless_rendering_enabled = false;
-  settings.external_message_pump = true;
+  const bool cef_loop = CanUseCefMessageLoop();
+  settings.external_message_pump = !cef_loop;
   settings.remote_debugging_port = 0;
   settings.persist_session_cookies = true;
   settings.log_severity = LOGSEVERITY_WARNING;
 
-  std::filesystem::path profile =
-      std::filesystem::current_path() / "profile-app";
-#if defined(OS_WIN)
-  CefString(&settings.root_cache_path).FromWString(profile.wstring());
-#else
-  CefString(&settings.root_cache_path).FromString(profile.string());
-#endif
+  CefString(&settings.root_cache_path)
+      .FromString(QDir::toNativeSeparators(ProfileDir()).toStdString());
 
   CefRefPtr<BrowserApp> cef_app(new BrowserApp());
   if (!CefInitialize(main_args, settings, cef_app.get(), nullptr)) {
-    return CefGetExitCode();
+    // The running browser took over the request: that is a success.
+    const int code = CefGetExitCode();
+    return code == CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED ? 0 : code;
   }
   RegisterChromeSchemeHandler();
 
@@ -105,20 +98,29 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
     qInfo("cdp socket: %s", qPrintable(cdp_server.serverName()));
   }
 
+  PbBridge::instance()->setSockets(cdp_server.serverName(),
+                                   control_server.serverName());
+
   QTimer pump_timer;
-  QObject::connect(&pump_timer, &QTimer::timeout,
-                   []() { CefDoMessageLoopWork(); });
-  pump_timer.start(16);
+  if (!cef_loop) {
+    QObject::connect(&pump_timer, &QTimer::timeout,
+                     []() { CefDoMessageLoopWork(); });
+    pump_timer.start(16);
+  }
 
   int result = 0;
   {
     ViewsWindow* window = new ViewsWindow();
     window->Create(initialUrls);
-    result = qt_app.exec();
+    result = cef_loop ? RunCefMessageLoop() : qt_app.exec();
   }
 
-  pump_timer.stop();
-  CefDoMessageLoopWork();
+  PbBridge::instance()->shutdown();
+  cdp_server.shutdown();
+  if (!cef_loop) {
+    pump_timer.stop();
+    CefDoMessageLoopWork();
+  }
   CefShutdown();
   return result;
 }

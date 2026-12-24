@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Embeds text assets as C++ raw string constants.
+"""Embeds text assets as C++ byte arrays (MSVC caps string literals at 64 KiB).
 
 Usage: embed-assets.py <output.h> NAME=path [NAME=path ...]
 Generates: namespace thuthi_assets { inline const char* const NAME = ...; }
@@ -21,11 +21,11 @@ def main() -> int:
     for item in sys.argv[2:]:
         name, _, path = item.partition("=")
         data = pathlib.Path(path).read_bytes()
-        text = data.decode("utf-8")
-        delim = "THB_ASSET"
-        while f"){delim}\"" in text:
-            delim += "_X"
-        lines.append(f"inline constexpr const char {name}[] = R\"{delim}({text}){delim}\";")
+        lines.append(f"inline constexpr char {name}[] = {{")
+        for i in range(0, len(data), 32):
+            row = ",".join(str(b if b < 128 else b - 256) for b in data[i:i + 32])
+            lines.append(row + ",")
+        lines.append("};")
         lines.append(f"inline constexpr std::size_t {name}Size = {len(data)};")
     lines.append("}  // namespace thuthi_assets")
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")

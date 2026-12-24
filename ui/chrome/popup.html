@@ -4,141 +4,93 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>thuthi-browser menu</title>
+<link rel="stylesheet" href="tokens.css">
 <style>
-  :root {
-    --bg: #f7f7f7;
-    --surface: #ffffff;
-    --text: #232323;
-    --muted: #6f6f6f;
-    --icon: #444444;
-    --line: #dddddd;
-    --hover: #e5e5e5;
-    --accent: #2169eb;
-    --danger: #c42b1c;
-  }
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; height: 100%; overflow: hidden;
-    background: transparent;
-    font-family: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system,
-      "Noto Sans", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", Arial, sans-serif;
-    font-size: 12.5px; color: var(--text);
-    -webkit-font-smoothing: antialiased;
-    user-select: none; -webkit-user-select: none;
-  }
-  button, input { font: inherit; color: inherit; }
-  button { border: 0; background: none; padding: 0; margin: 0; cursor: default; outline: none; }
-  svg { display: block; flex: none; }
-  #app { height: 100%; }
+  html, body { margin: 0; overflow: hidden; background: transparent; font-size: var(--f2); user-select: none; -webkit-user-select: none; }
+  body { padding: 12px; }  /* matches kOverlayMargin: room for the shadow */
+  svg { display: block; flex: none; width: 16px; height: 16px; }
   .panel {
-    height: auto; max-height: 100%; display: flex; flex-direction: column;
-    background: var(--bg);
-    border: 1px solid #b9b9b9;
-    border-radius: 10px;
+    max-height: var(--max, 560px);
+    display: flex; flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r4);
     overflow: hidden;
-    box-shadow: 0 8px 26px rgba(0, 0, 0, .28);
+    box-shadow: var(--shadow);
+    animation: open var(--fast);
   }
-  .menu { padding: 5px 0; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
-  .menu::-webkit-scrollbar, .list::-webkit-scrollbar { width: 9px; }
-  .menu::-webkit-scrollbar-thumb, .list::-webkit-scrollbar-thumb {
-    background: rgba(0,0,0,.22); border-radius: 5px; border: 2px solid var(--bg);
+  @keyframes open { from { opacity: 0; transform: translateY(-4px); } }
+  .menu, .list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s1); }
+  .menu::-webkit-scrollbar, .list::-webkit-scrollbar { width: 8px; }
+  .menu::-webkit-scrollbar-thumb, .list::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: var(--r1); }
+
+  /* every selectable line: 8px inside the 4px list padding = 12px from the edge */
+  .item, .row, .zoom-row {
+    width: 100%; min-height: var(--h3);
+    padding: 0 var(--s2);
+    border-radius: var(--r2);
+    display: flex; align-items: center; gap: var(--s3);
+    text-align: left; white-space: nowrap;
   }
-  .item {
-    width: 100%; min-height: 34px; padding: 0 12px;
-    display: flex; align-items: center; gap: 10px;
-    color: var(--text); text-align: left; white-space: nowrap;
-  }
-  .item:hover { background: var(--hover); }
-  .item .ico { width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; color: var(--icon); flex: none; }
-  .item .ico svg { width: 16px; height: 16px; }
-  .item .label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
-  .item .hint { color: var(--muted); font-size: 11px; flex: none; }
-  .item.danger .label { color: var(--danger); }
-  .divider { height: 1px; background: var(--line); margin: 5px 0; }
-  .header {
-    display: flex; align-items: center; gap: 8px;
-    padding: 11px 10px 11px 14px;
-    border-bottom: 1px solid var(--line);
-    background: #f1f1f1; flex: none;
-  }
-  .header .title { flex: 1; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .header .sub { display: inline-block; font-size: 11.5px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .row { min-height: 44px; padding: 6px var(--s2); }
+  .item:hover, .row.clickable:hover, .item.current, .row.current { background: var(--hover); }
+  .item:active, .row.clickable:active { background: var(--pressed); }
+  .item:disabled { opacity: .4; }
+  .ico, .fav { width: 16px; height: 16px; flex: none; color: var(--muted); display: flex; }
+  .fav img { width: 16px; height: 16px; object-fit: contain; }
+  .label, .body { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hint, .url, .sub, .note { color: var(--muted); font-size: var(--f1); }
+  .item.danger .label, .item.danger .ico { color: var(--danger); }
+  .name, .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .url { margin-top: 2px; }
+  .divider { height: 1px; background: var(--line); margin: var(--s1) var(--s2); }
+  .bar { height: 3px; margin-top: 6px; border-radius: var(--pill); background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); transition: width var(--fast); }
+
+  .header, .footer { flex: none; display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s3); }
+  .header { min-height: 44px; border-bottom: 1px solid var(--line); }
+  .footer { border-top: 1px solid var(--line); padding-right: var(--s3); }
+  .title { flex: 1; font-size: var(--f3); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { font-weight: 400; margin-left: var(--s2); }
   .icon-btn {
-    width: 28px; height: 28px; border-radius: 6px;
-    display: inline-flex; align-items: center; justify-content: center; color: #444;
-    flex: none;
+    width: var(--h2); height: var(--h2); border-radius: var(--r2); flex: none;
+    display: flex; align-items: center; justify-content: center; color: var(--muted);
   }
-  .icon-btn:hover { background: rgba(0,0,0,.09); }
+  .icon-btn:hover { background: var(--hover); color: var(--text); }
+  .icon-btn:active { background: var(--pressed); }
   .icon-btn svg { width: 14px; height: 14px; }
-  .list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 5px 0; }
-  .row {
-    display: flex; align-items: center; gap: 10px;
-    padding: 7px 10px 7px 12px; min-height: 42px;
-  }
-  .row.clickable:hover { background: var(--hover); }
-  .row .fav { width: 18px; height: 18px; flex: none; display: flex; align-items: center; justify-content: center; color: #555; }
-  .row .fav img { width: 16px; height: 16px; object-fit: contain; }
-  .row .body { flex: 1 1 auto; min-width: 0; }
-  .row .name { display: block; font-size: 12.5px; color: #222; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .url { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-  .row .del {
-    width: 26px; height: 26px; border-radius: 6px; flex: none;
-    display: flex; align-items: center; justify-content: center; color: #666;
-  }
-  .row .del:hover { background: rgba(0,0,0,.1); color: #222; }
-  .row .del svg { width: 12px; height: 12px; }
-  .empty { padding: 34px 24px; text-align: center; color: var(--muted); line-height: 1.6; font-size: 12.5px; }
-  .footer {
-    padding: 8px 10px; border-top: 1px solid var(--line);
-    display: flex; gap: 8px; align-items: center; background: #f1f1f1; flex: none;
-  }
   .btn {
-    height: 28px; padding: 0 12px; border-radius: 6px;
-    background: #e3e3e3; border: 1px solid #c2c2c2; color: #222;
-    display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    height: var(--h2); padding: 0 var(--s3); border-radius: var(--r2);
+    background: var(--raised); border: 1px solid var(--line-strong);
+    display: inline-flex; align-items: center; gap: 6px; flex: none;
   }
-  .btn:hover { background: #d8d8d8; }
+  .btn:hover { background: var(--surface); border-color: var(--muted); }
+  .btn:active { background: var(--line); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .btn.primary:hover { background: #195bcb; }
+  .btn.primary:hover, .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn.primary:focus-visible { outline-color: var(--text); }
   .btn:disabled { opacity: .45; }
-  .btn svg { width: 13px; height: 13px; }
+  .btn svg { width: 14px; height: 14px; }
   .input {
-    height: 30px; flex: 1 1 auto; min-width: 0;
-    border: 1px solid #bbb; border-radius: 6px; background: #fff;
-    padding: 0 9px; outline: none; color: #222; font-size: 12.5px;
-    user-select: text; -webkit-user-select: text;
+    height: var(--h2); flex: 1 1 auto; min-width: 0; width: 100%;
+    border: 1px solid var(--line-strong); border-radius: var(--r2); background: var(--raised);
+    padding: 0 var(--s2); user-select: text; -webkit-user-select: text;
   }
-  .input:focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-  .zoom-row { display: flex; align-items: center; gap: 8px; padding: 5px 9px 5px 12px; min-height: 36px; }
-  .zoom-row .label { flex: 1; display: flex; align-items: center; gap: 10px; color: var(--text); }
-  .zoom-row .label .ico { width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; color: var(--icon); }
-  .zoom-row .label .ico svg { width: 16px; height: 16px; }
-  .zoom-ctrl { display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: 11.5px; }
-  .zoom-ctrl .zbtn { width: 24px; height: 24px; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: #333; }
-  .zoom-ctrl .zbtn:hover { background: var(--hover); }
-  .zoom-ctrl .zval { min-width: 40px; text-align: center; color: #333; }
-  .swatches { display: flex; align-items: center; gap: 7px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  .swatch {
-    width: 20px; height: 20px; border-radius: 50%; flex: none;
-    border: 2px solid transparent; background: var(--c);
-  }
-  .swatch:hover { transform: scale(1.08); }
-  .swatch.selected { border-color: #333; box-shadow: inset 0 0 0 2px var(--bg); }
-  .section-label { padding: 10px 12px 4px; color: var(--muted); font-size: 11px; }
-  .workspace-urls { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-  .pageinfo { padding: 14px; line-height: 1.6; font-size: 12.5px; }
-  .findbar { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 10px; }
-  .find-input { height: 30px; min-width: 0; flex: 1 1 auto; }
-  .find-count { min-width: 42px; text-align: right; color: var(--muted); font-size: 11.5px; flex: none; padding-right: 2px; }
-  .print-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
-  .print-page { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-  .print-page .pt { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .print-page .pu { margin-top: 3px; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .print-note { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
-  .print-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
-  .pageinfo b { display: block; margin-bottom: 2px; }
-  .pageinfo .k { color: var(--muted); font-size: 11px; margin-top: 10px; }
-  .pageinfo .v { word-break: break-all; user-select: text; -webkit-user-select: text; }
+  .input:focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
+  .empty { padding: var(--s5); text-align: center; color: var(--muted); line-height: 1.6; }
+  .content { padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); line-height: 1.5; }
+  .content .k { color: var(--muted); font-size: var(--f1); }
+  .content .v { word-break: break-all; user-select: text; -webkit-user-select: text; }
+  .actions { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s1); }
+  .zoom-ctrl { display: flex; align-items: center; margin-right: calc(-1 * var(--s1)); }
+  .zoom-ctrl .icon-btn { font-size: var(--f4); }
+  .zval { min-width: 48px; height: var(--h2); border-radius: var(--r2); }
+  .zval:hover { background: var(--hover); }
+  .swatches { display: flex; align-items: center; justify-content: space-between; padding: var(--s3) var(--s3) 0; }
+  .swatch { width: var(--h1); height: var(--h1); border-radius: 50%; background: var(--c); }
+  .swatch:hover { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line-strong); }
+  .swatch.selected { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+  .toast { padding: var(--s2) var(--s3); text-align: center; }
 </style>
 </head>
 <body>
@@ -146,10 +98,10 @@
 <script>
 (() => {
   'use strict';
-  const params = new URLSearchParams(location.search);
-  const TYPE = params.get('type') || 'main';
-  const TAB_ID = params.get('tabId');
-  const GROUP_ID = params.get('groupId');
+  // The browser keeps this page loaded and reopens it through thbOpen().
+  let TYPE = '';
+  let TAB_ID = null;
+  let GROUP_ID = null;
   const GROUP_COLORS = [
     ['blue', '#8ab4f8'], ['red', '#f28b82'], ['yellow', '#fdd663'],
     ['green', '#81c995'], ['pink', '#ff8bcb'], ['purple', '#c58af9'],
@@ -178,6 +130,7 @@
     chevronUp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>',
     chevronDown: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
     search: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7.8" cy="7.8" r="4.6"/><path d="M11.3 11.3L15 15"/></svg>',
+    code: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5L2.5 9 6 13M12 5l3.5 4L12 13"/></svg>',
     print: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V3h8v3.5"/><rect x="3" y="6.5" width="12" height="6" rx="1.5"/><path d="M5.5 10.5h7V15h-7z"/><circle cx="12.6" cy="8.8" r=".6" fill="currentColor" stroke="none"/></svg>',
     info: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="9" cy="9" r="6.5"/><path d="M9 8.2v4" stroke-linecap="round"/><circle cx="9" cy="5.7" r=".8" fill="currentColor" stroke="none"/></svg>'
   };
@@ -186,18 +139,9 @@
   const app = document.getElementById('app');
   let state = null;
   let lastRenderKey = '';
-  let failedFavicons = new Set();
+  const failedFavicons = new Set();
   let lastReportedHeight = 0;
 
-  async function refreshOnce() {
-    try {
-      const res = await fetch('/api/state', { cache: 'no-store' });
-      if (!res.ok) return null;
-      state = await res.json();
-      render();
-      return state;
-    } catch { return null; }
-  }
   async function act(op, extra) {
     const q = new URLSearchParams({ op, ...(extra || {}) });
     try {
@@ -208,11 +152,10 @@
       return reply;
     } catch { return null; }
   }
-  async function run(op, extra, closeAfter = true) {
-    const reply = await act(op, extra);
-    if (closeAfter) await act('closeOverlay');
-    else await refreshOnce();
-    return reply;
+  // Close first: the menu is gone the moment it is used.
+  async function run(op, extra) {
+    await act('closeOverlay');
+    return act(op, extra);
   }
 
   function favIcon(item) {
@@ -242,31 +185,39 @@
     return `<div class="menu">
       ${itemHtml('newTab', I.plus, '새 탭', 'Ctrl+T')}
       <div class="zoom-row">
-        <span class="label"><span class="ico">${I.zoom}</span>확대/축소</span>
+        <span class="ico">${I.zoom}</span><span class="label">확대/축소</span>
         <span class="zoom-ctrl">
-          <button class="zbtn" data-op="zoomOut" title="축소">−</button>
-          <button class="zval" data-op="zoomReset" title="100%로 재설정">${zoom}%</button>
-          <button class="zbtn" data-op="zoomIn" title="확대">+</button>
+          <button class="icon-btn" data-op="zoomOut" title="축소 (Ctrl+-)">−</button>
+          <button class="zval" data-op="zoomReset" title="100%로 재설정 (Ctrl+0)">${zoom}%</button>
+          <button class="icon-btn" data-op="zoomIn" title="확대 (Ctrl++)">+</button>
         </span>
       </div>
       <div class="divider"></div>
-      ${itemHtml('openOverlay', I.star, '즐겨찾기', '', 'data-sub="favorites"')}
-      ${itemHtml('openOverlay', I.clock, '기록', '', 'data-sub="history"')}
+      ${itemHtml('openOverlay', I.star, '즐겨찾기', 'Ctrl+Shift+O', 'data-sub="favorites"')}
+      ${itemHtml('openOverlay', I.clock, '기록', 'Ctrl+H', 'data-sub="history"')}
       ${itemHtml('openOverlay', I.people, '작업 공간', '', 'data-sub="workspaces"')}
-      ${itemHtml('openOverlay', I.download, '다운로드', '', 'data-sub="downloads"')}
+      ${itemHtml('openOverlay', I.download, '다운로드', 'Ctrl+J', 'data-sub="downloads"')}
       ${itemHtml('openOverlay', I.puzzle, '확장 프로그램', '', 'data-sub="extensions"')}
       <div class="divider"></div>
       ${itemHtml('openFind', I.search, '페이지에서 찾기', 'Ctrl+F')}
       ${itemHtml('openOverlay', I.print, '인쇄', 'Ctrl+P', 'data-sub="print"')}
+      ${itemHtml('devTools', I.code, '개발자 도구', 'F12')}
       ${itemHtml('toggleFullscreen', I.fullscreen, s.window && s.window.fullscreen ? '전체 화면 종료' : '전체 화면', 'F11')}
       <div class="divider"></div>
       ${itemHtml('openSettings', I.gear, '설정')}
-      ${itemHtml('windowClose', I.power, '닫기', '', '', 'danger')}
+      ${itemHtml('windowClose', I.power, '브라우저 닫기', 'Ctrl+Shift+W', '', 'danger')}
     </div>`;
   }
 
   function activeTab(s) {
     return (s.tabs || []).find(t => String(t.id) === String(TAB_ID)) || (s.tabs || []).find(t => t.active);
+  }
+
+  // Taking over from the agent of a tab in |tabs|, also when it is not in front.
+  function agentItems(s, tabs) {
+    return (s.agents || []).filter(a => tabs.some(t => a.tabIds.includes(t.id))).map(a =>
+      itemHtml('agentControl', I.people, a.state === 'working' ? '내가 하기' : '에이전트에게 돌려주기', '',
+               `data-agent="${esc(a.id)}" data-user="${a.state === 'working' ? '1' : '0'}"`)).join('');
   }
 
   function renderTabMenu(s) {
@@ -275,10 +226,10 @@
     const group = (s.groups || []).find(g => g.id === tab.groupId);
     let html = `<div class="menu">
       ${itemHtml('newTab', I.plus, '새 탭', 'Ctrl+T')}
-      ${itemHtml('reload', I.reload, '다시 로드', 'Ctrl+R')}
+      ${itemHtml('reload', I.reload, '새로 고침', 'Ctrl+R', `data-id="${tab.id}"`)}
       ${itemHtml('newTab', I.copy, '탭 복제', '', `data-url="${esc(tab.url)}"`)}
       ${itemHtml('close', I.close, '탭 닫기', 'Ctrl+W', `data-id="${tab.id}"`)}
-      <div class="divider"></div>`;
+      <div class="divider"></div>${agentItems(s, [tab])}`;
     if (group) {
       html += itemHtml('openOverlay', I.group, '그룹 이름 및 색 변경', '', `data-sub="group" data-group="${group.id}"`);
       html += itemHtml('groupCollapseToggle', I.group, group.collapsed ? '그룹 펼치기' : '그룹 접기', '', `data-group="${group.id}" data-collapsed="${group.collapsed ? '0' : '1'}"`);
@@ -297,14 +248,15 @@
     const swatches = GROUP_COLORS.map(([name, hex]) =>
       `<button class="swatch ${group.color === name ? 'selected' : ''}" style="--c:${hex}" title="${name}" data-op="groupUpdate" data-group="${group.id}" data-color="${name}"></button>`
     ).join('');
-    const count = (s.tabs || []).filter(t => t.groupId === group.id).length;
-    return `<div class="header"><span class="title">그룹 설정</span><span class="sub">탭 ${count}개</span></div>
-      <div class="swatches">${swatches}</div>
-      <div class="footer" style="border-top:0; border-bottom:1px solid var(--line); background:transparent;">
-        <input id="groupName" class="input" value="${esc(group.title)}" placeholder="그룹 이름" spellcheck="false">
+    const members = (s.tabs || []).filter(t => t.groupId === group.id);
+    return panelHeader('그룹 설정', `탭 ${members.length}개`) +
+      `<div class="swatches">${swatches}</div>
+      <div class="content"><div class="actions" style="margin:0">
+        <input id="groupName" class="input" value="${esc(group.title)}" placeholder="그룹 이름" aria-label="그룹 이름" spellcheck="false">
         <button class="btn primary" data-op="groupUpdateTitle" data-group="${group.id}">적용</button>
-      </div>
-      <div class="menu">
+      </div></div>
+      <div class="menu" style="border-top:1px solid var(--line)">
+        ${agentItems(s, members)}
         ${itemHtml('groupCollapseToggle', I.group, group.collapsed ? '그룹 펼치기' : '그룹 접기', '', `data-group="${group.id}" data-collapsed="${group.collapsed ? '0' : '1'}"`)}
         ${itemHtml('groupUngroup', I.close, '그룹 해제', '', `data-group="${group.id}"`)}
         ${itemHtml('groupClose', I.trash, '그룹 닫기', '', `data-group="${group.id}"`, 'danger')}
@@ -320,16 +272,16 @@
     const favs = s.favorites || [];
     let body = '';
     if (!favs.length) {
-      body = `<div class="empty">즐겨찾기가 없습니다.<br>주소 표시줄의 ★를 눌러 현재 페이지를 추가하세요.</div>`;
+      body = `<div class="empty">즐겨찾기가 없습니다.<br>주소 표시줄의 ★나 Ctrl+D로 추가하세요.</div>`;
     } else {
       body = `<div class="list">` + favs.map(f => `<div class="row clickable" data-op="navigate" data-url="${esc(f.url)}">
           <span class="fav">${favIcon(f)}</span>
           <span class="body"><span class="name">${esc(f.title)}</span><span class="url">${esc(f.url)}</span></span>
-          <button class="del" data-op="removeFavorite" data-url="${esc(f.url)}" title="삭제">${I.trash}</button>
+          <button class="icon-btn" data-op="removeFavorite" data-url="${esc(f.url)}" title="삭제">${I.trash}</button>
         </div>`).join('') + `</div>`;
     }
     return panelHeader('즐겨찾기', `${favs.length}개`) + body +
-      `<div class="footer"><button class="btn primary" data-op="toggleFavorite">${I.star}<span>현재 페이지 추가/해제</span></button></div>`;
+      `<div class="footer"><button class="btn primary" data-op="toggleFavorite">${I.star}<span>${s.bookmarked ? '현재 페이지 제거' : '현재 페이지 추가'}</span></button></div>`;
   }
 
   function renderHistory(s) {
@@ -341,7 +293,7 @@
       body = `<div class="list">` + hist.slice(0, 120).map(h => `<div class="row clickable" data-op="navigate" data-url="${esc(h.url)}">
           <span class="fav">${favIcon({url: h.url})}</span>
           <span class="body"><span class="name">${esc(h.title)}</span><span class="url">${esc(h.url)} · ${timeAgo(h.time)}</span></span>
-          <button class="del" data-op="removeHistory" data-url="${esc(h.url)}" data-time="${Number(h.time) || 0}" title="삭제">${I.trash}</button>
+          <button class="icon-btn" data-op="removeHistory" data-url="${esc(h.url)}" data-time="${Number(h.time) || 0}" title="삭제">${I.trash}</button>
         </div>`).join('') + `</div>`;
     }
     return panelHeader('기록', `${hist.length}개`) + body +
@@ -357,12 +309,12 @@
       body = `<div class="list">` + list.map(w => `<div class="row clickable" data-op="openWorkspace" data-id="${w.id}">
           <span class="fav">${I.people}</span>
           <span class="body"><span class="name">${esc(w.name)}</span>
-          <span class="workspace-urls">탭 ${w.urls.length}개 · ${esc((w.urls[0] || ''))}${w.urls.length > 1 ? ' …' : ''}</span></span>
-          <button class="del" data-op="removeWorkspace" data-id="${w.id}" title="삭제">${I.trash}</button>
+          <span class="url">탭 ${w.urls.length}개 · ${esc((w.urls[0] || ''))}${w.urls.length > 1 ? ' …' : ''}</span></span>
+          <button class="icon-btn" data-op="removeWorkspace" data-id="${w.id}" title="삭제">${I.trash}</button>
         </div>`).join('') + `</div>`;
     }
     return panelHeader('작업 공간', `${list.length}개`) + body +
-      `<div class="footer"><input id="wsName" class="input" placeholder="작업 공간 이름" spellcheck="false"><button class="btn primary" data-op="saveWorkspace">${I.plus}<span>현재 탭 저장</span></button></div>`;
+      `<div class="footer"><input id="wsName" class="input" placeholder="작업 공간 이름" aria-label="작업 공간 이름" spellcheck="false"><button class="btn primary" data-op="saveWorkspace">${I.plus}<span>현재 탭 저장</span></button></div>`;
   }
 
   function renderDownloads(s) {
@@ -378,17 +330,21 @@
       return `${(n / 1048576).toFixed(1)} MB`;
     };
     const rows = items.map(d => {
-      let status = '다운로드 중';
-      if (d.state === 'completed') status = '완료';
-      else if (d.state === 'canceled') status = '취소됨';
-      else if (d.total > 0) status = `${Math.round(d.received * 100 / d.total)}% · ${fmt(d.received)} / ${fmt(d.total)}`;
-      return `<div class="row">
+      const done = d.state === 'completed';
+      const running = d.state === 'in_progress';
+      const percent = d.total > 0 ? Math.min(100, Math.round(d.received * 100 / d.total)) : 0;
+      let status = done ? '완료' : '취소됨';
+      if (running) status = d.total > 0 ? `${percent}% · ${fmt(d.received)} / ${fmt(d.total)}` : d.received ? fmt(d.received) : '저장하는 중';
+      return `<div class="row ${done ? 'clickable' : ''}" ${done ? `data-op="openDownload" data-id="${d.id}" title="열기"` : ''}>
         <span class="fav">${I.download}</span>
         <span class="body"><span class="name">${esc(d.name)}</span>
-        <span class="url">${esc(d.path)} · ${esc(status)}</span></span>
+        <span class="url">${esc(status)}</span>${running ? `<div class="bar"><i style="width:${percent || 10}%"></i></div>` : ''}</span>
+        ${done ? `<button class="icon-btn" data-op="showDownload" data-id="${d.id}" title="폴더에서 보기">${I.folder}</button>` : ''}
+        ${running && d.id > 0 ? `<button class="icon-btn" data-op="cancelDownload" data-id="${d.id}" title="취소">${I.close}</button>` : ''}
       </div>`;
     }).join('');
-    return panelHeader('다운로드', `${items.length}개`) + `<div class="list">${rows}</div>`;
+    return panelHeader('다운로드', `${items.length}개`) + `<div class="list">${rows}</div>` +
+      `<div class="footer"><button class="btn" data-op="clearDownloads">${I.trash}<span>완료된 항목 지우기</span></button></div>`;
   }
 
   function renderExtensions(s) {
@@ -401,35 +357,43 @@
     if (!tab) return panelHeader('페이지 정보') + `<div class="empty">활성 탭이 없습니다.</div>`;
     const url = tab.url || '';
     let secure = '정보 없음';
-    if (url.startsWith('https://') || url.startsWith('thb://')) secure = '연결이 안전함';
-    else if (url.startsWith('file://')) secure = '로컬 파일';
-    else if (url.startsWith('http://')) secure = '연결이 안전하지 않음';
+    if (url.startsWith('https://')) secure = '암호화된 연결 (HTTPS)';
+    else if (url.startsWith('thb://')) secure = '브라우저 내부 페이지';
+    else if (url.startsWith('file://')) secure = '이 컴퓨터의 파일';
+    else if (url.startsWith('http://')) secure = '암호화되지 않은 연결 (HTTP)';
     return panelHeader('페이지 정보') +
-      `<div class="pageinfo">
-        <b>${esc(tab.title || '제목 없음')}</b>
-        <div class="k">주소</div><div class="v">${esc(url)}</div>
-        <div class="k">연결</div><div class="v">${esc(secure)}</div>
-        <div class="k">확대/축소</div><div class="v">${s.zoomPercent || 100}%</div>
-        <div class="k">탭</div><div class="v">ID ${tab.id}${tab.groupId ? ` · 그룹 ${tab.groupId}` : ''}</div>
+      `<div class="content">
+        <div><div class="k">제목</div><div class="v">${esc(tab.title || '제목 없음')}</div></div>
+        <div><div class="k">주소</div><div class="v">${esc(url.slice(0, 600))}</div></div>
+        <div><div class="k">연결</div><div class="v">${esc(secure)}</div></div>
       </div>`;
   }
 
-  function renderFind() {
-    return `<div class="findbar">
-      <input id="findInput" class="input find-input" placeholder="페이지에서 찾기" spellcheck="false" autocomplete="off">
-      <span class="find-count" id="findCount"></span>
-      <button class="icon-btn" data-op="findNext" data-forward="0" title="이전 일치 (Shift+Enter)">${I.chevronUp}</button>
-      <button class="icon-btn" data-op="findNext" data-forward="1" title="다음 일치 (Enter)">${I.chevronDown}</button>
-      <button class="icon-btn" data-op="closeFind" title="닫기 (Esc)">${I.close}</button>
-    </div>`;
-  }
-
-  function updateFindCount(s) {
-    const el = document.getElementById('findCount');
-    if (!el) return;
-    const f = (s && s.find) || {};
-    if (!f.text) el.textContent = '';
-    else el.textContent = f.count > 0 ? `${Math.min(f.count, (f.ordinal || 0) + 1)}/${f.count}` : '0/0';
+  function renderPrompt(s) {
+    const p = s.prompt;
+    if (!p) return '';
+    const origin = p.origin.replace(/\/$/, '');
+    if (p.kind === 'auth') {
+      return panelHeader('로그인') +
+        `<form class="content" id="authForm">
+          <div><b>${esc(origin)}</b>에서 사용자 이름과 비밀번호를 요청합니다.${p.items[0] ? `<div class="note">${esc(p.items[0])}</div>` : ''}</div>
+          <input class="input" id="authUser" placeholder="사용자 이름" aria-label="사용자 이름" autocomplete="off" spellcheck="false">
+          <input class="input" id="authPassword" type="password" placeholder="비밀번호" aria-label="비밀번호" autocomplete="off">
+          <div class="actions">
+            <button type="button" class="btn" data-op="answerPrompt" data-ok="0">취소</button>
+            <button type="submit" class="btn primary">로그인</button>
+          </div>
+        </form>`;
+    }
+    return panelHeader('권한 요청') +
+      `<div class="content">
+        <div><b>${esc(origin)}</b>에서 다음 권한을 요청합니다.</div>
+        <div>${p.items.map(esc).join(' · ')}</div>
+        <div class="actions">
+          <button class="btn" data-op="answerPrompt" data-ok="0">차단</button>
+          <button class="btn primary" data-op="answerPrompt" data-ok="1">허용</button>
+        </div>
+      </div>`;
   }
 
   function renderPrint(s) {
@@ -437,220 +401,160 @@
     const title = tab ? (tab.title || tab.url) : '페이지 없음';
     const url = tab ? tab.url : '';
     return panelHeader('인쇄') +
-      `<div class="print-body">
-        <div class="print-page">
-          <div class="pt">${esc(title)}</div>
-          <div class="pu">${esc(url)}</div>
-        </div>
-        <div class="print-note">현재 페이지를 PDF 파일로 저장합니다.<br>저장 위치: ~/Downloads · 완료되면 다운로드 목록에 표시됩니다.</div>
-        <div class="print-actions">
+      `<div class="content">
+        <div><div class="name"><b>${esc(title)}</b></div><div class="url">${esc(url)}</div></div>
+        <div class="note">현재 페이지를 PDF 파일로 만들어 다운로드 폴더에 저장합니다.</div>
+        <div class="actions">
           <button class="btn" data-op="closeOverlay">취소</button>
           <button class="btn primary" data-op="printPdf" ${tab ? '' : 'disabled'}>${I.print}<span>PDF로 저장</span></button>
         </div>
       </div>`;
   }
 
-  function render() {
-    if (!state || !state.ok) return;
-    if (TYPE === 'find') {
-      if (!document.getElementById('findInput')) {
-        app.innerHTML = `<div class="panel">${renderFind()}</div>`;
-        const input = document.getElementById('findInput');
-        if (input) {
-          input.focus();
-          input.select();
-          setTimeout(() => { input.focus(); input.select(); }, 60);
-        }
-        requestAnimationFrame(reportHeight);
-        setTimeout(() => act('findReady'), 80);
-      } else {
-        updateFindCount(state);
-        const input = document.getElementById('findInput');
-        if (input && document.activeElement !== input) {
-          input.value = (state.find && state.find.text) || '';
-        }
-      }
-      return;
-    }
-    const activeEl = document.activeElement;
-    let key = TYPE + ':' + JSON.stringify({
-      tabs: state.tabs, groups: state.groups, favorites: state.favorites,
-      history: state.history, workspaces: state.workspaces, downloads: state.downloads,
-      zoom: state.zoomPercent,
-      fullscreen: state.window && state.window.fullscreen
-    });
-    if (key === lastRenderKey) return;
-    // Do not clobber active text input while typing.
-    if (activeEl && (activeEl.id === 'groupName' || activeEl.id === 'wsName')) {
-      return;
-    }
-    lastRenderKey = key;
-    let inner = '';
-    if (TYPE === 'main' || TYPE === 'top') {
-      inner = `<div class="panel">${renderMain(state)}</div>`;
-    } else if (TYPE === 'tab') {
-      inner = `<div class="panel">${renderTabMenu(state)}</div>`;
-    } else if (TYPE === 'group') {
-      inner = `<div class="panel">${renderGroupMenu(state)}</div>`;
-    } else if (TYPE === 'favorites') {
-      inner = `<div class="panel">${renderFavorites(state)}</div>`;
-    } else if (TYPE === 'history') {
-      inner = `<div class="panel">${renderHistory(state)}</div>`;
-    } else if (TYPE === 'workspaces') {
-      inner = `<div class="panel">${renderWorkspaces(state)}</div>`;
-    } else if (TYPE === 'downloads') {
-      inner = `<div class="panel">${renderDownloads(state)}</div>`;
-    } else if (TYPE === 'extensions') {
-      inner = `<div class="panel">${renderExtensions(state)}</div>`;
-    } else if (TYPE === 'pageinfo') {
-      inner = `<div class="panel">${renderPageInfo(state)}</div>`;
-    } else if (TYPE === 'print') {
-      inner = `<div class="panel">${renderPrint(state)}</div>`;
-    } else {
-      inner = `<div class="panel"><div class="empty">알 수 없는 메뉴입니다.</div></div>`;
-    }
-    app.innerHTML = inner;
-    for (const img of document.querySelectorAll('img[data-fav]')) {
-      img.onerror = () => {
-        failedFavicons.add(img.dataset.fav);
-        const parent = img.parentElement;
-        if (parent) parent.innerHTML = I.star;
-      };
-    }
-    requestAnimationFrame(reportHeight);
-  }
+  const RENDER = {
+    main: renderMain, tab: renderTabMenu, group: renderGroupMenu, favorites: renderFavorites,
+    history: renderHistory, workspaces: renderWorkspaces, downloads: renderDownloads,
+    extensions: renderExtensions, pageinfo: renderPageInfo, print: renderPrint, prompt: renderPrompt,
+    fullscreen: () => '<div class="toast">전체 화면입니다. <b>Esc</b>를 누르면 끝납니다.</div>'
+  };
 
-  /* reportHeight is called after every render below. */
+  function render() {
+    if (!state || !state.ok || !RENDER[TYPE]) return;
+    const html = RENDER[TYPE](state);
+    if (html === lastRenderKey) return;
+    // Do not clobber a text field that is being edited.
+    const active = document.activeElement;
+    if (lastRenderKey && active && active.tagName === 'INPUT') return;
+    const list = app.querySelector('.list, .menu');
+    const scroll = list ? list.scrollTop : 0;
+    let panel = app.firstElementChild;
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.className = 'panel';
+      app.append(panel);
+    }
+    panel.innerHTML = html;
+    lastRenderKey = html;
+    const next = app.querySelector('.list, .menu');
+    if (next) next.scrollTop = scroll;
+    reportHeight();
+  }
 
   function reportHeight() {
-    const panel = document.querySelector('.panel');
-    if (!panel) return;
-    const h = Math.max(80, Math.min(580, Math.ceil(panel.getBoundingClientRect().height)));
-    if (Math.abs(h - lastReportedHeight) > 1) {
-      lastReportedHeight = h;
-      act('resizeOverlay', { height: h });
-    }
+    const h = Math.ceil(app.firstElementChild.getBoundingClientRect().height);
+    if (h === lastReportedHeight) return;
+    lastReportedHeight = h;
+    act('overlaySize', { type: TYPE, height: h });
   }
+
+  document.addEventListener('error', (ev) => {
+    if (!ev.target.dataset || !ev.target.dataset.fav) return;
+    failedFavicons.add(ev.target.dataset.fav);
+    render();
+  }, true);
+
+  // Keyboard navigation. The page behind keeps focus, so keys arrive here.
+  const lines = () => [...app.querySelectorAll('.item:not(:disabled), .row.clickable')];
+  function select(el) {
+    app.querySelectorAll('.current').forEach((n) => n.classList.remove('current'));
+    if (!el) return;
+    el.classList.add('current');
+    el.scrollIntoView({ block: 'nearest' });
+  }
+  window.thbKey = (key) => {
+    const all = lines();
+    const at = all.findIndex((n) => n.classList.contains('current'));
+    if (key === 'ArrowDown') select(all[(at + 1) % all.length]);
+    else if (key === 'ArrowUp') select(all[at <= 0 ? all.length - 1 : at - 1]);
+    else if (key === 'Home') select(all[0]);
+    else if (key === 'End') select(all[all.length - 1]);
+    else if (key === 'Enter') {
+      const target = all[at] || (TYPE === 'print' && app.querySelector('.btn.primary'));
+      if (target) target.click();
+    }
+  };
+  document.addEventListener('mouseover', (ev) => {
+    const line = ev.target.closest('.item, .row.clickable');
+    if (line && !line.classList.contains('current')) select(null);
+  });
+
+  window.thbOpen = (o) => {
+    if (document.activeElement) document.activeElement.blur();
+    TYPE = o.type;
+    TAB_ID = o.tabId;
+    GROUP_ID = o.groupId;
+    app.replaceChildren();
+    lastRenderKey = '';
+    lastReportedHeight = 0;
+    if (!TYPE) return;
+    document.documentElement.style.setProperty('--max', `${o.maxHeight}px`);
+    state = o.state;
+    render();
+  };
+  window.thbState = (s) => { state = s; render(); };
+
+  document.addEventListener('focusin', (ev) => { if (ev.target.matches('input')) act('overlayInput', { active: '1' }); });
+  document.addEventListener('focusout', (ev) => { if (ev.target.matches('input')) act('overlayInput', { active: '0' }); });
+  // A panel the browser opened by itself stays while the pointer is on it.
+  document.addEventListener('mouseenter', () => { if (state && !state.overlay) act('overlayHold'); }, true);
+
+  document.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    act('answerPrompt', { id: state.prompt.id, ok: '1',
+      user: document.getElementById('authUser').value, password: document.getElementById('authPassword').value });
+  });
 
   document.addEventListener('click', async (ev) => {
     const el = ev.target.closest('[data-op]');
     if (!el) return;
     const op = el.dataset.op;
-    if (op === 'openOverlay') {
-      await act('openOverlay', { type: el.dataset.sub, groupId: el.dataset.group || '' });
-      return;
-    }
-    if (op === 'openFind') { await run('openFind', {}, true); return; }
-    if (op === 'closeOverlay') { await act('closeOverlay'); return; }
-    if (op === 'zoomIn' || op === 'zoomOut' || op === 'zoomReset') {
-      await act(op); await refreshOnce(); return;
-    }
-    if (op === 'newTab') {
-      const extra = el.dataset.url ? { url: el.dataset.url } : {};
-      await run('newTab', extra, true); return;
-    }
-    if (op === 'reload') { await run('reload', {}, true); return; }
-    if (op === 'close') { await run('close', { id: el.dataset.id }, true); return; }
-    if (op === 'navigate') { await run('navigate', { url: el.dataset.url }, true); return; }
-    if (op === 'toggleFavorite') { await act('toggleFavorite'); await refreshOnce(); return; }
-    if (op === 'removeFavorite') { await act('removeFavorite', { url: el.dataset.url }); await refreshOnce(); return; }
-    if (op === 'removeHistory') { await act('removeHistory', { url: el.dataset.url, time: el.dataset.time }); await refreshOnce(); return; }
-    if (op === 'clearHistory') { await act('clearHistory'); await refreshOnce(); return; }
-    if (op === 'openWorkspace') { await run('openWorkspace', { id: el.dataset.id }, true); return; }
-    if (op === 'removeWorkspace') { await act('removeWorkspace', { id: el.dataset.id }); await refreshOnce(); return; }
-    if (op === 'saveWorkspace') {
-      const input = document.getElementById('wsName');
-      await act('saveWorkspace', { name: input ? input.value : '' });
-      lastRenderKey = '';
-      await refreshOnce(); return;
-    }
-    if (op === 'groupCreate') {
-      const reply = await act('groupCreate', { tabId: el.dataset.tab });
-      if (reply && reply.groupId) {
-        await act('openOverlay', { type: 'group', groupId: reply.groupId });
+    const d = el.dataset;
+    switch (op) {
+      case 'openOverlay': act('openOverlay', { type: d.sub, ...(d.group ? { groupId: d.group } : {}) }); break;
+      case 'newTab': run('newTab', d.url ? { url: d.url } : {}); break;
+      case 'reload': case 'close': case 'openWorkspace': run(op, { id: d.id }); break;
+      case 'navigate': run('navigate', { url: d.url }); break;
+      case 'removeFavorite': act(op, { url: d.url }); break;
+      case 'removeHistory': act(op, { url: d.url, time: d.time }); break;
+      case 'removeWorkspace': case 'openDownload': case 'showDownload': case 'cancelDownload': act(op, { id: d.id }); break;
+      case 'saveWorkspace': {
+        const input = document.getElementById('wsName');
+        const name = input.value;
+        input.value = '';
+        input.blur();
+        act('saveWorkspace', { name });
+        break;
       }
-      return;
-    }
-    if (op === 'groupUpdate') {
-      await act('groupUpdate', { groupId: el.dataset.group, color: el.dataset.color });
-      lastRenderKey = ''; await refreshOnce(); return;
-    }
-    if (op === 'groupUpdateTitle') {
-      const input = document.getElementById('groupName');
-      if (input) await act('groupUpdate', { groupId: el.dataset.group, title: input.value });
-      lastRenderKey = '';
-      if (input) input.blur();
-      await refreshOnce(); return;
-    }
-    if (op === 'groupCollapseToggle') {
-      await run('groupCollapse', { groupId: el.dataset.group, collapsed: el.dataset.collapsed }, true); return;
-    }
-    if (op === 'groupUngroup') { await run('groupUngroup', { groupId: el.dataset.group }, true); return; }
-    if (op === 'groupClose') { await run('groupClose', { groupId: el.dataset.group }, true); return; }
-    if (op === 'setTabGroup') { await run('setTabGroup', { tabId: el.dataset.tab, groupId: '0' }, true); return; }
-    if (op === 'findNext') { await act('findNext', { forward: el.dataset.forward || '1' }); await refreshOnce(); return; }
-    if (op === 'closeFind') { await act('closeOverlay'); return; }
-    if (op === 'printPdf') {
-      const reply = await act('printPdf');
-      if (reply && reply.ok === false) console.warn('print failed', reply.error);
-      await act('closeOverlay');
-      return;
-    }
-    if (op === 'openSettings') { await run('openSettings', {}, true); return; }
-    if (op === 'toggleFullscreen') { await run('toggleFullscreen', {}, true); return; }
-    if (op === 'windowClose') { await act('windowClose'); return; }
-  });
-
-  document.addEventListener('input', (ev) => {
-    if (TYPE === 'find' && ev.target && ev.target.id === 'findInput') {
-      act('find', { text: ev.target.value, forward: '1', matchCase: '0' });
+      case 'groupCreate': {
+        const reply = await act('groupCreate', { tabId: d.tab });
+        if (reply && reply.groupId) act('openOverlay', { type: 'group', groupId: reply.groupId });
+        break;
+      }
+      case 'groupUpdate': act(op, { groupId: d.group, color: d.color }); break;
+      case 'groupUpdateTitle': run('groupUpdate', { groupId: d.group, title: document.getElementById('groupName').value }); break;
+      case 'groupCollapseToggle': run('groupCollapse', { groupId: d.group, collapsed: d.collapsed }); break;
+      case 'groupUngroup': case 'groupClose': run(op, { groupId: d.group }); break;
+      case 'agentControl': run(op, { id: d.agent, user: d.user }); break;
+      case 'setTabGroup': run(op, { tabId: d.tab, groupId: '0' }); break;
+      case 'answerPrompt': act(op, { id: state.prompt.id, ok: d.ok }); break;
+      case 'openFind': case 'closeOverlay': case 'zoomIn': case 'zoomOut': case 'zoomReset':
+      case 'toggleFavorite': case 'clearHistory': case 'clearDownloads': case 'windowClose': act(op); break;
+      default: run(op);  // printPdf, openSettings, toggleFullscreen, devTools
     }
   });
 
   document.addEventListener('keydown', (ev) => {
-    if (TYPE === 'find' && ev.target && ev.target.id === 'findInput') {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        act('findNext', { forward: ev.shiftKey ? '0' : '1' }).then(refreshOnce);
-        return;
-      }
-    }
-    if (TYPE === 'find' && ev.key === 'F3') {
-      ev.preventDefault();
-      act('findNext', { forward: ev.shiftKey ? '0' : '1' }).then(refreshOnce);
-      return;
-    }
-    if (ev.key === 'Escape') { ev.preventDefault(); act('closeOverlay'); return; }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 't') { ev.preventDefault(); run('newTab', {}, true); return; }
-    if (ev.key === 'Enter' && ev.target.id === 'groupName') {
-      ev.preventDefault();
-      const btn = document.querySelector('[data-op="groupUpdateTitle"]');
-      if (btn) btn.click();
-    }
-    if (ev.key === 'Enter' && ev.target.id === 'wsName') {
-      ev.preventDefault();
-      const btn = document.querySelector('[data-op="saveWorkspace"]');
-      if (btn) btn.click();
-    }
+    if (ev.isComposing) return;
+    if (ev.key === 'Escape') { ev.preventDefault(); act('closeOverlay'); }
+    if (ev.key !== 'Enter') return;
+    const button = { groupName: 'groupUpdateTitle', wsName: 'saveWorkspace' }[ev.target.id];
+    if (!button) return;
+    ev.preventDefault();
+    document.querySelector(`[data-op="${button}"]`).click();
   });
-  document.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  document.addEventListener('contextmenu', (ev) => { if (!ev.target.closest('input')) ev.preventDefault(); });
 
-  function focusFindInput() {
-    if (TYPE !== 'find') return;
-    const input = document.getElementById('findInput');
-    if (input && document.activeElement !== input) input.focus();
-  }
-  window.addEventListener('focus', focusFindInput);
-  document.addEventListener('click', (ev) => {
-    if (TYPE === 'find' && ev.target && ev.target.id !== 'findInput') focusFindInput();
-  });
-  if (TYPE === 'find') {
-    window.addEventListener('load', focusFindInput);
-    [50, 120, 250, 450, 800].forEach(ms => setTimeout(focusFindInput, ms));
-  }
-
-  refreshOnce();
-  setInterval(() => { if (state) refreshOnce(); }, 350);
+  act('overlayReady');
 })();
 </script>
 </body>

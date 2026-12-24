@@ -81,7 +81,7 @@ void ControlServer::handleRequest(QLocalSocket* socket,
       entry["targetId"] = tab->targetId();
       entry["url"] = tab->url();
       entry["title"] = tab->title();
-      entry["favicon"] = tab->faviconUrl();
+      entry["favicon"] = tab->faviconSource();
       entry["active"] = tab->isActive();
       entry["loading"] = tab->loading();
       entry["discarded"] = tab->discarded();
@@ -139,17 +139,29 @@ void ControlServer::handleRequest(QLocalSocket* socket,
     tabs->ungroupGroup(json.value("id").toInt(-1));
   } else if (method == "POST" && path == "/tabs/group") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->setTabGroup(json.value("id").toInt(-1),
-                      json.value("groupId").toInt(0));
+    const int id = json.value("id").toInt(-1);
+    const int group = json.value("groupId").toInt(0);
+    // The bridge lets go of a tab the user opened from an agent's page this
+    // way. From then on it is the user's: it may ask for permissions, and is
+    // kept in the session.
+    BrowserTab* tab = tabs->tabById(id);
+    if (tab && group == 0) tab->setAgent(false);
+    tabs->setTabGroup(id, group);
   } else if (method == "POST" && path == "/tabs") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     QString url = json.value("url").toString();
     if (url.isEmpty()) {
       url = "about:blank";
     }
-    const int index = tabs->createTab(url);
-    reply["index"] = index;
-    reply["id"] = tabs->activeTabId();
+    // Callers of this API are scripts, so the user's tab and keyboard focus
+    // stay put unless activation is requested.
+    TabOptions options;
+    options.activate = json.value("activate").toBool(false);
+    options.group_id = json.value("groupId").toInt(0);
+    BrowserTab* tab = tabs->openTab(url, options);
+    reply["index"] = tabs->tabList().indexOf(tab);
+    reply["id"] = tab->id();
+    reply["targetId"] = tab->targetId();
   } else if (method == "POST" && path == "/tabs/activate") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     tabs->setActiveById(json.value("id").toInt(-1));
