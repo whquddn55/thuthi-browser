@@ -12,6 +12,11 @@
 #include "include/cef_client.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_display_handler.h"
+#include "include/cef_focus_handler.h"
+#include "include/cef_keyboard_handler.h"
+#include "include/cef_download_handler.h"
+#include "include/cef_find_handler.h"
+#include "include/cef_print_handler.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_load_handler.h"
 
@@ -24,6 +29,11 @@ class BrowserTab : public QObject,
                    public CefLifeSpanHandler,
                    public CefLoadHandler,
                    public CefDisplayHandler,
+                   public CefFocusHandler,
+                   public CefKeyboardHandler,
+                   public CefDownloadHandler,
+                   public CefFindHandler,
+                   public CefPrintHandler,
                    public CefDevToolsMessageObserver,
                    public CefBrowserViewDelegate {
   Q_OBJECT
@@ -36,10 +46,13 @@ class BrowserTab : public QObject,
   QString targetId() const { return target_id_; }
   QString title() const { return title_; }
   QString url() const { return url_; }
+  QString faviconUrl() const { return favicon_url_; }
   bool loading() const { return loading_; }
   bool discarded() const { return discarded_; }
   bool hasBrowser() const { return browser_ != nullptr; }
   bool isActive() const { return active_; }
+  int groupId() const { return group_id_; }
+  void setGroupId(int id) { group_id_ = id; }
   CefRefPtr<CefBrowser> browser() const { return browser_; }
   CefRefPtr<CefBrowserView> browserView() const { return browser_view_; }
 
@@ -58,6 +71,11 @@ class BrowserTab : public QObject,
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  CefRefPtr<CefPrintHandler> GetPrintHandler() override { return this; }
 
   // CefLifeSpanHandler
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
@@ -84,9 +102,54 @@ class BrowserTab : public QObject,
                  CefRefPtr<CefFrame> frame,
                  int httpStatusCode) override;
 
+  // CefFocusHandler
+  void OnGotFocus(CefRefPtr<CefBrowser> browser) override;
+
+  // CefKeyboardHandler
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                     const CefKeyEvent& event,
+                     CefEventHandle os_event,
+                     bool* is_keyboard_shortcut) override;
+
+  // CefDownloadHandler
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser,
+                        CefRefPtr<CefDownloadItem> download_item,
+                        const CefString& suggested_name,
+                        CefRefPtr<CefBeforeDownloadCallback> callback) override;
+  void OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
+                         CefRefPtr<CefDownloadItem> download_item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override;
+
+  // CefFindHandler
+  void OnFindResult(CefRefPtr<CefBrowser> browser,
+                    int identifier,
+                    int count,
+                    const CefRect& selectionRect,
+                    int activeMatchOrdinal,
+                    bool finalUpdate) override;
+
+  // CefPrintHandler
+  void OnPrintStart(CefRefPtr<CefBrowser> browser) override;
+  void OnPrintSettings(CefRefPtr<CefBrowser> browser,
+                       CefRefPtr<CefPrintSettings> settings,
+                       bool get_defaults) override;
+  bool OnPrintDialog(CefRefPtr<CefBrowser> browser,
+                     bool has_selection,
+                     CefRefPtr<CefPrintDialogCallback> callback) override;
+  bool OnPrintJob(CefRefPtr<CefBrowser> browser,
+                  const CefString& document_name,
+                  const CefString& pdf_file_path,
+                  CefRefPtr<CefPrintJobCallback> callback) override;
+  void OnPrintReset(CefRefPtr<CefBrowser> browser) override;
+  CefSize GetPdfPaperSize(CefRefPtr<CefBrowser> browser,
+                          int device_units_per_inch) override;
+
   // CefDisplayHandler
   void OnTitleChange(CefRefPtr<CefBrowser> browser,
                      const CefString& title) override;
+  void OnFaviconURLChange(
+      CefRefPtr<CefBrowser> browser,
+      const std::vector<CefString>& icon_urls) override;
 
   // CefDevToolsMessageObserver
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,
@@ -106,6 +169,8 @@ class BrowserTab : public QObject,
 
  signals:
   void metaChanged();
+  void focusGained();
+  void findResult(int count, int ordinal, bool finalUpdate);
   void closed();
   void browserReady();
   void willDiscard();
@@ -127,6 +192,7 @@ class BrowserTab : public QObject,
   CefWindowHandle parentHandle_ = 0;
   QString title_;
   QString url_;
+  QString favicon_url_;
   QString pendingUrl_;
   bool loading_ = false;
   bool active_ = false;
@@ -135,6 +201,7 @@ class BrowserTab : public QObject,
   bool discardRequested_ = false;
   bool discarded_ = false;
   bool pinned_ = false;
+  int group_id_ = 0;
   int discardDelayMs_ = 60000;
   QTimer discardTimer_;
 

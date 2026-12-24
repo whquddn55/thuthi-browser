@@ -78,14 +78,69 @@ void ControlServer::handleRequest(QLocalSocket* socket,
     for (BrowserTab* tab : tabs->tabList()) {
       QJsonObject entry;
       entry["id"] = tab->id();
+      entry["targetId"] = tab->targetId();
       entry["url"] = tab->url();
       entry["title"] = tab->title();
+      entry["favicon"] = tab->faviconUrl();
       entry["active"] = tab->isActive();
       entry["loading"] = tab->loading();
       entry["discarded"] = tab->discarded();
+      entry["groupId"] = tab->groupId();
       array.append(entry);
     }
     reply["tabs"] = array;
+  } else if (method == "GET" && path == "/groups") {
+    QJsonArray array;
+    for (const TabGroup& group : tabs->groupList()) {
+      QJsonObject entry;
+      entry["id"] = group.id;
+      entry["title"] = group.title;
+      entry["color"] = group.color;
+      entry["collapsed"] = group.collapsed;
+      QJsonArray tabIds;
+      for (BrowserTab* tab : tabs->tabList()) {
+        if (tab->groupId() == group.id) tabIds.append(tab->id());
+      }
+      entry["tabIds"] = tabIds;
+      array.append(entry);
+    }
+    reply["groups"] = array;
+  } else if (method == "POST" && path == "/groups") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    QVariantList tabIds;
+    if (json.value("tabIds").isArray()) {
+      for (const QJsonValue& v : json.value("tabIds").toArray()) {
+        tabIds.append(v.toInt());
+      }
+    } else if (json.contains("tabId")) {
+      tabIds.append(json.value("tabId").toInt());
+    }
+    const int id =
+        tabs->createGroup(json.value("title").toString(),
+                          json.value("color").toString(), tabIds);
+    reply["id"] = id;
+  } else if (method == "POST" && path == "/groups/update") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    const int id = json.value("id").toInt(-1);
+    if (json.contains("title")) {
+      tabs->setGroupTitle(id, json.value("title").toString());
+    }
+    if (json.contains("color")) {
+      tabs->setGroupColor(id, json.value("color").toString());
+    }
+    if (json.contains("collapsed")) {
+      tabs->setGroupCollapsed(id, json.value("collapsed").toBool());
+    }
+  } else if (method == "POST" && path == "/groups/close") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    tabs->closeGroup(json.value("id").toInt(-1));
+  } else if (method == "POST" && path == "/groups/ungroup") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    tabs->ungroupGroup(json.value("id").toInt(-1));
+  } else if (method == "POST" && path == "/tabs/group") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    tabs->setTabGroup(json.value("id").toInt(-1),
+                      json.value("groupId").toInt(0));
   } else if (method == "POST" && path == "/tabs") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     QString url = json.value("url").toString();
@@ -98,12 +153,25 @@ void ControlServer::handleRequest(QLocalSocket* socket,
   } else if (method == "POST" && path == "/tabs/activate") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     tabs->setActiveById(json.value("id").toInt(-1));
+  } else if (method == "POST" && path == "/tabs/move") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    tabs->moveTabById(json.value("id").toInt(-1), json.value("index").toInt(0));
   } else if (method == "POST" && path == "/tabs/close") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     tabs->closeTabById(json.value("id").toInt(-1));
   } else if (method == "POST" && path == "/navigate") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     tabs->navigate(json.value("url").toString());
+  } else if (method == "GET" && path == "/settings") {
+    QJsonObject settings;
+    settings["tabsPosition"] = tabs->tabsPosition();
+    reply["settings"] = settings;
+  } else if (method == "POST" && path == "/settings/tabs-position") {
+    const QJsonObject json = QJsonDocument::fromJson(body).object();
+    if (!tabs->setTabsPosition(json.value("position").toString())) {
+      reply["ok"] = false;
+      reply["error"] = "position must be top or left";
+    }
   } else if (method == "GET" && path == "/health") {
     reply["service"] = "thuthi-browser-control";
   } else {

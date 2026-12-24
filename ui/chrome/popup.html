@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>thuthi-browser menu</title>
+<style>
+  :root {
+    --bg: #f7f7f7;
+    --surface: #ffffff;
+    --text: #232323;
+    --muted: #6f6f6f;
+    --icon: #444444;
+    --line: #dddddd;
+    --hover: #e5e5e5;
+    --accent: #2169eb;
+    --danger: #c42b1c;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: transparent;
+    font-family: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system,
+      "Noto Sans", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", Arial, sans-serif;
+    font-size: 12.5px; color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    user-select: none; -webkit-user-select: none;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; background: none; padding: 0; margin: 0; cursor: default; outline: none; }
+  svg { display: block; flex: none; }
+  #app { height: 100%; }
+  .panel {
+    height: auto; max-height: 100%; display: flex; flex-direction: column;
+    background: var(--bg);
+    border: 1px solid #b9b9b9;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 8px 26px rgba(0, 0, 0, .28);
+  }
+  .menu { padding: 5px 0; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+  .menu::-webkit-scrollbar, .list::-webkit-scrollbar { width: 9px; }
+  .menu::-webkit-scrollbar-thumb, .list::-webkit-scrollbar-thumb {
+    background: rgba(0,0,0,.22); border-radius: 5px; border: 2px solid var(--bg);
+  }
+  .item {
+    width: 100%; min-height: 34px; padding: 0 12px;
+    display: flex; align-items: center; gap: 10px;
+    color: var(--text); text-align: left; white-space: nowrap;
+  }
+  .item:hover { background: var(--hover); }
+  .item .ico { width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; color: var(--icon); flex: none; }
+  .item .ico svg { width: 16px; height: 16px; }
+  .item .label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .item .hint { color: var(--muted); font-size: 11px; flex: none; }
+  .item.danger .label { color: var(--danger); }
+  .divider { height: 1px; background: var(--line); margin: 5px 0; }
+  .header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 11px 10px 11px 14px;
+    border-bottom: 1px solid var(--line);
+    background: #f1f1f1; flex: none;
+  }
+  .header .title { flex: 1; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .header .sub { display: inline-block; font-size: 11.5px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; color: #444;
+    flex: none;
+  }
+  .icon-btn:hover { background: rgba(0,0,0,.09); }
+  .icon-btn svg { width: 14px; height: 14px; }
+  .list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 5px 0; }
+  .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 10px 7px 12px; min-height: 42px;
+  }
+  .row.clickable:hover { background: var(--hover); }
+  .row .fav { width: 18px; height: 18px; flex: none; display: flex; align-items: center; justify-content: center; color: #555; }
+  .row .fav img { width: 16px; height: 16px; object-fit: contain; }
+  .row .body { flex: 1 1 auto; min-width: 0; }
+  .row .name { display: block; font-size: 12.5px; color: #222; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .url { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .row .del {
+    width: 26px; height: 26px; border-radius: 6px; flex: none;
+    display: flex; align-items: center; justify-content: center; color: #666;
+  }
+  .row .del:hover { background: rgba(0,0,0,.1); color: #222; }
+  .row .del svg { width: 12px; height: 12px; }
+  .empty { padding: 34px 24px; text-align: center; color: var(--muted); line-height: 1.6; font-size: 12.5px; }
+  .footer {
+    padding: 8px 10px; border-top: 1px solid var(--line);
+    display: flex; gap: 8px; align-items: center; background: #f1f1f1; flex: none;
+  }
+  .btn {
+    height: 28px; padding: 0 12px; border-radius: 6px;
+    background: #e3e3e3; border: 1px solid #c2c2c2; color: #222;
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+  }
+  .btn:hover { background: #d8d8d8; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #195bcb; }
+  .btn:disabled { opacity: .45; }
+  .btn svg { width: 13px; height: 13px; }
+  .input {
+    height: 30px; flex: 1 1 auto; min-width: 0;
+    border: 1px solid #bbb; border-radius: 6px; background: #fff;
+    padding: 0 9px; outline: none; color: #222; font-size: 12.5px;
+    user-select: text; -webkit-user-select: text;
+  }
+  .input:focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .zoom-row { display: flex; align-items: center; gap: 8px; padding: 5px 9px 5px 12px; min-height: 36px; }
+  .zoom-row .label { flex: 1; display: flex; align-items: center; gap: 10px; color: var(--text); }
+  .zoom-row .label .ico { width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; color: var(--icon); }
+  .zoom-row .label .ico svg { width: 16px; height: 16px; }
+  .zoom-ctrl { display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: 11.5px; }
+  .zoom-ctrl .zbtn { width: 24px; height: 24px; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: #333; }
+  .zoom-ctrl .zbtn:hover { background: var(--hover); }
+  .zoom-ctrl .zval { min-width: 40px; text-align: center; color: #333; }
+  .swatches { display: flex; align-items: center; gap: 7px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .swatch {
+    width: 20px; height: 20px; border-radius: 50%; flex: none;
+    border: 2px solid transparent; background: var(--c);
+  }
+  .swatch:hover { transform: scale(1.08); }
+  .swatch.selected { border-color: #333; box-shadow: inset 0 0 0 2px var(--bg); }
+  .section-label { padding: 10px 12px 4px; color: var(--muted); font-size: 11px; }
+  .workspace-urls { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .pageinfo { padding: 14px; line-height: 1.6; font-size: 12.5px; }
+  .findbar { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 10px; }
+  .find-input { height: 30px; min-width: 0; flex: 1 1 auto; }
+  .find-count { min-width: 42px; text-align: right; color: var(--muted); font-size: 11.5px; flex: none; padding-right: 2px; }
+  .print-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .print-page { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .print-page .pt { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .print-page .pu { margin-top: 3px; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .print-note { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+  .print-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
+  .pageinfo b { display: block; margin-bottom: 2px; }
+  .pageinfo .k { color: var(--muted); font-size: 11px; margin-top: 10px; }
+  .pageinfo .v { word-break: break-all; user-select: text; -webkit-user-select: text; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  const TYPE = params.get('type') || 'main';
+  const TAB_ID = params.get('tabId');
+  const GROUP_ID = params.get('groupId');
+  const GROUP_COLORS = [
+    ['blue', '#8ab4f8'], ['red', '#f28b82'], ['yellow', '#fdd663'],
+    ['green', '#81c995'], ['pink', '#ff8bcb'], ['purple', '#c58af9'],
+    ['cyan', '#78d9ec'], ['orange', '#fcad70'], ['grey', '#9aa0a6']
+  ];
+  const C = Object.fromEntries(GROUP_COLORS);
+
+  const I = {
+    plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
+    close: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>',
+    reload: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7.4A5.2 5.2 0 1 0 14.2 10"/><path d="M14 4v3.6h-3.5"/></svg>',
+    star: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M9 2.8l1.9 3.9 4.3.6-3.1 3 .7 4.2L9 12.6l-3.8 2 .7-4.2-3.1-3 4.3-.6L9 2.8z"/></svg>',
+    clock: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><circle cx="9" cy="9" r="6.3"/><path d="M9 5.2V9l2.5 1.6"/></svg>',
+    people: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.2" cy="6.4" r="2.2"/><path d="M3.2 14c.4-2 2-3.2 4-3.2s3.6 1.2 4 3.2"/><circle cx="12.5" cy="7.2" r="1.6"/><path d="M12.2 10.7c1.5.2 2.7 1.2 3 2.7"/></svg>',
+    download: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v8.2M5.8 8.4L9 11.6l3.2-3.2"/><path d="M3.5 14h11"/></svg>',
+    puzzle: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M7 3.2a1.4 1.4 0 0 1 2.8 0c0 .6-.3.9-.3 1.3 0 .4.3.7.7.7h2.3v2.3c0 .4-.3.7-.7.7-.4 0-.7-.3-1.3-.3a1.4 1.4 0 0 0 0 2.8c.6 0 .9-.3 1.3-.3.4 0 .7.3.7.7v2.4H5.3v-2.4c0-.4.3-.7.7-.7.4 0 .7.3 1.3.3a1.4 1.4 0 0 0 0-2.8c-.6 0-.9.3-1.3.3-.4 0-.7-.3-.7-.7V5.2H7.6c.4 0 .7-.3.7-.7 0-.4-.3-.7-.3-1.3z"/></svg>',
+    fullscreen: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7V3.5H7M11 3.5h3.5V7M14.5 11v3.5H11M7 14.5H3.5V11"/></svg>',
+    gear: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.2"/><path d="M9 2.6l.7 1.7 1.8-.4 1 1.6-1.2 1.4 1.2 1.4-1 1.6-1.8-.4L9 11.2l-.7 1.7-1.8-.4-1-1.6 1.2-1.4-1.2-1.4 1-1.6 1.8.4L9 2.6z" opacity=".9"/></svg>',
+    power: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9 2.8v6"/><path d="M5.2 4.9a5.8 5.8 0 1 0 7.6 0"/></svg>',
+    zoom: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="7.7" cy="7.7" r="4.6"/><path d="M11.2 11.2L15 15"/><path d="M5.8 7.7h3.8M7.7 5.8v3.8"/></svg>',
+    trash: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.2h5.8l.6-8.2M6.7 6.7v3.6M9.3 6.7v3.6"/></svg>',
+    check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>',
+    folder: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M2.7 5.3h4.1l1.5 1.6h7v6.7H2.7V5.3z"/></svg>',
+    group: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="4" width="12.4" height="10" rx="2"/><path d="M2.8 7.2h12.4M6.5 4v10"/></svg>',
+    copy: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="6" y="6" width="8.5" height="8.5" rx="1.5"/><path d="M4 11.5H3.5A1.5 1.5 0 0 1 2 10V4.2A1.2 1.2 0 0 1 3.2 3H9a1.5 1.5 0 0 1 1.5 1.5V5"/></svg>',
+    chevronUp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>',
+    chevronDown: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
+    search: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7.8" cy="7.8" r="4.6"/><path d="M11.3 11.3L15 15"/></svg>',
+    print: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V3h8v3.5"/><rect x="3" y="6.5" width="12" height="6" rx="1.5"/><path d="M5.5 10.5h7V15h-7z"/><circle cx="12.6" cy="8.8" r=".6" fill="currentColor" stroke="none"/></svg>',
+    info: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="9" cy="9" r="6.5"/><path d="M9 8.2v4" stroke-linecap="round"/><circle cx="9" cy="5.7" r=".8" fill="currentColor" stroke="none"/></svg>'
+  };
+
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const app = document.getElementById('app');
+  let state = null;
+  let lastRenderKey = '';
+  let failedFavicons = new Set();
+  let lastReportedHeight = 0;
+
+  async function refreshOnce() {
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      if (!res.ok) return null;
+      state = await res.json();
+      render();
+      return state;
+    } catch { return null; }
+  }
+  async function act(op, extra) {
+    const q = new URLSearchParams({ op, ...(extra || {}) });
+    try {
+      const res = await fetch('/api/action?' + q.toString(), { cache: 'no-store' });
+      if (!res.ok) return null;
+      const reply = await res.json();
+      if (reply && reply.ok === false) console.warn('action failed', reply.error);
+      return reply;
+    } catch { return null; }
+  }
+  async function run(op, extra, closeAfter = true) {
+    const reply = await act(op, extra);
+    if (closeAfter) await act('closeOverlay');
+    else await refreshOnce();
+    return reply;
+  }
+
+  function favIcon(item) {
+    if (item.favicon && !failedFavicons.has(item.favicon)) {
+      return `<img src="${esc(item.favicon)}" data-fav="${esc(item.favicon)}" alt="">`;
+    }
+    if ((item.url || '').startsWith('thb://chrome/')) return I.info;
+    return I.star;
+  }
+  function timeAgo(ms) {
+    const d = new Date(ms);
+    const p = (n) => String(n).padStart(2, '0');
+    const today = new Date();
+    const sameDay = d.toDateString() === today.toDateString();
+    return sameDay ? `${p(d.getHours())}:${p(d.getMinutes())}`
+                   : `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function itemHtml(op, icon, label, hint, extraAttr = '', cls = '') {
+    return `<button class="item ${cls}" data-op="${op}" ${extraAttr}>` +
+      `<span class="ico">${icon}</span><span class="label">${esc(label)}</span>` +
+      (hint ? `<span class="hint">${esc(hint)}</span>` : '') + `</button>`;
+  }
+
+  function renderMain(s) {
+    const zoom = s.zoomPercent || 100;
+    return `<div class="menu">
+      ${itemHtml('newTab', I.plus, '새 탭', 'Ctrl+T')}
+      <div class="zoom-row">
+        <span class="label"><span class="ico">${I.zoom}</span>확대/축소</span>
+        <span class="zoom-ctrl">
+          <button class="zbtn" data-op="zoomOut" title="축소">−</button>
+          <button class="zval" data-op="zoomReset" title="100%로 재설정">${zoom}%</button>
+          <button class="zbtn" data-op="zoomIn" title="확대">+</button>
+        </span>
+      </div>
+      <div class="divider"></div>
+      ${itemHtml('openOverlay', I.star, '즐겨찾기', '', 'data-sub="favorites"')}
+      ${itemHtml('openOverlay', I.clock, '기록', '', 'data-sub="history"')}
+      ${itemHtml('openOverlay', I.people, '작업 공간', '', 'data-sub="workspaces"')}
+      ${itemHtml('openOverlay', I.download, '다운로드', '', 'data-sub="downloads"')}
+      ${itemHtml('openOverlay', I.puzzle, '확장 프로그램', '', 'data-sub="extensions"')}
+      <div class="divider"></div>
+      ${itemHtml('openFind', I.search, '페이지에서 찾기', 'Ctrl+F')}
+      ${itemHtml('openOverlay', I.print, '인쇄', 'Ctrl+P', 'data-sub="print"')}
+      ${itemHtml('toggleFullscreen', I.fullscreen, s.window && s.window.fullscreen ? '전체 화면 종료' : '전체 화면', 'F11')}
+      <div class="divider"></div>
+      ${itemHtml('openSettings', I.gear, '설정')}
+      ${itemHtml('windowClose', I.power, '닫기', '', '', 'danger')}
+    </div>`;
+  }
+
+  function activeTab(s) {
+    return (s.tabs || []).find(t => String(t.id) === String(TAB_ID)) || (s.tabs || []).find(t => t.active);
+  }
+
+  function renderTabMenu(s) {
+    const tab = activeTab(s);
+    if (!tab) return `<div class="empty">탭을 찾을 수 없습니다.</div>`;
+    const group = (s.groups || []).find(g => g.id === tab.groupId);
+    let html = `<div class="menu">
+      ${itemHtml('newTab', I.plus, '새 탭', 'Ctrl+T')}
+      ${itemHtml('reload', I.reload, '다시 로드', 'Ctrl+R')}
+      ${itemHtml('newTab', I.copy, '탭 복제', '', `data-url="${esc(tab.url)}"`)}
+      ${itemHtml('close', I.close, '탭 닫기', 'Ctrl+W', `data-id="${tab.id}"`)}
+      <div class="divider"></div>`;
+    if (group) {
+      html += itemHtml('openOverlay', I.group, '그룹 이름 및 색 변경', '', `data-sub="group" data-group="${group.id}"`);
+      html += itemHtml('groupCollapseToggle', I.group, group.collapsed ? '그룹 펼치기' : '그룹 접기', '', `data-group="${group.id}" data-collapsed="${group.collapsed ? '0' : '1'}"`);
+      html += itemHtml('setTabGroup', I.close, '그룹에서 빼기', '', `data-tab="${tab.id}"`);
+      html += itemHtml('groupClose', I.trash, '그룹 닫기', '', `data-group="${group.id}"`, 'danger');
+    } else {
+      html += itemHtml('groupCreate', I.group, '새 그룹으로 묶기', '', `data-tab="${tab.id}"`);
+    }
+    html += `</div>`;
+    return html;
+  }
+
+  function renderGroupMenu(s) {
+    const group = (s.groups || []).find(g => String(g.id) === String(GROUP_ID));
+    if (!group) return `<div class="empty">그룹을 찾을 수 없습니다.</div>`;
+    const swatches = GROUP_COLORS.map(([name, hex]) =>
+      `<button class="swatch ${group.color === name ? 'selected' : ''}" style="--c:${hex}" title="${name}" data-op="groupUpdate" data-group="${group.id}" data-color="${name}"></button>`
+    ).join('');
+    const count = (s.tabs || []).filter(t => t.groupId === group.id).length;
+    return `<div class="header"><span class="title">그룹 설정</span><span class="sub">탭 ${count}개</span></div>
+      <div class="swatches">${swatches}</div>
+      <div class="footer" style="border-top:0; border-bottom:1px solid var(--line); background:transparent;">
+        <input id="groupName" class="input" value="${esc(group.title)}" placeholder="그룹 이름" spellcheck="false">
+        <button class="btn primary" data-op="groupUpdateTitle" data-group="${group.id}">적용</button>
+      </div>
+      <div class="menu">
+        ${itemHtml('groupCollapseToggle', I.group, group.collapsed ? '그룹 펼치기' : '그룹 접기', '', `data-group="${group.id}" data-collapsed="${group.collapsed ? '0' : '1'}"`)}
+        ${itemHtml('groupUngroup', I.close, '그룹 해제', '', `data-group="${group.id}"`)}
+        ${itemHtml('groupClose', I.trash, '그룹 닫기', '', `data-group="${group.id}"`, 'danger')}
+      </div>`;
+  }
+
+  function panelHeader(title, sub) {
+    return `<div class="header"><span class="title">${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>` +
+      `<button class="icon-btn" data-op="closeOverlay" title="닫기">${I.close}</button></div>`;
+  }
+
+  function renderFavorites(s) {
+    const favs = s.favorites || [];
+    let body = '';
+    if (!favs.length) {
+      body = `<div class="empty">즐겨찾기가 없습니다.<br>주소 표시줄의 ★를 눌러 현재 페이지를 추가하세요.</div>`;
+    } else {
+      body = `<div class="list">` + favs.map(f => `<div class="row clickable" data-op="navigate" data-url="${esc(f.url)}">
+          <span class="fav">${favIcon(f)}</span>
+          <span class="body"><span class="name">${esc(f.title)}</span><span class="url">${esc(f.url)}</span></span>
+          <button class="del" data-op="removeFavorite" data-url="${esc(f.url)}" title="삭제">${I.trash}</button>
+        </div>`).join('') + `</div>`;
+    }
+    return panelHeader('즐겨찾기', `${favs.length}개`) + body +
+      `<div class="footer"><button class="btn primary" data-op="toggleFavorite">${I.star}<span>현재 페이지 추가/해제</span></button></div>`;
+  }
+
+  function renderHistory(s) {
+    const hist = s.history || [];
+    let body = '';
+    if (!hist.length) {
+      body = `<div class="empty">방문 기록이 없습니다.</div>`;
+    } else {
+      body = `<div class="list">` + hist.slice(0, 120).map(h => `<div class="row clickable" data-op="navigate" data-url="${esc(h.url)}">
+          <span class="fav">${favIcon({url: h.url})}</span>
+          <span class="body"><span class="name">${esc(h.title)}</span><span class="url">${esc(h.url)} · ${timeAgo(h.time)}</span></span>
+          <button class="del" data-op="removeHistory" data-url="${esc(h.url)}" data-time="${Number(h.time) || 0}" title="삭제">${I.trash}</button>
+        </div>`).join('') + `</div>`;
+    }
+    return panelHeader('기록', `${hist.length}개`) + body +
+      `<div class="footer"><button class="btn" data-op="clearHistory">${I.trash}<span>모두 지우기</span></button></div>`;
+  }
+
+  function renderWorkspaces(s) {
+    const list = s.workspaces || [];
+    let body = '';
+    if (!list.length) {
+      body = `<div class="empty">저장된 작업 공간이 없습니다.<br>현재 탭을 작업 공간으로 저장해 보세요.</div>`;
+    } else {
+      body = `<div class="list">` + list.map(w => `<div class="row clickable" data-op="openWorkspace" data-id="${w.id}">
+          <span class="fav">${I.people}</span>
+          <span class="body"><span class="name">${esc(w.name)}</span>
+          <span class="workspace-urls">탭 ${w.urls.length}개 · ${esc((w.urls[0] || ''))}${w.urls.length > 1 ? ' …' : ''}</span></span>
+          <button class="del" data-op="removeWorkspace" data-id="${w.id}" title="삭제">${I.trash}</button>
+        </div>`).join('') + `</div>`;
+    }
+    return panelHeader('작업 공간', `${list.length}개`) + body +
+      `<div class="footer"><input id="wsName" class="input" placeholder="작업 공간 이름" spellcheck="false"><button class="btn primary" data-op="saveWorkspace">${I.plus}<span>현재 탭 저장</span></button></div>`;
+  }
+
+  function renderDownloads(s) {
+    const items = s.downloads || [];
+    if (!items.length) {
+      return panelHeader('다운로드') +
+        `<div class="empty">다운로드 항목이 없습니다.<br>다운로드가 시작되면 여기에 표시됩니다.</div>`;
+    }
+    const fmt = (n) => {
+      if (!n) return '0 B';
+      if (n < 1024) return `${n} B`;
+      if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / 1048576).toFixed(1)} MB`;
+    };
+    const rows = items.map(d => {
+      let status = '다운로드 중';
+      if (d.state === 'completed') status = '완료';
+      else if (d.state === 'canceled') status = '취소됨';
+      else if (d.total > 0) status = `${Math.round(d.received * 100 / d.total)}% · ${fmt(d.received)} / ${fmt(d.total)}`;
+      return `<div class="row">
+        <span class="fav">${I.download}</span>
+        <span class="body"><span class="name">${esc(d.name)}</span>
+        <span class="url">${esc(d.path)} · ${esc(status)}</span></span>
+      </div>`;
+    }).join('');
+    return panelHeader('다운로드', `${items.length}개`) + `<div class="list">${rows}</div>`;
+  }
+
+  function renderExtensions(s) {
+    return panelHeader('확장 프로그램') +
+      `<div class="empty">설치된 확장 프로그램이 없습니다.<br>thuthi-browser는 확장 없이 동작합니다.</div>`;
+  }
+
+  function renderPageInfo(s) {
+    const tab = (s.tabs || []).find(t => t.active);
+    if (!tab) return panelHeader('페이지 정보') + `<div class="empty">활성 탭이 없습니다.</div>`;
+    const url = tab.url || '';
+    let secure = '정보 없음';
+    if (url.startsWith('https://') || url.startsWith('thb://')) secure = '연결이 안전함';
+    else if (url.startsWith('file://')) secure = '로컬 파일';
+    else if (url.startsWith('http://')) secure = '연결이 안전하지 않음';
+    return panelHeader('페이지 정보') +
+      `<div class="pageinfo">
+        <b>${esc(tab.title || '제목 없음')}</b>
+        <div class="k">주소</div><div class="v">${esc(url)}</div>
+        <div class="k">연결</div><div class="v">${esc(secure)}</div>
+        <div class="k">확대/축소</div><div class="v">${s.zoomPercent || 100}%</div>
+        <div class="k">탭</div><div class="v">ID ${tab.id}${tab.groupId ? ` · 그룹 ${tab.groupId}` : ''}</div>
+      </div>`;
+  }
+
+  function renderFind() {
+    return `<div class="findbar">
+      <input id="findInput" class="input find-input" placeholder="페이지에서 찾기" spellcheck="false" autocomplete="off">
+      <span class="find-count" id="findCount"></span>
+      <button class="icon-btn" data-op="findNext" data-forward="0" title="이전 일치 (Shift+Enter)">${I.chevronUp}</button>
+      <button class="icon-btn" data-op="findNext" data-forward="1" title="다음 일치 (Enter)">${I.chevronDown}</button>
+      <button class="icon-btn" data-op="closeFind" title="닫기 (Esc)">${I.close}</button>
+    </div>`;
+  }
+
+  function updateFindCount(s) {
+    const el = document.getElementById('findCount');
+    if (!el) return;
+    const f = (s && s.find) || {};
+    if (!f.text) el.textContent = '';
+    else el.textContent = f.count > 0 ? `${Math.min(f.count, (f.ordinal || 0) + 1)}/${f.count}` : '0/0';
+  }
+
+  function renderPrint(s) {
+    const tab = (s.tabs || []).find(t => t.active);
+    const title = tab ? (tab.title || tab.url) : '페이지 없음';
+    const url = tab ? tab.url : '';
+    return panelHeader('인쇄') +
+      `<div class="print-body">
+        <div class="print-page">
+          <div class="pt">${esc(title)}</div>
+          <div class="pu">${esc(url)}</div>
+        </div>
+        <div class="print-note">현재 페이지를 PDF 파일로 저장합니다.<br>저장 위치: ~/Downloads · 완료되면 다운로드 목록에 표시됩니다.</div>
+        <div class="print-actions">
+          <button class="btn" data-op="closeOverlay">취소</button>
+          <button class="btn primary" data-op="printPdf" ${tab ? '' : 'disabled'}>${I.print}<span>PDF로 저장</span></button>
+        </div>
+      </div>`;
+  }
+
+  function render() {
+    if (!state || !state.ok) return;
+    if (TYPE === 'find') {
+      if (!document.getElementById('findInput')) {
+        app.innerHTML = `<div class="panel">${renderFind()}</div>`;
+        const input = document.getElementById('findInput');
+        if (input) {
+          input.focus();
+          input.select();
+          setTimeout(() => { input.focus(); input.select(); }, 60);
+        }
+        requestAnimationFrame(reportHeight);
+        setTimeout(() => act('findReady'), 80);
+      } else {
+        updateFindCount(state);
+        const input = document.getElementById('findInput');
+        if (input && document.activeElement !== input) {
+          input.value = (state.find && state.find.text) || '';
+        }
+      }
+      return;
+    }
+    const activeEl = document.activeElement;
+    let key = TYPE + ':' + JSON.stringify({
+      tabs: state.tabs, groups: state.groups, favorites: state.favorites,
+      history: state.history, workspaces: state.workspaces, downloads: state.downloads,
+      zoom: state.zoomPercent,
+      fullscreen: state.window && state.window.fullscreen
+    });
+    if (key === lastRenderKey) return;
+    // Do not clobber active text input while typing.
+    if (activeEl && (activeEl.id === 'groupName' || activeEl.id === 'wsName')) {
+      return;
+    }
+    lastRenderKey = key;
+    let inner = '';
+    if (TYPE === 'main' || TYPE === 'top') {
+      inner = `<div class="panel">${renderMain(state)}</div>`;
+    } else if (TYPE === 'tab') {
+      inner = `<div class="panel">${renderTabMenu(state)}</div>`;
+    } else if (TYPE === 'group') {
+      inner = `<div class="panel">${renderGroupMenu(state)}</div>`;
+    } else if (TYPE === 'favorites') {
+      inner = `<div class="panel">${renderFavorites(state)}</div>`;
+    } else if (TYPE === 'history') {
+      inner = `<div class="panel">${renderHistory(state)}</div>`;
+    } else if (TYPE === 'workspaces') {
+      inner = `<div class="panel">${renderWorkspaces(state)}</div>`;
+    } else if (TYPE === 'downloads') {
+      inner = `<div class="panel">${renderDownloads(state)}</div>`;
+    } else if (TYPE === 'extensions') {
+      inner = `<div class="panel">${renderExtensions(state)}</div>`;
+    } else if (TYPE === 'pageinfo') {
+      inner = `<div class="panel">${renderPageInfo(state)}</div>`;
+    } else if (TYPE === 'print') {
+      inner = `<div class="panel">${renderPrint(state)}</div>`;
+    } else {
+      inner = `<div class="panel"><div class="empty">알 수 없는 메뉴입니다.</div></div>`;
+    }
+    app.innerHTML = inner;
+    for (const img of document.querySelectorAll('img[data-fav]')) {
+      img.onerror = () => {
+        failedFavicons.add(img.dataset.fav);
+        const parent = img.parentElement;
+        if (parent) parent.innerHTML = I.star;
+      };
+    }
+    requestAnimationFrame(reportHeight);
+  }
+
+  /* reportHeight is called after every render below. */
+
+  function reportHeight() {
+    const panel = document.querySelector('.panel');
+    if (!panel) return;
+    const h = Math.max(80, Math.min(580, Math.ceil(panel.getBoundingClientRect().height)));
+    if (Math.abs(h - lastReportedHeight) > 1) {
+      lastReportedHeight = h;
+      act('resizeOverlay', { height: h });
+    }
+  }
+
+  document.addEventListener('click', async (ev) => {
+    const el = ev.target.closest('[data-op]');
+    if (!el) return;
+    const op = el.dataset.op;
+    if (op === 'openOverlay') {
+      await act('openOverlay', { type: el.dataset.sub, groupId: el.dataset.group || '' });
+      return;
+    }
+    if (op === 'openFind') { await run('openFind', {}, true); return; }
+    if (op === 'closeOverlay') { await act('closeOverlay'); return; }
+    if (op === 'zoomIn' || op === 'zoomOut' || op === 'zoomReset') {
+      await act(op); await refreshOnce(); return;
+    }
+    if (op === 'newTab') {
+      const extra = el.dataset.url ? { url: el.dataset.url } : {};
+      await run('newTab', extra, true); return;
+    }
+    if (op === 'reload') { await run('reload', {}, true); return; }
+    if (op === 'close') { await run('close', { id: el.dataset.id }, true); return; }
+    if (op === 'navigate') { await run('navigate', { url: el.dataset.url }, true); return; }
+    if (op === 'toggleFavorite') { await act('toggleFavorite'); await refreshOnce(); return; }
+    if (op === 'removeFavorite') { await act('removeFavorite', { url: el.dataset.url }); await refreshOnce(); return; }
+    if (op === 'removeHistory') { await act('removeHistory', { url: el.dataset.url, time: el.dataset.time }); await refreshOnce(); return; }
+    if (op === 'clearHistory') { await act('clearHistory'); await refreshOnce(); return; }
+    if (op === 'openWorkspace') { await run('openWorkspace', { id: el.dataset.id }, true); return; }
+    if (op === 'removeWorkspace') { await act('removeWorkspace', { id: el.dataset.id }); await refreshOnce(); return; }
+    if (op === 'saveWorkspace') {
+      const input = document.getElementById('wsName');
+      await act('saveWorkspace', { name: input ? input.value : '' });
+      lastRenderKey = '';
+      await refreshOnce(); return;
+    }
+    if (op === 'groupCreate') {
+      const reply = await act('groupCreate', { tabId: el.dataset.tab });
+      if (reply && reply.groupId) {
+        await act('openOverlay', { type: 'group', groupId: reply.groupId });
+      }
+      return;
+    }
+    if (op === 'groupUpdate') {
+      await act('groupUpdate', { groupId: el.dataset.group, color: el.dataset.color });
+      lastRenderKey = ''; await refreshOnce(); return;
+    }
+    if (op === 'groupUpdateTitle') {
+      const input = document.getElementById('groupName');
+      if (input) await act('groupUpdate', { groupId: el.dataset.group, title: input.value });
+      lastRenderKey = '';
+      if (input) input.blur();
+      await refreshOnce(); return;
+    }
+    if (op === 'groupCollapseToggle') {
+      await run('groupCollapse', { groupId: el.dataset.group, collapsed: el.dataset.collapsed }, true); return;
+    }
+    if (op === 'groupUngroup') { await run('groupUngroup', { groupId: el.dataset.group }, true); return; }
+    if (op === 'groupClose') { await run('groupClose', { groupId: el.dataset.group }, true); return; }
+    if (op === 'setTabGroup') { await run('setTabGroup', { tabId: el.dataset.tab, groupId: '0' }, true); return; }
+    if (op === 'findNext') { await act('findNext', { forward: el.dataset.forward || '1' }); await refreshOnce(); return; }
+    if (op === 'closeFind') { await act('closeOverlay'); return; }
+    if (op === 'printPdf') {
+      const reply = await act('printPdf');
+      if (reply && reply.ok === false) console.warn('print failed', reply.error);
+      await act('closeOverlay');
+      return;
+    }
+    if (op === 'openSettings') { await run('openSettings', {}, true); return; }
+    if (op === 'toggleFullscreen') { await run('toggleFullscreen', {}, true); return; }
+    if (op === 'windowClose') { await act('windowClose'); return; }
+  });
+
+  document.addEventListener('input', (ev) => {
+    if (TYPE === 'find' && ev.target && ev.target.id === 'findInput') {
+      act('find', { text: ev.target.value, forward: '1', matchCase: '0' });
+    }
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (TYPE === 'find' && ev.target && ev.target.id === 'findInput') {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        act('findNext', { forward: ev.shiftKey ? '0' : '1' }).then(refreshOnce);
+        return;
+      }
+    }
+    if (TYPE === 'find' && ev.key === 'F3') {
+      ev.preventDefault();
+      act('findNext', { forward: ev.shiftKey ? '0' : '1' }).then(refreshOnce);
+      return;
+    }
+    if (ev.key === 'Escape') { ev.preventDefault(); act('closeOverlay'); return; }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 't') { ev.preventDefault(); run('newTab', {}, true); return; }
+    if (ev.key === 'Enter' && ev.target.id === 'groupName') {
+      ev.preventDefault();
+      const btn = document.querySelector('[data-op="groupUpdateTitle"]');
+      if (btn) btn.click();
+    }
+    if (ev.key === 'Enter' && ev.target.id === 'wsName') {
+      ev.preventDefault();
+      const btn = document.querySelector('[data-op="saveWorkspace"]');
+      if (btn) btn.click();
+    }
+  });
+  document.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+  function focusFindInput() {
+    if (TYPE !== 'find') return;
+    const input = document.getElementById('findInput');
+    if (input && document.activeElement !== input) input.focus();
+  }
+  window.addEventListener('focus', focusFindInput);
+  document.addEventListener('click', (ev) => {
+    if (TYPE === 'find' && ev.target && ev.target.id !== 'findInput') focusFindInput();
+  });
+  if (TYPE === 'find') {
+    window.addEventListener('load', focusFindInput);
+    [50, 120, 250, 450, 800].forEach(ms => setTimeout(focusFindInput, ms));
+  }
+
+  refreshOnce();
+  setInterval(() => { if (state) refreshOnce(); }, 350);
+})();
+</script>
+</body>
+</html>

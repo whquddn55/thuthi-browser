@@ -44,6 +44,13 @@ node scripts/poc-cdp.mjs
 - [x] `NO_STACK_PROTECTOR`를 `main`에 적용해 서브프로세스 stack smashing 제거
 - [x] 다중 탭 UI (탭 스트립, 활성/닫기/새 탭) + 백그라운드 탭 discard(재생성)
 - [x] 호스트 제어 API: Unix 도메인 소켓 / Windows named pipe (TCP 포트 없음)
+- [x] 탭 그룹(색·제목·접기·닫기·해제) + 탭 스트립 상단/왼쪽 전환 — 제어 API, CLI(`scripts/thuthi-browser.mjs`)
+- [x] Edge 스타일 크롬 UI — HTML/CSS/JS(`thb://chrome` 스킴, `CefBrowserView`)로 탭/툴바/주소창/그룹/세로 탭/새 탭 페이지/창 컨트롤 구현
+- [x] Linux X11 프레임리스 창(자체 타이틀바) + HTML 타이틀바 드래그/더블클릭 최대화
+- [x] Edge 메뉴/패널 동작 구현: 즐겨찾기(★ 토글·영속화), 방문 기록, 작업 공간 저장/열기, 설정 페이지,
+      다운로드 저장·목록, 확대/축소/전체 화면, 페이지 정보, 탭/그룹 우클릭 메뉴(그룹 색/이름/접기/해제/닫기),
+      탭 드래그 재정렬, 전역 단축키
+- [x] 페이지 내 찾기(Ctrl+F, 하이라이트·개수·다음/이전) + 인쇄(Ctrl+P → PDF 저장) — MS 계정 인증·Copilot Chat은 제외
 - [x] Playwright `newPage`/`closeTarget` → 호스트 탭 생성/닫기 (CDP 게이트웨이 프로토타입)
 - [x] CDP 게이트웨이를 C++ 호스트 안으로 내장 (CEF per-browser DevTools API), Unix 소켓으로 서빙
 - [x] Playwright `connectOverCDP('ws+unix:///tmp/thuthi-browser-cdp-<uid>:/devtools/browser')`로 포트 없이 접속, `newPage`/`closeTarget`이 호스트 탭 생성/닫기
@@ -72,6 +79,11 @@ DISPLAY=:99 ./thuthi_browser_app --open=https://example.com
 # 탭 제어
 curl -s --unix-socket /tmp/thuthi-browser-control-$(id -u) http://localhost/tabs
 curl -s --unix-socket /tmp/thuthi-browser-control-$(id -u) -X POST http://localhost/tabs -d '{"url":"https://example.org"}'
+
+# 탭 그룹 / 탭 스트립 위치 (CLI)
+node scripts/thuthi-browser.mjs group create --title 작업 --color blue --tabs 1,2
+node scripts/thuthi-browser.mjs layout left
+node scripts/thuthi-browser.mjs --help
 
 # Playwright (포트 없이 Unix 소켓으로 접속)
 node scripts/poc-cdp.mjs

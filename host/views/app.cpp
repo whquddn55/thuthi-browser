@@ -26,7 +26,19 @@ void BrowserApp::OnScheduleMessagePumpWork(int64_t delay_ms) {
 }
 
 void BrowserApp::OnContextInitialized() {
-  // Browser creation is driven by QML (CefView::loadUrl).
+  // Browser creation is driven by the Views window.
+}
+
+void BrowserApp::OnRegisterCustomSchemes(
+    CefRawPtr<CefSchemeRegistrar> registrar) {
+  // thb://chrome serves the embedded browser chrome UI (HTML/CSS/JS) and its
+  // local control API. It is internal only: no TCP port and not reachable from
+  // web pages in other schemes.
+  registrar->AddCustomScheme(
+      "thb", CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE |
+                 CEF_SCHEME_OPTION_DISPLAY_ISOLATED |
+                 CEF_SCHEME_OPTION_CORS_ENABLED |
+                 CEF_SCHEME_OPTION_FETCH_ENABLED);
 }
 
 void BrowserApp::OnBeforeCommandLineProcessing(

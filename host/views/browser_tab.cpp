@@ -1,5 +1,8 @@
 #include "browser_tab.h"
 
+#include <QDir>
+#include <QFileInfo>
+
 #include "browser_tabs.h"
 #include "include/cef_request_context.h"
 #include "include/wrapper/cef_helpers.h"
@@ -155,6 +158,114 @@ void BrowserTab::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   emit browserReady();
 }
 
+void BrowserTab::OnGotFocus(CefRefPtr<CefBrowser> browser) {
+  emit focusGained();
+}
+
+bool BrowserTab::OnBeforeDownload(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefDownloadItem> download_item,
+    const CefString& suggested_name,
+    CefRefPtr<CefBeforeDownloadCallback> callback) {
+  if (!download_item || !callback) return false;
+  QString name = QString::fromStdString(suggested_name.ToString()).trimmed();
+  if (name.isEmpty()) name = "download";
+  const QString dir_path = QDir::homePath() + "/Downloads";
+  QDir().mkpath(dir_path);
+  const QFileInfo fi(name);
+  const QString base = fi.completeBaseName().isEmpty() ? "download" : fi.completeBaseName();
+  const QString suffix = fi.suffix();
+  QString candidate = QDir(dir_path).filePath(name);
+  int n = 1;
+  while (QFileInfo::exists(candidate)) {
+    const QString numbered = QStringLiteral("%1 (%2)").arg(base).arg(n++);
+    candidate = QDir(dir_path).filePath(
+        suffix.isEmpty() ? numbered : numbered + "." + suffix);
+  }
+  manager_->updateDownload(download_item->GetId(), QFileInfo(candidate).fileName(),
+                           candidate, "in_progress", 0, 0);
+  callback->Continue(candidate.toStdString(), false);
+  return true;
+}
+
+void BrowserTab::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
+                                   CefRefPtr<CefDownloadItem> download_item,
+                                   CefRefPtr<CefDownloadItemCallback> callback) {
+  if (!download_item) return;
+  QString state = "in_progress";
+  if (download_item->IsComplete()) state = "completed";
+  else if (download_item->IsCanceled()) state = "canceled";
+  const QString path = QString::fromStdString(download_item->GetFullPath().ToString());
+  manager_->updateDownload(download_item->GetId(), QString(), path, state,
+                           download_item->GetReceivedBytes(),
+                           download_item->GetTotalBytes());
+}
+
+void BrowserTab::OnFindResult(CefRefPtr<CefBrowser> browser,
+                              int identifier,
+                              int count,
+                              const CefRect& selectionRect,
+                              int activeMatchOrdinal,
+                              bool finalUpdate) {
+  emit findResult(count, activeMatchOrdinal, finalUpdate);
+}
+
+void BrowserTab::OnPrintStart(CefRefPtr<CefBrowser> browser) {}
+
+void BrowserTab::OnPrintSettings(CefRefPtr<CefBrowser> browser,
+                                 CefRefPtr<CefPrintSettings> settings,
+                                 bool get_defaults) {}
+
+bool BrowserTab::OnPrintDialog(
+    CefRefPtr<CefBrowser> browser,
+    bool has_selection,
+    CefRefPtr<CefPrintDialogCallback> callback) {
+  return false;
+}
+
+bool BrowserTab::OnPrintJob(CefRefPtr<CefBrowser> browser,
+                            const CefString& document_name,
+                            const CefString& pdf_file_path,
+                            CefRefPtr<CefPrintJobCallback> callback) {
+  return false;
+}
+
+void BrowserTab::OnPrintReset(CefRefPtr<CefBrowser> browser) {}
+
+CefSize BrowserTab::GetPdfPaperSize(CefRefPtr<CefBrowser> browser,
+                                    int device_units_per_inch) {
+  // A4 portrait (210 x 297 mm) in device units.
+  const double dpi = device_units_per_inch > 0 ? device_units_per_inch : 96.0;
+  return CefSize(static_cast<int>(8.27 * dpi), static_cast<int>(11.69 * dpi));
+}
+
+bool BrowserTab::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                               const CefKeyEvent& event,
+                               CefEventHandle os_event,
+                               bool* is_keyboard_shortcut) {
+  if (event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN) {
+    return false;
+  }
+  const bool ctrl = (event.modifiers & EVENTFLAG_CONTROL_DOWN) != 0;
+  const bool alt = (event.modifiers & EVENTFLAG_ALT_DOWN) != 0;
+  const int key = event.windows_key_code;
+  QString shortcut;
+  if (ctrl && !alt && key == 'T') shortcut = "newTab";
+  else if (ctrl && !alt && key == 'W') shortcut = "closeTab";
+  else if (ctrl && !alt && key == 'L') shortcut = "focusAddress";
+  else if (ctrl && !alt && key == 'R') shortcut = "reload";
+  else if (ctrl && !alt && key == 'F') shortcut = "find";
+  else if (ctrl && !alt && key == 'P') shortcut = "print";
+  else if (alt && !ctrl && key == 37) shortcut = "back";
+  else if (alt && !ctrl && key == 39) shortcut = "forward";
+  else if (key == 116) shortcut = "reload";   // F5
+  else if (key == 122) shortcut = "fullscreen";  // F11
+  if (shortcut.isEmpty()) return false;
+  manager_->notifyShortcut(shortcut);
+  if (is_keyboard_shortcut) *is_keyboard_shortcut = true;
+  return true;
+}
+
 void BrowserTab::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   CEF_REQUIRE_UI_THREAD();
   if (!browser_ || !browser_->IsSame(browser)) {
@@ -223,6 +334,22 @@ void BrowserTab::OnLoadEnd(CefRefPtr<CefBrowser> browser,
 void BrowserTab::OnTitleChange(CefRefPtr<CefBrowser> browser,
                                const CefString& title) {
   title_ = title.ToString().c_str();
+  emit metaChanged();
+}
+
+void BrowserTab::OnFaviconURLChange(
+    CefRefPtr<CefBrowser> browser,
+    const std::vector<CefString>& icon_urls) {
+  QString next;
+  for (const CefString& url : icon_urls) {
+    const QString s = QString::fromStdString(url.ToString());
+    if (!s.isEmpty()) {
+      next = s;
+      break;
+    }
+  }
+  if (favicon_url_ == next) return;
+  favicon_url_ = next;
   emit metaChanged();
 }
 

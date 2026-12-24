@@ -4,6 +4,7 @@
 // browser.
 import { WebSocket } from 'ws';
 import crypto from 'node:crypto';
+import http from 'node:http';
 
 const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
 const CDP_SOCKET =
@@ -11,6 +12,11 @@ const CDP_SOCKET =
   (process.platform === 'win32'
     ? '\\\\.\\pipe\\thuthi-browser-cdp'
     : `/tmp/thuthi-browser-cdp-${uid}`);
+const CONTROL_SOCKET =
+  process.env.CB_CONTROL_SOCKET ||
+  (process.platform === 'win32'
+    ? '\\\\.\\pipe\\thuthi-browser-control'
+    : `/tmp/thuthi-browser-control-${uid}`);
 const RELAY_URL = process.env.PB_RELAY_URL || 'ws://127.0.0.1:9333/ext';
 const CDP_WS_URL = `ws+unix://${CDP_SOCKET}:/devtools/browser`;
 const COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange', 'grey'];
@@ -36,6 +42,87 @@ function registerTarget(targetId) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function controlRequest(method, path, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? '' : JSON.stringify(body);
+    const req = http.request(
+      {
+        socketPath: CONTROL_SOCKET,
+        path,
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { data += chunk; });
+        res.on('end', () => {
+          try {
+            const json = JSON.parse(data);
+            if (json.ok === false) reject(new Error(json.error || 'control error'));
+            else resolve(json);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function waitForBrowserTabId(targetId, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await controlRequest('GET', '/tabs');
+      const hit = (res.tabs || []).find((t) => t.targetId === targetId);
+      if (hit) return hit.id;
+    } catch {
+      /* control socket not ready yet */
+    }
+    await sleep(20);
+  }
+  return 0;
+}
+
+async function assignTargetToGroup(s, targetId) {
+  if (!s.browserGroupId) return;
+  const browserTabId = await waitForBrowserTabId(targetId);
+  if (!browserTabId) return;
+  try {
+    await controlRequest('POST', '/tabs/group', {
+      id: browserTabId,
+      groupId: s.browserGroupId,
+    });
+    s.browserTabIds.set(browserTabId, targetId);
+  } catch (e) {
+    log('assign tab to group failed:', e.message);
+  }
+}
+
+function groupTitle(s) {
+  return `${s.paused ? '⏸' : '●'} ${s.name} · ${s.status}`;
+}
+
+async function syncGroupTitle(s) {
+  if (!s.browserGroupId) return;
+  try {
+    await controlRequest('POST', '/groups/update', {
+      id: s.browserGroupId,
+      title: groupTitle(s),
+      color: s.color,
+    });
+  } catch {
+    /* group gone */
+  }
+}
 
 function cdpSend(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
@@ -209,6 +296,7 @@ async function createTargetForSession(s, url) {
   await waitForSession(res.targetId);
   const tabId = registerTarget(res.targetId);
   s.tabIds.push(tabId);
+  await assignTargetToGroup(s, res.targetId);
   return tabId;
 }
 
@@ -228,6 +316,8 @@ async function dispatch(method, p) {
         placement: p.placement || 'shared',
         windowId: 1,
         groupId: 1,
+        browserGroupId: 0,
+        browserTabIds: new Map(),
         tabIds: [],
         budget: p.budget || 3,
         status: 'starting',
@@ -235,6 +325,16 @@ async function dispatch(method, p) {
         pausedBy: null,
         urls: {},
       };
+      try {
+        const g = await controlRequest('POST', '/groups', {
+          title: groupTitle(s),
+          color: s.color,
+        });
+        s.browserGroupId = g.id;
+        s.groupId = g.id;
+      } catch (e) {
+        log('group create failed:', e.message);
+      }
       pbSessions.set(id, s);
       const tabId = await createTargetForSession(s, 'about:blank');
       return {
@@ -242,7 +342,7 @@ async function dispatch(method, p) {
         key,
         placement: s.placement,
         windowId: 1,
-        groupId: 1,
+        groupId: s.browserGroupId || 1,
         tabId,
         color: s.color,
       };
@@ -267,18 +367,21 @@ async function dispatch(method, p) {
       const s = sessionOf(p.sessionId, p.key);
       if (typeof p.text === 'string') s.status = p.text;
       if (typeof p.paused === 'boolean') s.paused = p.paused;
+      await syncGroupTitle(s);
       return {};
     }
     case 'session.resume': {
       const s = sessionOf(p.sessionId, p.key);
       s.paused = false;
       s.pausedBy = null;
+      await syncGroupTitle(s);
       return {};
     }
     case 'session.handOff': {
       const s = sessionOf(p.sessionId, p.key);
       s.pausedBy = 'agent';
       s.paused = true;
+      await syncGroupTitle(s);
       sendRelay({ type: 'event', event: 'session.handedOff', params: { sessionId: s.id, message: p.message || '' } });
       return {};
     }
@@ -335,9 +438,21 @@ async function dispatch(method, p) {
       return { windowId: 1, state: 'normal', focused: false, left: 0, top: 0, width: 1200, height: 800 };
     case 'window.setBounds':
     case 'window.setState':
-    case 'group.collapse':
-    case 'session.status':
       return {};
+    case 'group.collapse': {
+      const s = sessionOf(p.sessionId, p.key);
+      if (s.browserGroupId) {
+        try {
+          await controlRequest('POST', '/groups/update', {
+            id: s.browserGroupId,
+            collapsed: !!p.collapsed,
+          });
+        } catch (e) {
+          log('group.collapse failed:', e.message);
+        }
+      }
+      return {};
+    }
     case 'agentWindow.get':
       return { windowId: 1, state: 'normal', focused: false, left: 0, top: 0, width: 1200, height: 800 };
     case 'agentWindow.setBounds':
@@ -347,8 +462,13 @@ async function dispatch(method, p) {
       return { total: pbSessions.size, foreign: 0 };
     case 'debug.list':
       return { sessions: [...pbSessions.values()].map(serializeSession), agentWindowId: 1 };
-    case 'state':
-      return { sessions: [...pbSessions.values()].map(serializeSession), agentWindowId: 1, groups: [] };
+    case 'state': {
+      let groups = [];
+      try {
+        groups = ((await controlRequest('GET', '/groups')).groups || []).map((g) => g.id);
+      } catch { /* control socket unavailable */ }
+      return { sessions: [...pbSessions.values()].map(serializeSession), agentWindowId: 1, groups };
+    }
     case 'debug.forceClose': {
       const s = pbSessions.get(p.id);
       if (s) {

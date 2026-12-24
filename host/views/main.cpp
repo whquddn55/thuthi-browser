@@ -8,6 +8,7 @@
 
 #include "app.h"
 #include "browser_tabs.h"
+#include "chrome_ui.h"
 #include "cdp_server.h"
 #include "control_server.h"
 #include "include/base/cef_compiler_specific.h"
@@ -47,6 +48,8 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
       for (const QString& u : parts) {
         initialUrls.append(u);
       }
+    } else if (args.at(i).startsWith("--tabs=")) {
+      BrowserTabs::instance()->setTabsPosition(args.at(i).mid(7));
     }
   }
 
@@ -70,6 +73,7 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   if (!CefInitialize(main_args, settings, cef_app.get(), nullptr)) {
     return CefGetExitCode();
   }
+  RegisterChromeSchemeHandler();
 
   ControlServer control_server;
   QString controlName = qEnvironmentVariable("CB_CONTROL_SOCKET");
@@ -144,7 +148,11 @@ NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
   for (std::string& a : args) argv.push_back(a.data());
   argv.push_back(nullptr);
   CefMainArgs main_args(hInstance);
-  int exit_code = CefExecuteProcess(main_args, nullptr, nullptr);
+  int exit_code = 0;
+  {
+    CefRefPtr<BrowserApp> subprocess_app(new BrowserApp());
+    exit_code = CefExecuteProcess(main_args, subprocess_app, nullptr);
+  }
   if (exit_code >= 0) {
     return exit_code;
   }
@@ -153,7 +161,11 @@ NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
 #else
 NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
   CefMainArgs main_args(argc, argv);
-  int exit_code = CefExecuteProcess(main_args, nullptr, nullptr);
+  int exit_code = 0;
+  {
+    CefRefPtr<BrowserApp> subprocess_app(new BrowserApp());
+    exit_code = CefExecuteProcess(main_args, subprocess_app, nullptr);
+  }
   if (exit_code >= 0) {
     return exit_code;
   }

@@ -15,7 +15,16 @@ class QLocalSocket;
 //   POST /tabs           {"url": "..."}
 //   POST /tabs/activate  {"id": n}
 //   POST /tabs/close     {"id": n}
+//   POST /tabs/move      {"id": n, "index": m}
 //   POST /navigate       {"url": "..."}
+//   GET  /groups
+//   POST /groups         {"title": "...", "color": "blue", "tabIds": [1, 2]}
+//   POST /groups/update  {"id": n, "title": "...", "color": "red", "collapsed": true}
+//   POST /groups/close   {"id": n}          close every tab in the group
+//   POST /groups/ungroup {"id": n}          move the group's tabs out, keep them open
+//   POST /tabs/group     {"id": n, "groupId": m}   groupId 0 ungroups the tab
+//   GET  /settings
+//   POST /settings/tabs-position   {"position": "top" | "left"}
 class ControlServer : public QObject {
   Q_OBJECT
 

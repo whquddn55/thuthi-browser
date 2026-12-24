@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>설정</title>
+<style>
+  :root {
+    --bg: #f3f3f3;
+    --card: #ffffff;
+    --text: #222222;
+    --muted: #666666;
+    --line: #dadada;
+    --accent: #2169eb;
+    --hover: #ececec;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system,
+      "Noto Sans", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", Arial, sans-serif;
+    font-size: 13px;
+  }
+  .top {
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 14px 24px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .top .logo {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: linear-gradient(140deg, #2fb6ff, #4f8ff7 55%, #8a5cf6);
+  }
+  .top h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  .wrap { max-width: 820px; margin: 22px auto 48px; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 6px 0;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  .row { padding: 14px 20px; display: flex; align-items: center; gap: 18px; border-bottom: 1px solid #ececec; }
+  .row:last-child { border-bottom: 0; }
+  .row .info { flex: 1 1 auto; min-width: 0; }
+  .row .title { font-size: 13.5px; font-weight: 500; }
+  .row .desc { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .segment {
+    display: inline-flex; border: 1px solid #bdbdbd; border-radius: 7px; overflow: hidden; flex: none;
+  }
+  .segment button {
+    font: inherit; background: #f6f6f6; border: 0; padding: 6px 14px; cursor: pointer; color: #333;
+  }
+  .segment button + button { border-left: 1px solid #bdbdbd; }
+  .segment button:hover { background: var(--hover); }
+  .segment button.active { background: var(--accent); color: #fff; }
+  .select {
+    height: 30px; border: 1px solid #bdbdbd; border-radius: 6px; background: #fff;
+    font: inherit; padding: 0 8px; color: #222; flex: none; outline: none;
+  }
+  .select:focus { border-color: var(--accent); }
+  .ua {
+    margin-top: 8px; padding: 9px 10px; border-radius: 6px; background: #f5f5f5;
+    border: 1px solid #e0e0e0; color: #555; font-size: 11.5px; line-height: 1.5;
+    word-break: break-all; user-select: text; -webkit-user-select: text;
+  }
+  .saved { color: var(--muted); font-size: 11.5px; padding: 12px 22px 6px; }
+</style>
+</head>
+<body>
+  <div class="top"><div class="logo"></div><h1>설정</h1></div>
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <div class="info">
+          <div class="title">탭 레이아웃</div>
+          <div class="desc">탭을 브라우저 상단 또는 왼쪽 세로 사이드바에 표시합니다.</div>
+        </div>
+        <div class="segment" id="layoutSeg">
+          <button data-layout="top">가로 탭</button>
+          <button data-layout="left">세로 탭</button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="info">
+          <div class="title">새 탭 페이지</div>
+          <div class="desc">새 탭을 열 때 Edge 스타일 시작 페이지를 표시하거나 빈 페이지를 표시합니다.</div>
+        </div>
+        <div class="segment" id="newTabSeg">
+          <button data-blank="0">새 탭 페이지</button>
+          <button data-blank="1">빈 페이지</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div class="info">
+          <div class="title">주소 표시줄 검색 엔진</div>
+          <div class="desc">주소 표시줄에 검색어를 입력했을 때 사용할 검색 엔진입니다.</div>
+        </div>
+        <select class="select" id="engineSel">
+          <option value="bing">Bing</option>
+          <option value="google">Google</option>
+          <option value="naver">Naver</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="align-items:flex-start;">
+        <div class="info">
+          <div class="title">thuthi-browser 정보</div>
+          <div class="desc">Chromium Embedded Framework 158 기반 · 확장 없이 동작하는 경량 브라우저 · 로컬 Unix 소켓 제어(CDP/CLI)</div>
+          <div class="ua" id="ua"></div>
+        </div>
+      </div>
+    </div>
+    <div class="saved" id="saved"></div>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      let state = null;
+      async function api(action, params) {
+        if (action) {
+          const q = new URLSearchParams({ op: action, ...(params || {}) });
+          await fetch('/api/action?' + q.toString(), { cache: 'no-store' });
+        }
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (res.ok) state = await res.json();
+        render();
+      }
+      function render() {
+        if (!state) return;
+        document.querySelectorAll('#layoutSeg button').forEach(b => {
+          b.classList.toggle('active', b.dataset.layout === state.layout);
+        });
+        const blank = state.settings && state.settings.newTabBlank;
+        document.querySelectorAll('#newTabSeg button').forEach(b => {
+          b.classList.toggle('active', (b.dataset.blank === '1') === !!blank);
+        });
+        const sel = document.getElementById('engineSel');
+        if (sel && state.settings && document.activeElement !== sel) {
+          sel.value = state.settings.searchEngine || 'bing';
+        }
+        document.getElementById('ua').textContent = navigator.userAgent;
+      }
+      document.getElementById('layoutSeg').addEventListener('click', (ev) => {
+        const b = ev.target.closest('button[data-layout]');
+        if (!b || !state || state.layout === b.dataset.layout) return;
+        api('setLayout', { layout: b.dataset.layout }).then(() => {
+          document.getElementById('saved').textContent = '탭 레이아웃이 변경되었습니다.';
+        });
+      });
+      document.getElementById('newTabSeg').addEventListener('click', (ev) => {
+        const b = ev.target.closest('button[data-blank]');
+        if (!b) return;
+        api('setSetting', { key: 'newTabBlank', value: b.dataset.blank }).then(() => {
+          document.getElementById('saved').textContent = '새 탭 페이지 설정이 저장되었습니다.';
+        });
+      });
+      document.getElementById('engineSel').addEventListener('change', (ev) => {
+        api('setSetting', { key: 'searchEngine', value: ev.target.value }).then(() => {
+          document.getElementById('saved').textContent = '검색 엔진이 저장되었습니다.';
+        });
+      });
+      api().catch(() => {});
+      setInterval(() => { api().catch(() => {}); }, 800);
+    })();
+  </script>
+</body>
+</html>

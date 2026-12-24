@@ -2,6 +2,25 @@
 # Cross-platform: Linux, macOS, Windows.
 
 find_package(Qt6 REQUIRED COMPONENTS Core Network)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+set(CHROME_ASSETS_H "${CMAKE_CURRENT_BINARY_DIR}/chrome_assets.h")
+add_custom_command(
+  OUTPUT "${CHROME_ASSETS_H}"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
+          "${CHROME_ASSETS_H}"
+          "kChromeHtml=${CMAKE_SOURCE_DIR}/ui/chrome/chrome.html"
+          "kNewTabHtml=${CMAKE_SOURCE_DIR}/ui/chrome/newtab.html"
+          "kPopupHtml=${CMAKE_SOURCE_DIR}/ui/chrome/popup.html"
+          "kSettingsHtml=${CMAKE_SOURCE_DIR}/ui/chrome/settings.html"
+  DEPENDS
+    "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
+    "${CMAKE_SOURCE_DIR}/ui/chrome/chrome.html"
+    "${CMAKE_SOURCE_DIR}/ui/chrome/newtab.html"
+    "${CMAKE_SOURCE_DIR}/ui/chrome/popup.html"
+    "${CMAKE_SOURCE_DIR}/ui/chrome/settings.html"
+  COMMENT "Embedding thuthi-browser chrome UI assets"
+  VERBATIM)
 
 set(CEF_APP_TARGET "thuthi_browser_views")
 set(VIEWS_SRCS
@@ -14,26 +33,32 @@ set(VIEWS_SRCS
   browser_tabs.h
   cdp_server.cpp
   cdp_server.h
+  chrome_ui.cpp
+  chrome_ui.h
   control_server.cpp
   control_server.h
   views_window.cpp
   views_window.h
+  window_util.cpp
+  window_util.h
+  "${CHROME_ASSETS_H}"
 )
 set(CMAKE_AUTOMOC ON)
 
 if(OS_LINUX)
+  find_package(X11 REQUIRED)
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
   # Reuse the runtime files already copied by the POC target.
   set(CEF_APP_OUT_DIR "${CMAKE_BINARY_DIR}/host/poc/Release")
 
   add_executable(${CEF_APP_TARGET} ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   target_link_libraries(${CEF_APP_TARGET} PRIVATE
     Qt6::Core Qt6::Network
-    libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS}
+    libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} X11::X11
   )
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper cef_poc)
 
@@ -49,7 +74,7 @@ elseif(OS_WINDOWS)
 
   add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)
@@ -72,7 +97,7 @@ elseif(OS_MAC)
 
   add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)
