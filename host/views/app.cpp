@@ -242,12 +242,9 @@ void BrowserApp::OnBeforeCommandLineProcessing(
     command_line->AppendSwitch("single-process");
     command_line->AppendSwitch("no-zygote");
   }
-  // Loading the cookie store waits for the desktop keyring, and a keyring that
-  // does not answer delays the first page by a 25s D-Bus timeout. Pass
-  // --password-store=gnome-libsecret (or kwallet6) to opt back in.
-  if (!command_line->HasSwitch("password-store")) {
-    command_line->AppendSwitchWithValue("password-store", "basic");
-  }
+  // The key for the cookies is kept where other Chromium browsers keep theirs:
+  // in the keyring of the desktop if there is one. Loading the first page waits
+  // for it; --password-store=basic does without.
   // Slightly lighter without affecting browsing behaviour: no spare renderer
   // and no background networking/components.
   command_line->AppendSwitchWithValue("disable-features",

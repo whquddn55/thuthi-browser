@@ -129,7 +129,10 @@ scripts/strip-runtime.sh
   등록한다. 리소스 응답은 `SetMimeType("text/html")`로 주고 `Content-Type` 헤더를 중복 지정하지 않는다.
 - 크롬 페이지의 `/api/*` 요청은 IO 스레드에서 오므로 모델/창 조작은 반드시 `RunOnUiThreadSync`로 UI 스레드에서 실행한다.
   리소스 핸들러의 `Read`는 마지막 청크에서도 `true`를 반환하고 다음 호출에서 `false`(bytes_read=0)로 끝내야 한다.
-- 쿠키 암호화는 `password-store=basic`이다(키링이 없는 환경에서 시작이 멈추지 않게).
+- 쿠키는 다른 Chromium 브라우저처럼 OS 키링의 열쇠로 암호화한다(비밀번호 금고와는 별개다). 키링이 없으면 Chromium이 `basic`으로 바꾼다.
+  - 키링이 있다가 없어지면 그때까지의 쿠키가 지워진다. 같은 프로필을 키링이 없는 환경(Xvfb, SSH)에서 열지 않는다.
+  - 키링이 응답하지 않으면 첫 페이지가 약 25초 늦는다. `--password-store=basic`으로 피할 수 있다.
+  - 시험은 세션 버스를 끄고 돌려 사용자의 키링에 닿지 않게 한다(`DBUS_SESSION_BUS_ADDRESS=disabled:`).
 - `CdpServer`는 스레드 안전을 가정하지 않는다. 모든 CEF·소켓 콜백은 Qt 메인 스레드(= CEF UI 스레드)에서 처리한다.
   `CefShutdown()` 전에 `PbBridge::shutdown()`과 `CdpServer::shutdown()`을 부른다.
 - 병렬브라우저 브리지 테스트는 Edge 확장과 릴레이 소켓이 충돌하므로 전용 포트를 쓴다:
