@@ -790,7 +790,17 @@
     el.classList.add('current');
     el.scrollIntoView({ block: 'nearest' });
   }
+  // What Enter does in a field.
+  function enter(field) {
+    const button = { groupName: 'groupUpdateTitle', wsName: 'saveWorkspace', favTitle: 'saveFavorite', favUrl: 'saveFavorite' }[field.id];
+    if (button) document.querySelector(`[data-op="${button}"]`).click();
+    else if (field.form) field.form.requestSubmit();
+    else return false;
+    return true;
+  }
   window.thbKey = (key) => {
+    // Typed before the browser knew that a field has the focus.
+    if (key === 'Enter' && document.activeElement.matches('input, select') && enter(document.activeElement)) return;
     const all = lines();
     const at = all.findIndex((n) => n.classList.contains('current'));
     if (key === 'ArrowDown') select(all[(at + 1) % all.length]);
@@ -832,6 +842,8 @@
     app.replaceChildren();
     lastRenderKey = '';
     lastReportedHeight = 0;
+    toldInField = false;  // a panel starts with the keys going to its menu
+    setTimeout(tellInField);
     if (!TYPE) return;
     document.documentElement.style.setProperty('--max', `${o.maxHeight}px`);
     state = o.state;
@@ -847,8 +859,24 @@
     const el = ev.button === 1 && ev.target.closest('[data-op=openFavorite]');
     if (el) act('openFavorite', { id: el.dataset.id, where: 'tab' });
   });
-  document.addEventListener('focusin', (ev) => { if (ev.target.matches('input, select')) act('overlayInput', { active: '1' }); });
-  document.addEventListener('focusout', (ev) => { if (ev.target.matches('input, select')) act('overlayInput', { active: '0' }); });
+  // Tells the browser whether a field gets the keys, or the menu does. One at a
+  // time and only what is true by then: moving on from one field to the next is
+  // no change, and two messages under way could arrive the wrong way round.
+  const inField = () => document.activeElement.matches('input, select');
+  let toldInField = false;
+  let telling = null;
+  function tellInField() {
+    telling ??= (async () => {
+      await null;  // between two fields there is a moment without
+      while (inField() !== toldInField) {
+        toldInField = inField();
+        await act('overlayInput', { active: toldInField ? '1' : '0' });
+      }
+      telling = null;
+    })();
+  }
+  document.addEventListener('focusin', tellInField);
+  document.addEventListener('focusout', () => setTimeout(tellInField));
   // A panel the browser opened by itself stays while the pointer is on it.
   document.addEventListener('mouseenter', () => { if (state && !state.overlay) act('overlayHold'); }, true);
 
@@ -993,10 +1021,7 @@
     if (ev.isComposing) return;
     if (ev.key === 'Escape') { ev.preventDefault(); act('closeOverlay'); }
     if (ev.key !== 'Enter') return;
-    const button = { groupName: 'groupUpdateTitle', wsName: 'saveWorkspace', favTitle: 'saveFavorite', favUrl: 'saveFavorite' }[ev.target.id];
-    if (!button) return;
-    ev.preventDefault();
-    document.querySelector(`[data-op="${button}"]`).click();
+    if (!ev.target.form && ev.target.matches('input, select') && enter(ev.target)) ev.preventDefault();
   });
   document.addEventListener('contextmenu', (ev) => { if (!ev.target.closest('input')) ev.preventDefault(); });
 

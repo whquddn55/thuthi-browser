@@ -1,15 +1,21 @@
-// parallel-browser bridge: plays the part of the MV3 extension towards
-// parallel-browser's relay, backed by this browser's CDP and control sockets.
-// The existing parallel-browser CLI, daemon and skills talk to it unchanged.
+// Lets agents drive this browser through parallel-browser. The browser carries
+// this folder and runs this file itself, with Node and nothing but its built-ins.
 //
-// One file, Node built-ins only: the browser carries it and runs it itself. It
-// ends on SIGTERM/SIGINT, or when the pipe on its stdin closes. "status {json}"
-// lines on stdout say whether agents can reach the browser right now.
+//   parallel-browser.mjs  --(Unix socket / named pipe)-->  runtime/daemon.js
+//     --(in this process)-->  this file  --(CDP and control sockets)-->  browser
 //
-//   PB_RELAY_URL       relay of the parallel-browser daemon (ws://127.0.0.1:9333/ext)
-//   PC_CTRL_PORT       control port of that daemon (9336 with the default relay)
+// Where the parallel-browser plugin is installed as well, this file also plays
+// the part of its browser extension, so that the plugin's own command and daemon
+// reach this browser too.
+//
+// It ends on SIGTERM/SIGINT, or when the pipe on its stdin closes. "status
+// {json}" lines on stdout say whether agents can reach the browser right now.
+//
 //   CB_CDP_SOCKET, CB_CONTROL_SOCKET   sockets of the browser
+//   CB_AGENT_SOCKET    socket for the command (runtime/paths.js)
 //   PB_BRIDGE_STATE    file that carries the sessions over a restart
+//   PB_RELAY_URL       relay of the plugin's daemon (ws://127.0.0.1:9333/ext)
+//   PC_CTRL_PORT       control port of that daemon (9336 with the default relay)
 //
 // Behaviour, messages and event names follow the extension (background.js,
 // guard.js in thuthi-plugin). Differences that are on purpose:
@@ -22,25 +28,14 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { startDaemon } from './runtime/daemon.js';
+import { CDP_SOCKET, CONTROL_SOCKET, STATE_DIR, SUFFIX } from './runtime/paths.js';
+import { LocalRelay } from './runtime/relay.js';
 
-const WINDOWS = process.platform === 'win32';
-const uid = process.getuid?.() ?? 0;
-const DEFAULT_CDP_SOCKET = WINDOWS ? '\\\\.\\pipe\\thuthi-browser-cdp' : `/tmp/thuthi-browser-cdp-${uid}`;
-const CDP_SOCKET = process.env.CB_CDP_SOCKET || DEFAULT_CDP_SOCKET;
-const CONTROL_SOCKET =
-  process.env.CB_CONTROL_SOCKET ||
-  (WINDOWS ? '\\\\.\\pipe\\thuthi-browser-control' : `/tmp/thuthi-browser-control-${uid}`);
 const RELAY_URL = new URL(process.env.PB_RELAY_URL || 'ws://127.0.0.1:9333/ext');
 const DAEMON_PORT = Number(process.env.PC_CTRL_PORT) || (RELAY_URL.port === '9333' ? 9336 : 0);
-const STATE_FILE = process.env.PB_BRIDGE_STATE || join(
-  (WINDOWS ? process.env.LOCALAPPDATA : process.env.XDG_STATE_HOME) || join(homedir(), '.local', 'state'),
-  'thuthi-browser',
-  // One file per browser instance.
-  CDP_SOCKET === DEFAULT_CDP_SOCKET ? 'pb-bridge.json'
-    : `pb-bridge-${crypto.createHash('sha256').update(CDP_SOCKET).digest('hex').slice(0, 8)}.json`,
-);
+const STATE_FILE = process.env.PB_BRIDGE_STATE || join(STATE_DIR, `pb-bridge${SUFFIX}.json`);
 const COLORS = ['blue', 'red', 'green', 'purple', 'orange', 'cyan', 'pink', 'yellow'];
 const DEFAULT_TAB_BUDGET = 3;
 // A popup opened by a click is part of the flow that opened it (a sign-in), so
@@ -56,7 +51,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const messageOf = (e) => String(e?.message || e);
 
 let lastStatus = '';
-/** state: waiting-browser | waiting-daemon | busy (another browser holds the relay) | connected */
+/** state: waiting-browser | ready. holder: the other browser that the plugin's daemon is using. */
 function reportState(state, holder) {
   const line = JSON.stringify(holder ? { state, holder } : { state });
   if (line === lastStatus) return;
@@ -220,7 +215,11 @@ function connectCdp() {
       await cdpSend('Target.setAutoAttach', AUTO_ATTACH); // every tab is attached before this answers
       const { product } = await cdpSend('Browser.getVersion');
       browserName = `${product} thuthi-browser`;
+      await restoreSessions();
+      if (!ws.isOpen || !sessions) return; // the browser went away meanwhile
       browserReady = true;
+      local.browserReady(hello());
+      reportState('ready');
       connectRelay();
     } catch (e) {
       log('browser setup failed:', messageOf(e));
@@ -242,6 +241,7 @@ function connectCdp() {
     for (const p of cdpPending.values()) p.reject(new Error('browser disconnected'));
     cdpPending.clear();
     // Agents must see the browser as gone, as they do when the extension's browser quits.
+    local.browserGone();
     relay?.close();
     if (ending) return;
     reportState('waiting-browser');
@@ -344,9 +344,9 @@ function startsGesture(method, params) {
 
 // ---------- sessions ----------
 
-// null until this bridge is the one the daemon may talk to: another one, for the
-// same browser, could be holding the relay and writing the state file.
-// id -> { id, key, name, color, groupId, tabIds: Set, targets: { tabId: targetId }, budget, status, paused, pausedBy, urls, pending }
+// null while there is no browser.
+// id -> { id, key, name, color, groupId, tabIds: Set, targets: { tabId: targetId }, budget, status, paused, pausedBy, urls, pending,
+//         outer: driven through the plugin's daemon }
 // The id is shown to everyone; the key is the capability and is only ever told to the creator.
 let sessions = null;
 let lost = []; // sessions whose tabs did not survive a restart of the browser, told to the daemon in hello
@@ -380,7 +380,7 @@ const serialize = (s) => ({
 // The file holds the session keys, so only this user may read it.
 function saveState() {
   if (!sessions) return;
-  const state = [...sessions.values()].map((s) => ({ ...serialize(s), key: s.key, targets: s.targets, statusBefore: s.statusBefore }));
+  const state = [...sessions.values()].map((s) => ({ ...serialize(s), key: s.key, targets: s.targets, statusBefore: s.statusBefore, outer: s.outer }));
   try {
     fs.mkdirSync(dirname(STATE_FILE), { recursive: true, mode: 0o700 });
     fs.writeFileSync(`${STATE_FILE}.tmp`, JSON.stringify({ sessions: state }), { mode: 0o600 });
@@ -464,12 +464,13 @@ async function createTab(s, url) {
   } finally { s.pending--; }
 }
 
-async function createSession({ name, color, budget }) {
+async function createSession({ name, color, budget }, outer) {
   const id = `pb-${crypto.randomBytes(4).toString('hex')}`;
   const s = {
     id, key: crypto.randomBytes(16).toString('hex'), name: name || `session-${id}`,
     color: color || COLORS[sessions.size % COLORS.length], groupId: 0, tabIds: new Set(), targets: {},
     budget: budget || DEFAULT_TAB_BUDGET, status: 'starting', paused: false, pausedBy: null, urls: {}, pending: 0,
+    outer,
   };
   s.groupId = (await control('POST', '/groups', { title: groupTitle(s), color: s.color })).id;
   sessions.set(id, s);
@@ -656,11 +657,13 @@ async function windowInfo() {
   return { windowId, state: windowState, focused: null, ...rect };
 }
 
-async function dispatch(method, p) {
+async function dispatch(method, p, outer = false) {
+  if (!sessions) throw new Error('browser disconnected');
   const s = p.sessionId === undefined ? null : sessionOf(p.sessionId, p.key);
+  if (s && outer && !s.outer) { s.outer = true; saveState(); }
   if (!s) {
     switch (method) {
-      case 'session.create': return createSession(p);
+      case 'session.create': return createSession(p, outer);
       case 'agentWindow.get': return windowInfo();
       case 'browser.tabCount': return { total: tabs.size, foreign: [...tabs.keys()].filter((id) => !sessionByTab(id)).length };
       case 'ext.update': return { reloading: false, reason: 'thuthi-browser has a built-in bridge instead of the extension; nothing to do' };
@@ -703,9 +706,10 @@ async function dispatch(method, p) {
   }
 }
 
-// ---------- relay ----------
+// ---------- the two daemons: ours, and the plugin's where there is one ----------
 
-let relay = null;
+const local = new LocalRelay(dispatch);
+let relay = null; // to the plugin's daemon
 let relayTimer = null;
 let browserReady = false;
 let browserName = 'thuthi-browser';
@@ -713,13 +717,21 @@ let ending = false;
 const heldEvents = []; // from before the relay is there; page traffic is not worth holding
 
 function emit(event, params) {
+  local.deliver(event, params);
+  const traffic = event === 'cdp.event' || event === 'debug.cdp';
+  if (traffic && !sessions?.get(params.sessionId)?.outer) return;
   const msg = { type: 'event', event, params };
   if (relay?.isOpen) relay.send(JSON.stringify(msg));
-  else if (event !== 'cdp.event' && event !== 'debug.cdp' && heldEvents.length < 50) heldEvents.push(msg);
+  else if (!traffic && heldEvents.length < 50) heldEvents.push(msg);
 }
 
+const hello = () => ({
+  userAgent: browserName, agentWindowId: null, workerStartedAt: STARTED_AT,
+  sessionCount: sessions.size, lost: [...lost], codeHash: null,
+});
+
 /**
- * The browser the daemon is connected to now, or null. The relay takes one
+ * The browser the plugin's daemon is connected to now, or null. Its relay takes one
  * browser: whoever connects throws the other out, and the extension comes back
  * every second, so two of them would only keep breaking each other's work.
  */
@@ -756,55 +768,44 @@ async function connectRelay() {
   const holder = await relayHolder();
   relayTimer = null;
   if (!browserReady || ending) return;
-  if (holder) {
-    for (const id of sessions?.keys() ?? []) hideSession(id);
-    sessions = null;
-    reportState('busy', holder);
-    retryRelay(3000);
-    return;
-  }
-  if (!sessions) {
-    relayTimer = true;
-    await restoreSessions();
-    relayTimer = null;
-    if (!sessions || ending) return; // the browser went away meanwhile
-  }
+  reportState('ready', holder);
+  if (holder) { retryRelay(3000); return; }
 
   const ws = new WebSocketClient({ host: RELAY_URL.hostname, port: Number(RELAY_URL.port) || 80 }, RELAY_URL.pathname);
   relay = ws;
   let openedAt = 0;
   ws.on('open', () => {
     openedAt = Date.now();
-    ws.send(JSON.stringify({
-      type: 'hello', userAgent: browserName, agentWindowId: null, workerStartedAt: STARTED_AT,
-      sessionCount: sessions.size, lost: lost.splice(0), codeHash: null,
-    }));
+    ws.send(JSON.stringify({ type: 'hello', ...hello() }));
+    lost = [];
     for (const e of heldEvents.splice(0)) ws.send(JSON.stringify(e));
-    reportState('connected');
   });
   ws.on('message', async (raw) => {
     const { id, method, params } = JSON.parse(raw);
     if (id === undefined) return;
     let reply;
-    try { reply = { id, result: (await dispatch(method, params || {})) ?? {} }; } catch (e) { reply = { id, error: messageOf(e) }; }
+    try { reply = { id, result: (await dispatch(method, params || {}, true)) ?? {} }; } catch (e) { reply = { id, error: messageOf(e) }; }
     if (ws.isOpen) ws.send(JSON.stringify(reply));
   });
   ws.on('close', () => {
     relay = null;
     if (!browserReady || ending) return;
-    reportState('waiting-daemon');
     // Thrown out at once, with no daemon port to ask who did it: leave them the relay for a while.
     const thrownOut = !DAEMON_PORT && openedAt && Date.now() - openedAt < 5000;
-    retryRelay(thrownOut ? 30000 : 1000);
+    retryRelay(thrownOut ? 30000 : 2000);
   });
 }
 
 // ---------- start and end ----------
 
 /** Sessions and their tabs stay: the next bridge picks them up from the state file. */
-function end() {
+async function end() {
   if (ending) return;
   ending = true;
+  // What is being recorded gets finished, as far as the browser waits for it.
+  // It does nothing else meanwhile, so nothing more is asked of it.
+  local.browserGone();
+  await Promise.race([daemon?.close(), sleep(1200)]);
   relay?.close();
   cdp?.close();
   setTimeout(() => process.exit(0), 100);
@@ -818,4 +819,12 @@ process.stdout.on('error', () => {}); // the parent is gone; stdin says so too
 process.on('unhandledRejection', (e) => log('unhandled rejection:', e?.stack || e));
 
 reportState('waiting-browser');
-connectCdp();
+let daemon = null;
+// The one from before may still be on its way out.
+while (!daemon && !ending) {
+  try { daemon = await startDaemon({ relay: local, log }); } catch (e) {
+    log('cannot take commands:', messageOf(e));
+    await sleep(1000);
+  }
+}
+if (!ending) connectCdp();

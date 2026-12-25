@@ -18,6 +18,7 @@
 #include <memory>
 #include <utility>
 
+#include "agent_files.h"
 #include "all_tabs.h"
 #include "app.h"
 #include "browser_tab.h"
@@ -2252,6 +2253,13 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     state["page"] = pageToolsJson();
     reply["state"] = state;
     return reply;
+  } else if (op == "agentCommand") {
+    const QString what = paramString(params, "do");
+    const QString error = what == "install"  ? InstallAgentCommand()
+                          : what == "remove" ? RemoveAgentCommand()
+                                             : QString();
+    reply["command"] = AgentCommandState();
+    if (!error.isEmpty()) reply["message"] = error;
   } else if (op == "result") {
     const int id = paramInt(params, "id");
     if (!g_operations.contains(id)) return errorReply("no such operation");

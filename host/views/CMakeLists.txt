@@ -4,6 +4,7 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Network)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+file(GLOB_RECURSE AGENT_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/agent/*")
 set(CHROME_ASSETS_H "${CMAKE_CURRENT_BINARY_DIR}/chrome_assets.h")
 add_custom_command(
   OUTPUT "${CHROME_ASSETS_H}"
@@ -16,7 +17,7 @@ add_custom_command(
           "kErrorHtml=${CMAKE_SOURCE_DIR}/ui/chrome/error.html"
           "kTokensCss=${CMAKE_SOURCE_DIR}/ui/chrome/tokens.css"
           "kPageJs=${CMAKE_SOURCE_DIR}/ui/page/page.js"
-          "kPbBridge=${CMAKE_SOURCE_DIR}/scripts/pb-bridge.mjs"
+          "kAgentFiles=${CMAKE_SOURCE_DIR}/agent"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
     "${CMAKE_SOURCE_DIR}/ui/chrome/chrome.html"
@@ -26,7 +27,7 @@ add_custom_command(
     "${CMAKE_SOURCE_DIR}/ui/chrome/error.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/tokens.css"
     "${CMAKE_SOURCE_DIR}/ui/page/page.js"
-    "${CMAKE_SOURCE_DIR}/scripts/pb-bridge.mjs"
+    ${AGENT_FILES}
   COMMENT "Embedding thuthi-browser chrome UI assets"
   VERBATIM)
 
@@ -34,6 +35,8 @@ set(CEF_APP_TARGET "thuthi_browser_views")
 set(MONOCYPHER_DIR "${CMAKE_SOURCE_DIR}/third_party/monocypher")
 set(VIEWS_SRCS
   main.cpp
+  agent_files.cpp
+  agent_files.h
   all_tabs.cpp
   all_tabs.h
   app.cpp

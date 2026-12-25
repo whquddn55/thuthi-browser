@@ -5,7 +5,7 @@ CEF(Chromium 158) 위에 네이티브 창과 HTML/CSS 크롬 UI, 자체 제어 A
 
 - 엔진: CEF 158.0.7 (Chromium 158.0.8127.108) minimal
 - 창: CEF Views. 화면은 `thb://chrome` 페이지(HTML/CSS/JS). Qt는 Core/Network만 쓴다
-- 에이전트: parallel-browser CLI/데몬이 확장 없이 이 브라우저의 탭을 조작한다
+- 에이전트: parallel-browser를 내장했다. 플러그인·확장 없이 에이전트가 이 브라우저의 탭을 조작한다
 - TCP 포트를 열지 않는다. 제어와 CDP 모두 유닉스 소켓 / Windows named pipe
 
 ## 빌드와 실행
@@ -37,7 +37,7 @@ scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거
 | `--new-window`, `--private-window` | 새 창 / 시크릿 창으로 연다 |
 | `--tabs=top\|left`, `CB_TABS_POSITION` | 탭 위치 |
 | `CB_PROFILE_DIR` | 프로필 폴더 |
-| `CB_PARALLEL_BROWSER=0\|1` | parallel-browser 연결을 이번 실행만 끄거나 켠다 |
+| `CB_PARALLEL_BROWSER=0\|1` | parallel-browser를 이번 실행만 끄거나 켠다 |
 | `CB_TAB_DISCARD_MS` | 보지 않은 탭을 재울 때까지의 시간. `0`은 재우지 않음 |
 | `CB_DISABLE_GPU=1` | GPU 없는 환경용 |
 | `CB_NO_SANDBOX=1` | 페이지 샌드박스를 끈다. 문제를 찾을 때만 쓴다 |
@@ -80,15 +80,27 @@ scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거
 
 ## parallel-browser
 
-설정 → 에이전트에서 **parallel-browser 연결**을 켠다(기본 꺼짐). Node.js가 필요하다. 브라우저가
-내장한 브리지(`scripts/pb-bridge.mjs`)를 직접 실행하고, 브라우저가 끝나면 함께 끝난다.
+설정 → 에이전트에서 **parallel-browser**를 켜고(기본 꺼짐) **명령 설치**를 누른다. 데몬과 명령, 에이전트용 사용법이
+모두 브라우저에 들어 있어 따로 설치할 것은 Node.js뿐이다(녹화에는 `ffmpeg`도 필요하다).
+
+```bash
+parallel-browser nodejs <<'EOF'
+const s = await session('일');
+await s.goto('https://example.com');
+out(await s.title());
+EOF
+parallel-browser guide        # 에이전트가 읽는 사용법
+```
+
+- 명령은 `~/.local/bin/parallel-browser`에 생긴다. Claude Code가 있으면 사용법을 스킬로 넣는다. 같은 이름의 다른 파일은 건드리지 않는다
+- 데몬은 브라우저와 함께 켜지고 꺼지며, TCP 포트 없이 이 사용자만 여는 소켓을 쓴다
+- parallel-browser 플러그인을 이미 쓰고 있으면 그쪽 명령으로도 이 브라우저를 쓸 수 있다. 다른 브라우저의 확장이 먼저 연결되어 있으면
+  양보하고 설정에 그 사실을 표시한다
 
 에이전트 세션은 탭 그룹이 되고 항상 뒤에서 열린다. 사용자의 포커스와 입력을 가져가지 않는다.
 에이전트 탭을 보고 있으면 툴바에 세션 이름·상태와 **내가 하기** 버튼이 나온다(페이지에는 아무것도 덧그리지 않는다).
 누르면 에이전트가 멈추고 권한 요청·확인 창·파일 선택이 사용자에게 온다. **돌려주기**를 누르면 이어서 작업한다.
 에이전트가 먼저 넘기면(`handOff`) 이유가 툴바에 뜨고 탭 그룹에 테두리가 생긴다. 탭·그룹 오른쪽 클릭 메뉴로도 할 수 있다.
-
-다른 브라우저의 확장이 릴레이를 이미 쓰고 있으면 양보하고 설정에 그 사실을 표시한다.
 
 ## 제어 API와 CDP
 
@@ -119,7 +131,8 @@ tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 - `ui/chrome/` 크롬 UI, 새 탭·설정·오류 페이지. 빌드할 때 실행 파일에 들어간다
 - `ui/page/` 웹 페이지 안에서 도는 스크립트 (로그인 칸 찾기, 번역)
 - `third_party/monocypher/` 비밀번호 금고의 암호화 (Monocypher 4.0.3 원본 그대로)
-- `scripts/` CLI, 브리지, CEF 내려받기, 점검 스크립트
+- `agent/` 내장 parallel-browser(브리지, 데몬, 명령, 사용법)
+- `scripts/` 제어 CLI, CEF 내려받기, 점검 스크립트
 - `tests/` UI 시험
 - `host/app/`, `host/poc/` 리눅스 전용 초기 시제품 (QML, 최소 실행)
 - `docs/` 초기 실측 기록

@@ -46,7 +46,7 @@
   .switch[aria-checked="true"] { background: var(--accent); }
   .switch[aria-checked="true"]::after { transform: translateX(18px); }
   .switch:focus-visible { outline-offset: 2px; }
-  .status { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: var(--f2); }
+  .status { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; font-size: var(--f2); word-break: keep-all; overflow-wrap: anywhere; }
   .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
   .status[data-tone="good"]::before { background: #1f8f4d; }
   .status[data-tone="wait"]::before { background: #c98a00; }
@@ -194,11 +194,19 @@
     <div class="card">
       <div class="row">
         <div class="info">
-          <div id="pbLabel">parallel-browser 연결</div>
-          <div class="desc">확장 프로그램 없이 parallel-browser가 이 브라우저의 탭을 조작하게 합니다. 에이전트 탭은 그룹으로 묶여 뒤에서 열립니다. 에이전트는 이 설정과 저장된 비밀번호를 볼 수 없습니다.</div>
+          <div id="pbLabel">parallel-browser</div>
+          <div class="desc">에이전트가 이 브라우저의 탭을 조작하게 합니다. 에이전트 탭은 그룹으로 묶여 뒤에서 열립니다. 에이전트는 이 설정과 저장된 비밀번호를 볼 수 없습니다.</div>
           <div class="status" id="pbStatus" hidden></div>
         </div>
         <button class="switch" role="switch" data-key="parallelBrowser" aria-labelledby="pbLabel"></button>
+      </div>
+      <div class="row">
+        <div class="info">
+          <div>parallel-browser 명령</div>
+          <div class="desc" id="commandNote">터미널과 에이전트가 쓰는 명령입니다. Claude Code가 있으면 사용법도 함께 넣습니다.</div>
+          <div class="status" id="commandStatus" hidden></div>
+        </div>
+        <button class="btn" id="command">설치</button>
       </div>
     </div>
     </section>
@@ -221,9 +229,7 @@
       const PB = {
         starting: ['wait', '시작하는 중'],
         'waiting-browser': ['wait', '시작하는 중'],
-        'waiting-daemon': ['wait', 'parallel-browser 데몬을 기다리는 중'],
-        connected: ['good', '연결됨'],
-        busy: ['bad', '다른 브라우저가 연결되어 있음'],
+        ready: ['good', '에이전트가 쓸 수 있음'],
         'no-node': ['bad', 'Node.js를 찾을 수 없음'],
         failed: ['bad', '실행하지 못함'],
       };
@@ -259,8 +265,9 @@
         const [tone, text] = PB[settings.parallelBrowserState] || [];
         $('pbStatus').hidden = !text;
         $('pbStatus').dataset.tone = tone || '';
-        const holder = settings.parallelBrowserState === 'busy' && settings.parallelBrowserHolder;
-        $('pbStatus').textContent = (text || '') + (holder ? `: ${holder}` : '');
+        const holder = settings.parallelBrowserState === 'ready' && settings.parallelBrowserHolder;
+        const other = /Edg\//.test(holder) ? 'Edge' : /Chrome\//.test(holder) ? 'Chrome' : '다른 브라우저';
+        $('pbStatus').textContent = (text || '') + (holder ? `. 따로 설치한 parallel-browser 플러그인은 지금 ${other}에 연결되어 있음` : '');
         $('sandbox').dataset.tone = settings.sandbox ? 'good' : 'bad';
         $('sandbox').textContent = settings.sandbox ? '페이지를 샌드박스 안에서 실행하는 중' : '이 시스템에서는 샌드박스를 쓸 수 없어 페이지를 격리하지 못합니다';
         renderVault(s.vault);
@@ -306,6 +313,24 @@
       $('importFile').addEventListener('click', () => call('importFile'));
 
       $('chooseDir').addEventListener('click', () => call('chooseDownloadDir'));
+      let command = {};
+      async function agentCommand(what) {
+        const reply = await call('agentCommand', { do: what || '' });
+        if (!reply.command) return;
+        command = reply.command;
+        const { installed, path, onPath, other, guide } = command;
+        $('command').textContent = installed ? '지우기' : '설치';
+        let [tone, text] = !installed ? ['', '']
+          : !onPath ? ['wait', `${path}에 설치됨. 터미널을 새로 열어도 명령을 찾지 못하면 이 폴더를 PATH에 넣으세요`]
+          : other ? ['wait', `${path}에 설치됨. 터미널은 다른 곳의 같은 명령을 먼저 씁니다: ${other}`]
+          : ['good', `${path}에 설치됨${guide ? '. Claude Code용 사용법도 넣음' : ''}`];
+        if (reply.message) [tone, text] = ['bad', reply.message];
+        $('commandStatus').hidden = !text;
+        $('commandStatus').dataset.tone = tone;
+        $('commandStatus').textContent = text;
+      }
+      $('command').addEventListener('click', () => agentCommand(command.installed ? 'remove' : 'install'));
+      agentCommand();
       $('resetDir').addEventListener('click', () => set('downloadDir', ''));
       $('clearData').addEventListener('click', () => call('openOverlay', { type: 'cleardata' }));
 

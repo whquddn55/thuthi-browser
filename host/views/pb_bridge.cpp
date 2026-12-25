@@ -1,50 +1,11 @@
 #include "pb_bridge.h"
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
-#include <QSaveFile>
-#include <QStandardPaths>
-#include <QVersionNumber>
 #include <algorithm>
 
-#include "app.h"
-#include "chrome_assets.h"
-
-namespace {
-
-// A browser started from the desktop does not get the shell's PATH, which is
-// where nvm puts Node.
-QString FindNode() {
-  const QString forced = qEnvironmentVariable("THUTHI_NODE");
-  if (!forced.isEmpty()) return forced;
-  const QString found = QStandardPaths::findExecutable("node");
-  if (!found.isEmpty()) return found;
-#ifdef Q_OS_WIN
-  return QStandardPaths::findExecutable(
-      "node", {qEnvironmentVariable("ProgramFiles") + "/nodejs"});
-#else
-  const QString common = QStandardPaths::findExecutable(
-      "node", {"/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"});
-  if (!common.isEmpty()) return common;
-  QDir versions(QDir::homePath() + "/.nvm/versions/node");
-  QStringList names = versions.entryList({"v*"}, QDir::Dirs);
-  std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) {
-    return QVersionNumber::fromString(a.mid(1)) >
-           QVersionNumber::fromString(b.mid(1));
-  });
-  for (const QString& name : names) {
-    const QString path = versions.filePath(name + "/bin/node");
-    if (QFileInfo(path).isExecutable()) return path;
-  }
-  return QString();
-#endif
-}
-
-}  // namespace
+#include "agent_files.h"
 
 PbBridge* PbBridge::instance() {
   static PbBridge* bridge = new PbBridge();
@@ -97,16 +58,12 @@ void PbBridge::launch() {
     setState("no-node");
     return;
   }
-  QDir().mkpath(ProfileDir());
-  const QString script = ProfileDir() + "/pb-bridge.mjs";
-  QSaveFile file(script);
-  if (!file.open(QIODevice::WriteOnly) ||
-      file.write(thuthi_assets::kPbBridge, thuthi_assets::kPbBridgeSize) < 0 ||
-      !file.commit()) {
-    qWarning("cannot write %s", qPrintable(script));
+  const QString folder = UnpackAgentFiles();
+  if (folder.isEmpty()) {
     setState("failed");
     return;
   }
+  RefreshAgentCommand();
   QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
   env.insert("CB_CDP_SOCKET", cdp_socket_);
   env.insert("CB_CONTROL_SOCKET", control_socket_);
@@ -115,7 +72,7 @@ void PbBridge::launch() {
   output_.clear();
   // Its stdin stays open: the bridge ends when that pipe closes, even if we
   // crash.
-  process_.start(node, {script});
+  process_.start(node, {folder + "/bridge.mjs"});
 }
 
 void PbBridge::readOutput() {

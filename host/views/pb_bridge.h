@@ -6,10 +6,9 @@
 #include <QString>
 #include <QTimer>
 
-// Runs the embedded scripts/pb-bridge.mjs with Node, so that the
-// parallel-browser CLI and daemon can drive this browser without an extension.
-// The bridge talks to our own sockets and dials out to the daemon's relay; the
-// browser itself still opens no port.
+// Runs the embedded agent/bridge.mjs with Node, so that agents can drive this
+// browser with the parallel-browser command. Everything goes through sockets of
+// this user; neither the browser nor the bridge opens a port.
 class PbBridge : public QObject {
   Q_OBJECT
 
@@ -22,9 +21,9 @@ class PbBridge : public QObject {
   bool enabled() const { return enabled_; }
 
   // off | starting | no-node | failed, or what the bridge itself reports:
-  // waiting-browser | waiting-daemon | busy | connected
+  // waiting-browser | ready
   QString state() const { return state_; }
-  // For "busy": the browser that holds the daemon's relay.
+  // The other browser that the daemon of the parallel-browser plugin is using.
   QString holder() const { return holder_; }
 
   // Ends the bridge and waits for it, before the sockets go away.

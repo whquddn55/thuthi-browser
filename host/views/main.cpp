@@ -116,7 +116,7 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   QString controlName = qEnvironmentVariable("CB_CONTROL_SOCKET");
   if (controlName.isEmpty()) {
 #ifdef Q_OS_UNIX
-    controlName = QStringLiteral("thuthi-browser-control-%1").arg(getuid());
+    controlName = QStringLiteral("/tmp/thuthi-browser-control-%1").arg(getuid());
 #else
     controlName = QStringLiteral("thuthi-browser-control");
 #endif
@@ -131,7 +131,7 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   QString cdpName = qEnvironmentVariable("CB_CDP_SOCKET");
   if (cdpName.isEmpty()) {
 #ifdef Q_OS_UNIX
-    cdpName = QStringLiteral("thuthi-browser-cdp-%1").arg(getuid());
+    cdpName = QStringLiteral("/tmp/thuthi-browser-cdp-%1").arg(getuid());
 #else
     cdpName = QStringLiteral("thuthi-browser-cdp");
 #endif

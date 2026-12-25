@@ -1,7 +1,7 @@
 # thuthi-browser
 
 경량 크로스플랫폼 커스텀 브라우저. Chromium(CEF 158) 엔진 위에 CEF Views 창 셸과
-HTML/CSS 크롬 UI, 자체 에이전트/CDP 계층을 얹는다. 확장 없이 parallel-browser 데몬/CLI와 연동한다.
+HTML/CSS 크롬 UI, 자체 에이전트/CDP 계층을 얹는다. parallel-browser를 데몬·명령까지 내장한다.
 
 ## 핵심 불변식
 
@@ -78,8 +78,10 @@ scripts/strip-runtime.sh
     - 넘겨받기: 브리지가 `ThuthiBrowser.setAgentSession`으로 세션을 알리면 툴바에 버튼이 나오고, 누르면
       `ThuthiBrowser.controlRequested`가 브리지로 간다. 사용자가 맡은 동안은 `BrowserTab::agentDriven()`이 false다.
       버튼은 크롬 UI에만 둔다. 페이지 위에 덧그리지 않는다.
-  - `pb_bridge.*`: 설정에서 켜면 내장한 `scripts/pb-bridge.mjs`를 프로필 폴더에 풀어 Node로 실행한다.
+  - `pb_bridge.*`: 설정에서 켜면 내장한 `agent/`를 프로필 폴더에 풀어 Node로 실행한다.
     stdin 파이프가 닫히면 브리지가 스스로 끝난다. stdout의 `[pb-bridge] status {json}` 줄을 읽어 설정 화면에 보여 준다.
+  - `agent_files.*`: 그 파일들을 풀고, Node를 찾고, `~/.local/bin/parallel-browser` 명령과 Claude Code용 사용법을 설치·삭제한다.
+    `installed-by: thuthi-browser`가 없는 파일은 우리 것이 아니므로 덮어쓰거나 지우지 않는다.
   - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
   - `tokens.css`: 색·간격·모서리·높이·글자 크기. 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
@@ -90,10 +92,12 @@ scripts/strip-runtime.sh
 - `host/app/` — 리눅스 QML OSR 에디션 (`thuthi_browser_app`). Qt Quick 소프트웨어 scene graph,
   `CefRenderHandler` OSR, `CB_TAB_DISCARD_MS`(기본 60초) 백그라운드 탭 discard 동작.
   - QML은 창 생성 전 `qputenv("QT_QUICK_BACKEND", "software")` (기본값).
-- `scripts/pb-bridge.mjs` — parallel-browser 확장 역할을 대신하는 브리지. **파일 하나, Node 내장 모듈만** 쓴다(브라우저가 내장해서 실행하므로).
-  - parallel-browser 릴레이(`ws://127.0.0.1:9333/ext`, `PB_RELAY_URL`)에 클라이언트로 붙고, 브라우저의 CDP·제어 소켓을 쓴다.
+- `agent/` — 내장 parallel-browser. **폴더 전체를 실행 파일에 넣으므로 Node 내장 모듈만** 쓴다. 자세한 것은 `agent/README.md`.
+  - 명령(`parallel-browser.mjs`) → 사용자만 여는 소켓(`/tmp/thuthi-browser-agents-<uid>`) → `runtime/daemon.js` → 같은 프로세스의 `bridge.mjs` → CDP·제어 소켓. TCP 포트를 열지 않는다.
+  - `runtime/`의 `session.js`·`recorder.js`·`keys.js`·`owner.js`·`hints.js`는 thuthi-plugin에서 왔고 코드는 원본과 같다. 여기서 고치지 않는다.
+    주석만 다르다. 이 저장소는 공개라서 다른 프로젝트 이름과 사용 기록을 뺐다. 다시 복사할 때도 뺀다.
   - 세션 = 탭 그룹. `tabId`는 숫자여야 한다(데몬이 `Number(tabId)`로 녹화 키를 만든다).
-  - 다른 브라우저의 확장이 릴레이를 쓰고 있으면 `busy`로 양보한다.
+  - 플러그인도 설치된 PC에서는 `bridge.mjs`가 플러그인의 릴레이(`ws://127.0.0.1:9333/ext`, `PB_RELAY_URL`)에도 클라이언트로 붙는다. 다른 브라우저의 확장이 쓰고 있으면 양보한다. 내장 명령은 그와 상관없이 동작한다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
 - `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).
@@ -135,8 +139,8 @@ scripts/strip-runtime.sh
   - 시험은 세션 버스를 끄고 돌려 사용자의 키링에 닿지 않게 한다(`DBUS_SESSION_BUS_ADDRESS=disabled:`).
 - `CdpServer`는 스레드 안전을 가정하지 않는다. 모든 CEF·소켓 콜백은 Qt 메인 스레드(= CEF UI 스레드)에서 처리한다.
   `CefShutdown()` 전에 `PbBridge::shutdown()`과 `CdpServer::shutdown()`을 부른다.
-- 병렬브라우저 브리지 테스트는 Edge 확장과 릴레이 소켓이 충돌하므로 전용 포트를 쓴다:
-  `PC_RELAY_PORT=9433 PC_CTRL_PORT=9436` + `PB_RELAY_URL=ws://127.0.0.1:9433/ext`.
+- 플러그인의 릴레이로 시험할 때는 사용자의 데몬(9333/9336)에 붙지 않게 전용 포트를 쓴다:
+  `PC_RELAY_PORT=9433 PC_CTRL_PORT=9436` + `PB_RELAY_URL=ws://127.0.0.1:9433/ext`. 릴레이가 필요 없으면 `PB_RELAY_URL=ws://127.0.0.1:1/ext PC_CTRL_PORT=1`.
 - macOS는 Cocoa `NSApplication`/`CefAppProtocol` 이벤트 루프 통합이 아직 검증되지 않았다.
   Windows 빌드도 이 리눅스 환경에서는 컴파일 검증 전이다.
 
@@ -161,13 +165,10 @@ node scripts/thuthi-browser.mjs group create --title 작업 --color blue --tabs 
 node scripts/thuthi-browser.mjs group collapse 1
 node scripts/thuthi-browser.mjs layout left      # 상단/왼쪽 전환 (또는 --tabs=left, CB_TABS_POSITION=left)
 
-# parallel-browser 브리지 (전용 데몬 포트). 내장 브리지로 볼 때는 브라우저를
-# PB_RELAY_URL=ws://127.0.0.1:9433/ext PC_CTRL_PORT=9436 CB_PARALLEL_BROWSER=1 로 띄운다.
-PC_RELAY_PORT=9433 PC_CTRL_PORT=9436 parallel-browser daemon start &
-PB_RELAY_URL=ws://127.0.0.1:9433/ext node scripts/pb-bridge.mjs &
-PC_RELAY_PORT=9433 PC_CTRL_PORT=9436 parallel-browser nodejs <<'EOF'
+# 내장 parallel-browser. 브라우저를 CB_PARALLEL_BROWSER=1 로 띄우고 같은 소켓 변수를 준다.
+CB_CONTROL_SOCKET=/tmp/p.ctl CB_CDP_SOCKET=/tmp/p.cdp node agent/parallel-browser.mjs nodejs <<'EOF'
 const s = await session('check');
-await s.goto('file:///tmp/cb-bench/www/index.html');
+await s.goto('https://example.com');
 out({ title: await s.title() });
 await s.close();
 EOF

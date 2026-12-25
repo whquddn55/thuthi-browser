@@ -3,9 +3,17 @@
 
 Usage: embed-assets.py <output.h> NAME=path [NAME=path ...]
 Generates: namespace thuthi_assets { inline const char* const NAME = ...; }
+A folder becomes an array of { path, data, size }, one for each file below it.
 """
 import pathlib
 import sys
+
+def array(name: str, data: bytes) -> list[str]:
+    lines = [f"inline constexpr char {name}[] = {{"]
+    for i in range(0, len(data), 32):
+        lines.append(",".join(str(b if b < 128 else b - 256) for b in data[i:i + 32]) + ",")
+    return lines + ["};", f"inline constexpr std::size_t {name}Size = {len(data)};"]
+
 
 def main() -> int:
     if len(sys.argv) < 3:
@@ -17,16 +25,21 @@ def main() -> int:
         "#pragma once",
         "#include <cstddef>",
         "namespace thuthi_assets {",
+        "struct File { const char* path; const char* data; std::size_t size; };",
     ]
     for item in sys.argv[2:]:
         name, _, path = item.partition("=")
-        data = pathlib.Path(path).read_bytes()
-        lines.append(f"inline constexpr char {name}[] = {{")
-        for i in range(0, len(data), 32):
-            row = ",".join(str(b if b < 128 else b - 256) for b in data[i:i + 32])
-            lines.append(row + ",")
+        source = pathlib.Path(path)
+        if source.is_file():
+            lines += array(name, source.read_bytes())
+            continue
+        files = sorted(f for f in source.rglob("*") if f.is_file())
+        for i, file in enumerate(files):
+            lines += array(f"{name}_{i}", file.read_bytes())
+        lines.append(f"inline constexpr File {name}[] = {{")
+        for i, file in enumerate(files):
+            lines.append(f'  {{"{file.relative_to(source).as_posix()}", {name}_{i}, {name}_{i}Size}},')
         lines.append("};")
-        lines.append(f"inline constexpr std::size_t {name}Size = {len(data)};")
     lines.append("}  // namespace thuthi_assets")
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 0

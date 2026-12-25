@@ -6,7 +6,7 @@ neither sees nor disturbs a browser that is already running.
 
   tests/ui_test.py [--binary PATH] [--jobs N] [name ...]
 
-Needs: Xvfb, xdotool, xfwm4, xwininfo, dbus-run-session.
+Needs: Xvfb, xdotool, xfwm4, xwininfo, dbus-run-session, node.
 """
 import argparse
 import base64
@@ -18,6 +18,7 @@ import math
 import os
 import pathlib
 import random
+import re
 import shutil
 import signal
 import socket
@@ -240,7 +241,10 @@ class Browser:
             os.environ, DISPLAY=f":{self.display}", HOME=str(self.dir),
             DBUS_SESSION_BUS_ADDRESS="disabled:",
             XDG_DATA_HOME=str(self.dir / ".local/share"),
+            XDG_STATE_HOME=str(self.dir / ".local/state"),
             CB_CONTROL_SOCKET=str(self.dir / "ctl"), CB_CDP_SOCKET=str(self.dir / "cdp"),
+            # Not the user's own daemon of the parallel-browser plugin.
+            PB_RELAY_URL="ws://127.0.0.1:1/ext", PC_CTRL_PORT="1",
             PATH=f"{self.dir}/bin:{os.environ['PATH']}", **env)
         # Stands in for the desktop, and notes what it is asked to open.
         (self.dir / "bin").mkdir()
@@ -684,6 +688,65 @@ def test_popups_without_a_click(b):
     time.sleep(.6)
     b.click(200, 225)
     b.expect("a click still opens one", lambda: b.active()["title"], "child:opener")
+
+
+@test("a.html")
+def test_the_command_for_agents(b):
+    """parallel-browser as the browser carries it, from switching it on."""
+    command = b.dir / ".local/bin/parallel-browser"
+    guide = b.dir / ".claude/skills/parallel-browser/SKILL.md"
+    guide.parent.parent.mkdir(parents=True)
+    command.parent.mkdir(parents=True)
+    command.write_text("another one")
+
+    def run(*args):
+        done = subprocess.run([command, *args], env=dict(b.env, PB_OWNER_PID=str(os.getpid())),
+                              cwd=b.dir, capture_output=True, text=True, timeout=30)
+        return done.stdout + done.stderr
+
+    def bridge():
+        return next(pid for pid, line in b.children() if b"bridge.mjs" in line)
+
+    b.key("ctrl+l")
+    b.type("thb://chrome/settings.html#agent\n")
+    time.sleep(1.5)
+    b.click(1106, 583)
+    time.sleep(1.5)
+    install = (1100, 683)  # stays in the button when a line comes up beside it
+    b.click(*install)
+    time.sleep(.6)
+    assert command.read_text() == "another one" and not guide.exists()
+    command.unlink()
+    b.click(*install)
+    b.wait(guide.exists, "the command and its guide")
+
+    script = "const s = await session(%r); %s; out(await s.title())"
+    said = run("nodejs", "-e", script % ("work", f"await s.goto('{b.web}/type.html')"))
+    handle = re.search(r"pb-[0-9a-f]{8}-[0-9a-f]{32}", said)
+    assert handle and "type" in said.splitlines(), said
+    b.expect("behind the user's tab", b.names, "*settings#agent type")
+
+    # No port, in no process of the browser.
+    sockets = set()
+    for pid in [b.process.pid, *(pid for pid, _ in b.children())]:
+        for entry in pathlib.Path(f"/proc/{pid}/fd").glob("*"):
+            try:
+                sockets.add(os.readlink(entry))
+            except OSError:
+                pass
+    lines = [line.split() for name in ("tcp", "tcp6")
+             for line in pathlib.Path(f"/proc/net/{name}").read_text().splitlines()[1:]]
+    ports = [line[1] for line in lines if line[3] == "0A" and f"socket:[{line[9]}]" in sockets]
+    assert sockets and not ports, ports
+
+    # The session is still there when the bridge had to start again.
+    os.kill(bridge(), signal.SIGKILL)
+    assert "type" in run("nodejs", "-e", script % (handle[0], "")).splitlines()
+    assert "not your session" in run("nodejs", "-e", script % (handle[0][:12] + "0" * 32, ""))
+    run("stop", handle[0])
+    b.expect("its tab is closed", b.names, "*settings#agent")
+    b.click(*install)
+    b.wait(lambda: not command.exists() and not guide.parent.exists(), "both to be removed")
 
 
 @test("a.html")
