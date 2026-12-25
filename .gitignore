@@ -4,3 +4,4 @@ node_modules/
 profile-*/
 *.log
 .picker/
+__pycache__/

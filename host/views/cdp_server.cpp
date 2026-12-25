@@ -9,6 +9,7 @@
 #include <QUuid>
 
 #include "browser_tab.h"
+#include "all_tabs.h"
 #include "browser_tabs.h"
 #include "include/cef_browser.h"
 #include "include/cef_devtools_message_observer.h"
@@ -17,6 +18,27 @@
 #include "include/views/cef_window.h"
 
 namespace {
+
+// The part of DevTools that is about one page. Everything else is refused: with
+// "Target" a session of a page reaches every other page there is, the windows of
+// the browser and private ones too, and with "Tethering" it opens ports.
+bool IsAboutThePage(const QString& method) {
+  static const QSet<QString> kDomains = {
+      "Accessibility", "Animation", "Audits", "Autofill", "BackgroundService",
+      "CSS", "CacheStorage", "Cast", "Console", "DOM", "DOMDebugger",
+      "DOMSnapshot", "DOMStorage", "Debugger", "DeviceAccess",
+      "DeviceOrientation", "Emulation", "EventBreakpoints", "FedCm", "Fetch",
+      "HeadlessExperimental", "HeapProfiler", "IO", "IndexedDB", "Input",
+      "Inspector", "LayerTree", "Log", "Media", "Memory", "Network", "Overlay",
+      "Page", "Performance", "PerformanceTimeline", "Preload", "Profiler",
+      "Runtime", "Schema", "Security", "ServiceWorker", "Storage", "Tracing",
+      "WebAudio", "WebAuthn"};
+  static const QSet<QString> kOthers = {
+      "Browser.getVersion", "Browser.getWindowForTarget",
+      "Browser.getWindowBounds", "Browser.setWindowBounds"};
+  return kDomains.contains(method.section('.', 0, 0)) ||
+         kOthers.contains(method);
+}
 
 QString newHexId() {
   return QUuid::createUuid().toRfc4122().toHex().toUpper();
@@ -51,14 +73,14 @@ CdpServer::CdpServer(QObject* parent) : QObject(parent) {
   browserTargetId_ = newHexId();
   browserContextId_ = newHexId();
 
-  BrowserTabs* tabs = BrowserTabs::instance();
-  connect(tabs, &BrowserTabs::tabCreated, this, &CdpServer::onTabCreated);
-  connect(tabs, &BrowserTabs::tabClosed, this, &CdpServer::onTabClosed);
-  connect(tabs, &BrowserTabs::tabMetaChanged, this,
-          &CdpServer::onTabMetaChanged);
-  connect(tabs, &BrowserTabs::tabBrowserReady, this,
+  // Private windows are not among these: scripts do not see their tabs.
+  AllTabs* tabs = AllTabs::instance();
+  connect(tabs, &AllTabs::tabCreated, this, &CdpServer::onTabCreated);
+  connect(tabs, &AllTabs::tabClosed, this, &CdpServer::onTabClosed);
+  connect(tabs, &AllTabs::tabMetaChanged, this, &CdpServer::onTabMetaChanged);
+  connect(tabs, &AllTabs::tabBrowserReady, this,
           &CdpServer::onTabBrowserReady);
-  connect(tabs, &BrowserTabs::agentControlRequested, this,
+  connect(tabs, &AllTabs::agentControlRequested, this,
           &CdpServer::onAgentControlRequested);
   connect(&server_, &QLocalServer::newConnection, this,
           &CdpServer::onNewConnection);
@@ -130,7 +152,7 @@ void CdpServer::removeClient(int clientId) {
   }
   for (const QString& id : agentSessions_.keys(clientId)) {
     agentSessions_.remove(id);
-    BrowserTabs::instance()->removeAgentSession(id);
+    AllTabs::instance()->removeAgentSession(id);
   }
   if (client->socket) {
     client->socket->disconnect(this);
@@ -336,7 +358,7 @@ void CdpServer::replyError(int clientId,
 }
 
 QJsonObject CdpServer::targetInfo(int tabId) const {
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
   if (!tab) {
     return QJsonObject();
   }
@@ -346,7 +368,7 @@ QJsonObject CdpServer::targetInfo(int tabId) const {
   ti["title"] = tab->title();
   ti["url"] = tab->url();
   ti["attached"] = true;
-  BrowserTab* opener = BrowserTabs::instance()->tabById(tab->openerId());
+  BrowserTab* opener = AllTabs::instance()->scriptTabById(tab->openerId());
   ti["canAccessOpener"] = opener != nullptr;
   if (opener) {
     ti["openerId"] = opener->targetId();
@@ -377,8 +399,8 @@ QString CdpServer::createSession(int clientId, int tabId, QString* targetIdOut) 
       return it->sessionId;
     }
   }
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
-  if (!tab) {
+  BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
+  if (!tab || tab->ofTheUser()) {
     return QString();
   }
   Session session;
@@ -390,7 +412,7 @@ QString CdpServer::createSession(int clientId, int tabId, QString* targetIdOut) 
   if (targetIdOut) {
     *targetIdOut = session.targetId;
   }
-  tab->setPinned(true);
+  tab->setAttached(true);
   // A popup has its view before its browser is reported to the tab.
   if (!tab->hasBrowser() && !tab->browserView()) {
     tab->ensureBrowser();
@@ -427,9 +449,17 @@ void CdpServer::releaseTab(int tabId) {
     sendToAgent(tabId, QString(), "Page.setInterceptFileChooserDialog",
                 QJsonObject{{"enabled", false}});
   }
-  if (BrowserTab* tab = BrowserTabs::instance()->tabById(tabId)) {
-    tab->setPinned(false);
+  if (BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId)) {
+    tab->setAttached(false);
   }
+}
+
+bool CdpServer::hasSession(int clientId, int tabId) const {
+  return std::any_of(sessions_.begin(), sessions_.end(),
+                     [&](const Session& session) {
+                       return session.clientId == clientId &&
+                              session.tabId == tabId;
+                     });
 }
 
 bool CdpServer::hasSessionForTab(int tabId) const {
@@ -492,7 +522,7 @@ void CdpServer::handleBrowserCommand(int clientId,
                                      int id,
                                      const QString& method,
                                      const QJsonObject& params) {
-  BrowserTabs* tabs = BrowserTabs::instance();
+  AllTabs* tabs = AllTabs::instance();
 
   if (method == "Browser.getVersion") {
     const QString chromeVersion =
@@ -520,8 +550,10 @@ void CdpServer::handleBrowserCommand(int clientId,
     return;
   }
   if (method == "Browser.getWindowForTarget") {
-    // All tabs share the one window.
-    BrowserTab* tab = tabs->activeTab();
+    // Without a target, the window new tabs would open in.
+    BrowserTab* named = tabs->tabByTargetId(params.value("targetId").toString());
+    BrowserTabs* owner = named ? named->manager() : tabs->forScripts();
+    BrowserTab* tab = owner ? owner->activeTab() : nullptr;
     CefRefPtr<CefWindow> window =
         tab && tab->browserView() ? tab->browserView()->GetWindow() : nullptr;
     if (!window) {
@@ -539,7 +571,7 @@ void CdpServer::handleBrowserCommand(int clientId,
                             : window->IsMaximized()  ? "maximized"
                                                      : "normal";
     QJsonObject result;
-    result["windowId"] = 1;
+    result["windowId"] = owner->windowId();
     result["bounds"] = bounds;
     replyResult(clientId, id, QString(), result);
     return;
@@ -584,7 +616,7 @@ void CdpServer::handleBrowserCommand(int clientId,
       client->autoAttach = autoAttach;
     }
     if (autoAttach) {
-      for (BrowserTab* tab : tabs->tabList()) {
+      for (BrowserTab* tab : tabs->scriptTabs()) {
         QString targetId;
         const QString sessionId = createSession(clientId, tab->id(), &targetId);
         if (!sessionId.isEmpty()) {
@@ -601,8 +633,8 @@ void CdpServer::handleBrowserCommand(int clientId,
   }
   if (method == "Target.getTargets") {
     QJsonArray list;
-    for (BrowserTab* tab : tabs->tabList()) {
-      list.append(targetInfo(tab->id()));
+    for (BrowserTab* tab : tabs->scriptTabs()) {
+      if (!tab->ofTheUser()) list.append(targetInfo(tab->id()));
     }
     QJsonObject result;
     result["targetInfos"] = list;
@@ -628,12 +660,23 @@ void CdpServer::handleBrowserCommand(int clientId,
     if (url.isEmpty()) {
       url = "about:blank";
     }
+    if (url.trimmed().startsWith("thb:", Qt::CaseInsensitive)) {
+      replyError(clientId, id, QString(), -32000,
+                 "pages of the browser are for its user");
+      return;
+    }
     // Never disturb the tab the user is looking at: foreground only on request.
     TabOptions options;
     options.activate = !params.value("background").toBool(true);
     options.agent = true;
     options.group_id = params.value("groupId").toInt(0);  // not in CDP
-    BrowserTab* tab = tabs->openTab(url, options);
+    BrowserTabs* window = tabs->windowOfGroup(options.group_id);
+    if (!window || window->isPrivate()) window = tabs->forScripts();
+    if (!window) {
+      replyError(clientId, id, QString(), -32000, "no window");
+      return;
+    }
+    BrowserTab* tab = window->openTab(url, options);
     QJsonObject result;
     result["targetId"] = tab->targetId();
     replyResult(clientId, id, QString(), result);
@@ -643,7 +686,7 @@ void CdpServer::handleBrowserCommand(int clientId,
     const QString targetId = params.value("targetId").toString();
     BrowserTab* tab = tabs->tabByTargetId(targetId);
     if (tab) {
-      tabs->closeTabById(tab->id());
+      tab->manager()->closeTabById(tab->id());
     }
     QJsonObject result;
     result["success"] = true;
@@ -653,7 +696,7 @@ void CdpServer::handleBrowserCommand(int clientId,
   if (method == "Target.activateTarget") {
     const QString targetId = params.value("targetId").toString();
     if (BrowserTab* tab = tabs->tabByTargetId(targetId)) {
-      tabs->setActiveById(tab->id());
+      tab->manager()->setActiveById(tab->id());
     }
     replyResult(clientId, id, QString(), QJsonObject());
     return;
@@ -661,7 +704,7 @@ void CdpServer::handleBrowserCommand(int clientId,
   if (method == "Target.attachToTarget") {
     const QString targetId = params.value("targetId").toString();
     BrowserTab* tab = tabs->tabByTargetId(targetId);
-    if (!tab) {
+    if (!tab || tab->ofTheUser()) {
       replyError(clientId, id, QString(), -32000, "target not found");
       return;
     }
@@ -705,9 +748,14 @@ void CdpServer::handleSessionCommand(int clientId,
   }
   const int tabId = it->tabId;
   const bool isTab = it->agentSession.isEmpty();
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
   if (!tab) {
     replyError(clientId, id, sessionId, -32000, "tab not found");
+    return;
+  }
+  if (tab->ofTheUser()) {
+    replyError(clientId, id, sessionId, -32000,
+               "the tab shows a page of the browser that is for its user");
     return;
   }
 
@@ -725,7 +773,7 @@ void CdpServer::handleSessionCommand(int clientId,
     return;
   }
   if (method == "Page.bringToFront") {
-    BrowserTabs::instance()->setActiveById(tabId);
+    tab->manager()->setActiveById(tabId);
     replyResult(clientId, id, sessionId, QJsonObject());
     return;
   }
@@ -768,6 +816,19 @@ void CdpServer::handleSessionCommand(int clientId,
     }
     return;
   }
+  if (!IsAboutThePage(method)) {
+    replyError(clientId, id, sessionId, -32601,
+               QStringLiteral("'%1' is not available").arg(method));
+    return;
+  }
+  if (method == "Input.dispatchKeyEvent") {
+    // With this the key would go to the browser too, whose shortcuts and menus
+    // are the user's. The page does not see the difference.
+    QJsonObject key = params;
+    key.remove("nativeVirtualKeyCode");
+    forwardSessionCommand(id, it.value(), method, key);
+    return;
+  }
   forwardSessionCommand(id, it.value(), method, params);
 }
 
@@ -800,10 +861,11 @@ bool CdpServer::sendToAgent(int tabId,
                             const QString& method,
                             const QJsonObject& params,
                             const Pending* pending) {
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
-  if (!tab || !tab->browser()) {
+  BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
+  if (!tab || !tab->browser() || tab->ofTheUser()) {
     return false;
   }
+  tab->setDriven();
   CefRefPtr<CefBrowserHost> host = tab->browser()->GetHost();
   Agent& agent = agents_[tabId];
   if (!agent.observer) {
@@ -971,14 +1033,14 @@ void CdpServer::failPending(int tabId, const QString& agentSession) {
 }
 
 void CdpServer::onTabCreated(int tabId) {
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
   if (!tab) {
     return;
   }
   const QList<int> clientIds = clients_.keys();
   for (int clientId : clientIds) {
     Client* client = clients_.value(clientId);
-    if (!client || !client->autoAttach) {
+    if (!client || !client->autoAttach || hasSession(clientId, tabId)) {
       continue;
     }
     QString targetId;
@@ -1013,10 +1075,13 @@ void CdpServer::onTabClosed(int tabId) {
 }
 
 void CdpServer::onTabMetaChanged(int tabId) {
-  QJsonObject ti = targetInfo(tabId);
-  if (ti.isEmpty()) {
+  const BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
+  if (!tab || tab->ofTheUser()) {
     return;
   }
+  // For clients that were not told of the tab while it showed the settings.
+  onTabCreated(tabId);
+  const QJsonObject ti = targetInfo(tabId);
   QJsonObject params;
   params["targetInfo"] = ti;
   QJsonObject msg;
@@ -1030,7 +1095,7 @@ void CdpServer::onTabMetaChanged(int tabId) {
 }
 
 void CdpServer::onTabBrowserReady(int tabId) {
-  BrowserTab* tab = BrowserTabs::instance()->tabById(tabId);
+  BrowserTab* tab = AllTabs::instance()->scriptTabById(tabId);
   if (!tab || !tab->browser()) {
     return;
   }

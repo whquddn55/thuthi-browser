@@ -3,12 +3,15 @@
 #include <QObject>
 #include <QString>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QStringList>
 #include <QTimer>
 #include <QUuid>
 #include <atomic>
 #include <functional>
+#include <optional>
+#include <utility>
 
 #include "include/cef_browser.h"
 #include "include/views/cef_browser_view.h"
@@ -28,9 +31,6 @@
 
 class BrowserTabs;
 
-// ~/Downloads, created on demand.
-QString DownloadsDir();
-
 // A question a page is waiting on: a permission or an HTTP login.
 struct TabPrompt {
   int id = 0;
@@ -40,6 +40,21 @@ struct TabPrompt {
   quint64 cef_id = 0;
   std::function<void(bool ok, const QString& user, const QString& password)>
       reply;
+  std::function<void()> dismiss;  // the page went away; else like a no
+};
+
+// A login the user just went through, which they may want to keep.
+struct MadeLogin {
+  QString origin;
+  QString user;
+  QString password;
+};
+
+// Where a page is with being translated.
+struct Translation {
+  QString state;  // "" | on (what the page shows, and what it still loads)
+  QString from;
+  QString to;
 };
 
 // Takes |view| out of its window and ends its page, shortly after the call.
@@ -87,6 +102,18 @@ class BrowserTab : public QObject,
   void setUserInControl(bool value) { user_in_control_ = value; }
   // Questions of the page go to the agent, and what it opens stays behind.
   bool agentDriven() const { return agent_ && !user_in_control_; }
+  // Whether another program ever gave this tab a command over CDP. That lasts:
+  // it may have left scripts behind for every page the tab will show.
+  bool driven() const { return driven_; }
+  void setDriven();
+  // Whether the tab shows the settings, or is about to. CDP is refused there,
+  // and a tab that was driven never gets there.
+  bool ofTheUser() const;
+  // The window the tab is in, which it may change.
+  BrowserTabs* manager() const { return manager_; }
+  void setManager(BrowserTabs* manager);
+  // True the first time it is asked about the page now shown.
+  bool noteVisit() { return std::exchange(visited_url_, url_) != url_; }
   void setInitialUrl(const QString& url) { url_ = url; }
   // Shows a saved tab without loading it until it is activated.
   void setRestored(const QString& url, const QString& title,
@@ -97,20 +124,42 @@ class BrowserTab : public QObject,
   const QList<TabPrompt>& prompts() const { return prompts_; }
   void answerPrompt(int promptId, bool ok, const QString& user = QString(),
                     const QString& password = QString());
+  // The question goes away without an answer that would be remembered.
+  void dismissPrompt(int promptId);
   CefRefPtr<CefBrowser> browser() const { return browser_; }
   CefRefPtr<CefBrowserView> browserView() const { return browser_view_; }
 
-  void createBrowser(CefWindowHandle parent,
-                     int width,
-                     int height,
-                     const QString& url);
+  void createBrowser(const QString& url);
   void loadUrl(const QString& url);
   void setActive(bool active);
-  void resizeView(int width, int height) {}
   void closeForGood();
+  // The window went away together with the page's view.
+  void windowGone();
   bool referenced() const { return ref_count_.load() > 0; }
-  void setPinned(bool pinned);
-  // Frees the page after it was out of sight for BrowserTabs::discardDelay().
+  // Pinned to the front of the tab strip.
+  bool pinned() const { return pinned_; }
+  void setPinned(bool pinned) { pinned_ = pinned; }
+  // Something in the page can be heard, or could be if it were not muted.
+  bool audible() const { return audible_; }
+  bool muted() const { return muted_; }
+  void setMuted(bool muted);
+  // The site of the login form the page shows, if passwords are kept for it.
+  const QString& loginOrigin() const { return login_origin_; }
+  void fillLogin(const QString& user, const QString& password);
+  // Kept for a few minutes, or until it is taken care of.
+  const std::optional<MadeLogin>& madeLogin() const { return made_login_; }
+  void forgetMadeLogin();
+  // The language of the page, "ko" for one, or empty.
+  const QString& language() const { return language_; }
+  const Translation& translation() const { return translation_; }
+  void translate(const QString& from, const QString& to);
+  void showOriginal();
+  // The answer to textsToTranslate().
+  void putTranslated(const QString& frame, const QString& json);
+  // While a CDP client is attached the page has to stay loaded.
+  void setAttached(bool attached);
+  bool attached() const { return attached_; }
+  // Frees the page after it was out of sight for AllTabs::discardDelay().
   void startDiscardTimer();
   void ensureBrowser();
 
@@ -130,6 +179,13 @@ class BrowserTab : public QObject,
   CefRefPtr<CefPermissionHandler> GetPermissionHandler() override {
     return this;
   }
+  // Asked for whenever the page starts to be heard. It is the only sign of that
+  // there is; a handler of ours would have to play the sound itself.
+  CefRefPtr<CefAudioHandler> GetAudioHandler() override;
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
+                                CefRefPtr<CefFrame> frame,
+                                CefProcessId source_process,
+                                CefRefPtr<CefProcessMessage> message) override;
 
   // CefLifeSpanHandler
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
@@ -163,6 +219,11 @@ class BrowserTab : public QObject,
                             EventFlags event_flags) override;
 
   // CefRequestHandler
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                      CefRefPtr<CefFrame> frame,
+                      CefRefPtr<CefRequest> request,
+                      bool user_gesture,
+                      bool is_redirect) override;
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                         CefRefPtr<CefFrame> frame,
                         const CefString& target_url,
@@ -289,6 +350,10 @@ class BrowserTab : public QObject,
   void willDiscard();
   void promptsChanged();
   void fullscreenRequested(bool fullscreen);
+  void loginShown();
+  void loginMade();
+  // |json|: {id, texts}
+  void textsToTranslate(const QString& frame, const QString& json);
 
  private:
   struct PendingPopup {
@@ -299,17 +364,25 @@ class BrowserTab : public QObject,
   void addPrompt(TabPrompt prompt);
   void dismissPrompts();
   void onDiscardTimeout();
+  void onLoginMessage(CefRefPtr<CefFrame> frame, const QString& kind,
+                      const QString& value,
+                      const QString& said_origin);
+  void loginWorked();
+  void tellFrames(const QString& kind, const QString& value);
+  void soundStarted();
+  void checkSound();
+  void watchPlayers();
+  void onPlayerEvent(const QString& method, const QJsonObject& params);
+  bool stillPlaying() const;
 
   int id_;
   QString target_id_;
   BrowserTabs* manager_;
   CefRefPtr<CefBrowser> browser_;
   CefRefPtr<CefBrowserView> browser_view_;
-  int viewWidth_ = 1024;
-  int viewHeight_ = 700;
-  CefWindowHandle parentHandle_ = 0;
   QString title_;
   QString url_;
+  QString visited_url_;
   QString favicon_url_;  // data: URL
   QString favicon_source_;
   int favicon_request_ = 0;
@@ -322,6 +395,27 @@ class BrowserTab : public QObject,
   bool discardRequested_ = false;
   bool discarded_ = false;
   bool pinned_ = false;
+  bool attached_ = false;
+  bool driven_ = false;
+  bool settings_coming_ = false;  // allowed, but not there yet
+  QString login_origin_;
+  QString login_frame_;
+  QString typed_user_;  // on the first page of a login in two steps
+  QString typed_user_origin_;
+  std::optional<MadeLogin> trying_login_;  // not known yet whether it worked
+  std::optional<MadeLogin> made_login_;
+  QTimer forget_login_;
+  QString language_;
+  Translation translation_;
+  bool audible_ = false;
+  bool muted_ = false;
+  int quiet_checks_ = 0;
+  QTimer sound_timer_;                // runs while the tab is audible
+  QHash<QString, int> sound_frames_;  // elements playing, by frame
+  // For sound that page.js cannot see: players outside the document, and Web
+  // Audio. Watched over DevTools for as long as it lasts.
+  CefRefPtr<CefRegistration> player_watch_;
+  QHash<QString, bool> players_;
   std::atomic<bool> agent_{false};  // these two are read on the IO thread too
   std::atomic<bool> user_in_control_{false};
   int group_id_ = 0;
@@ -333,7 +427,7 @@ class BrowserTab : public QObject,
   int busy_check_id_ = 0;
   QTimer discardTimer_;
 
-  // Manual refcounting: QObject (the tab manager) owns this object's lifetime.
+  // Manual refcounting: QObject (the window's tabs) owns this object's lifetime.
   void AddRef() const override { ref_count_.fetch_add(1); }
   bool Release() const override;
   bool HasOneRef() const override { return ref_count_.load() == 1; }

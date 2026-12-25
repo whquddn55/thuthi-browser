@@ -12,6 +12,8 @@ HTML/CSS 크롬 UI, 자체 에이전트/CDP 계층을 얹는다. 확장 없이 p
 - **크래시 격리 기본 유지.** 멀티프로세스가 기본이다. `single-process`/`no-zygote`는
   `CB_SINGLE_PROCESS=1` 실험용 옵션으로만 두고 기본값으로 쓰지 않는다.
 - **GPU 가속 기본 켬.** `CB_DISABLE_GPU=1`은 GPU 없는 서버/디버깅용 옵션이다.
+- **페이지 샌드박스 기본 켬(리눅스).** `SandboxActive()`가 정한다. `CB_NO_SANDBOX=1`은 디버깅용이다.
+- **비밀번호는 브라우저에 내장한 금고에만 둔다.** OS 키링을 쓰지 않는다. 사용자가 누르지 않으면 채우지 않는다. 아래 "비밀번호 금고" 규칙을 지킨다.
 - 이름은 전부 `thuthi-browser` / `thuthi_browser_*` / QML 모듈 `ThuthiBrowser`다.
 - 크로스플랫폼 기준 에디션은 `host/views`다. `host/app`(QML OSR)과 `host/poc`은 리눅스 전용 프로토타입.
 
@@ -49,6 +51,7 @@ scripts/strip-runtime.sh
   - `thb_scheme.h`: `thb` 스킴 등록. 모든 프로세스(맥 Helper 포함)에서 같은 플래그로 등록한다.
   - `views_window.*`: 창, 탭 뷰 배치, 포커스, 단축키(`kShortcuts` → `CefWindow::SetAccelerator`), 오버레이,
     `/api/state`·`/api/action` 처리, 저장(`thuthi-ui.json`: 즐겨찾기·기록·작업 공간·설정·세션·창 크기).
+    창마다 하나씩 있다(`g_windows`). 시간이 걸리는 작업은 `StartOperation()`이 번호를 주고 페이지가 `result`로 묻는다.
     상태가 바뀌면 `notifyUi()`가 페이지의 `thbState(...)`를 부른다. 크롬 페이지는 폴링하지 않는다.
   - 창은 frameless다. 드래그는 `-webkit-app-region`(CEF draggable regions), 크기 조절은 바깥 4px 테두리로 한다.
   - `chrome_ui.*`: `thb://chrome/*` 리소스와 API 핸들러, 크롬 페이지용 `ChromeUiView`.
@@ -56,12 +59,19 @@ scripts/strip-runtime.sh
   - `browser_tab.*`: 탭 1개. 팝업(`window.opener` 유지), 권한·로그인 요청(`TabPrompt`), 다운로드, 개발자 도구 창,
     오류 페이지, 재우기(`discard`). **QObject가 수명을 소유**하므로 `AddRef`/`Release`를 직접 구현한다(`delete this` 금지).
     닫힌 탭은 참조가 모두 풀린 뒤 `BrowserTabs::reapTab`이 지운다.
-  - `browser_tabs.*`: 탭 목록·활성 탭·그룹·다운로드·찾기 상태와 시그널. 닫은 뒤 갈 탭은 `indexAfterClosing`이 정한다.
+  - `all_tabs.*`: 모든 창의 탭. 시크릿 창은 제어 소켓·CDP에 보이지 않는다(`scriptTabs`).
+  - `user_data.*`: 즐겨찾기·기록·작업 공간·설정·세션을 저장한다. 창이 여럿이어도 하나다.
+  - `vault.*`: 비밀번호 금고. `site_data.*`: 사이트 권한과 쿠키·저장소 지우기.
+  - `suggestions.*`: 주소창 제안. `favorites_import.*`: 다른 브라우저 즐겨찾기 가져오기.
+  - `page_script.*`: 렌더러에서 `ui/page/page.js`를 모든 웹 페이지에 넣고 `thb.page` 메시지로 주고받는다. Qt를 쓰지 않는다(맥 Helper에도 들어간다).
+  - `browser_tabs.*`: 한 창의 탭 목록·활성 탭·그룹·다운로드·찾기 상태와 시그널. 닫은 뒤 갈 탭은 `indexAfterClosing`이 정한다.
   - `control_server.*`: 유닉스 소켓 HTTP API. `GET/POST /tabs`, `/tabs/activate|close|move|group`, `/navigate`,
     `GET/POST /groups`, `/groups/update|close|ungroup`, `GET /settings`, `POST /settings/tabs-position`.
     `POST /tabs`는 기본으로 뒤에 연다(`"activate": true`로 앞에).
   - `cdp_server.*`: 유닉스 소켓 위 자체 WebSocket + CDP 서버. 탭마다 DevTools 에이전트 하나를 모든 클라이언트가 공유하고,
     `SendDevToolsMessage`로 원문을 그대로 중계한다. 다른 출처 iframe·워커는 자식 세션이다.
+    - 탭 세션은 `IsAboutThePage()`가 허용한 도메인만 쓴다. `Target.*`을 그대로 넘기면 브라우저 UI와 시크릿 창까지 닿는다.
+    - `Input.dispatchKeyEvent`에서 `nativeVirtualKeyCode`를 뺀다. 있으면 브라우저 단축키와 메뉴까지 눌린다.
     - `Runtime.enable` 전에 `Runtime.disable`을 먼저 보낸다(재접속 시 기본 컨텍스트 replay 보장).
     - `Target.attachedToTarget`을 `createTarget` 응답보다 먼저 보낸다.
     - CDP로 연 탭은 에이전트 탭(`TabOptions.agent`)이다. 항상 뒤에서 그려지고 포커스를 받지 않는다.
@@ -74,6 +84,7 @@ scripts/strip-runtime.sh
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
   - `tokens.css`: 색·간격·모서리·높이·글자 크기. 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
   - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`, `settings.html`, `error.html`.
+  - 번역은 `popup.html`이 Chromium의 `Translator`로 한다. 나눠 보내고 되돌리는 일은 `page.js`가 한다. 처음에는 라이브러리를 받아야 해서 `updateTranslator`를 거친다.
   - 오버레이(`popup.html`)는 하나를 미리 만들어 1px로 접어 두고(`kOverlayFolded`) 다시 쓴다. `SetVisible(true)`나 재생성은 포커스를 빼앗는다.
 - `scripts/thuthi-browser.mjs` — 제어 소켓 CLI (`tabs`, `open`, `activate`, `close`, `move`, `navigate`, `groups`, `group ...`, `layout`)
 - `host/app/` — 리눅스 QML OSR 에디션 (`thuthi_browser_app`). Qt Quick 소프트웨어 scene graph,
@@ -100,6 +111,18 @@ scripts/strip-runtime.sh
     전체 선택되고, 다음 타이핑이 글을 덮어쓴다. 그래서 `hideInactiveTabs`를 포커스 이동 뒤로 미룬다.
   - 크롬 페이지에는 포커스 에뮬레이션(`KeepKeyboardReady`)을 켜 둔다. 스스로 포커스를 잃은 줄 모르므로 `thbBlur()`로 알린다.
   - 저절로 뜨는 오버레이(권한 요청, 다운로드 패널)는 포커스를 옮기지 않는다(`overlay_keeps_focus_`). 닫을 때 포커스가 거기 있었으면 `returnFocus()`로 되돌린다.
+  - 패널이 일을 마치고 스스로 닫을 때는 `closePanel(종류)`를 쓴다. 그 사이 사용자가 다른 것을 열었을 수 있다.
+  - 포커스를 주소창으로 보낼 때 페이지를 거쳐 가므로, `tabFocused`는 `chrome_asked_` 직후의 것을 무시한다.
+- **비밀번호 금고**
+  - 비밀번호는 상태 JSON·URL·로그에 넣지 않는다. 금고 작업은 POST 본문으로 받는다.
+  - 채우기는 같은 출처의 프레임에만 한다. `page.js`가 `self.origin`을 다시 확인한다.
+  - `/api/*`는 `thb://chrome/` 페이지의 스크립트 요청(`RT_XHR`)에만 답한다. 주소 이동은 아무 웹사이트나 리다이렉트로 만들 수 있다.
+  - CDP로 명령을 한 번이라도 받은 탭은 끝까지 `driven()`이다. 심어 둔 스크립트가 남기 때문이다. 그런 탭과 에이전트 탭에서는
+    우리 페이지의 API가 `navigate`·`newTab`·`theme`만 되고, 비밀번호를 채우지 않고, 설정은 새 탭에서 열린다.
+  - 설정 화면이 있는 탭(`ofTheUser()`)은 CDP 목록에 없고 명령도 거절한다.
+  - 시크릿 창에서는 저장하지 않는다. 창을 저장하는 코드는 시크릿 창의 탭 주소가 섞이지 않게 `geometryJson()`만 쓴다.
+  - 파일 형식을 바꾸면 KDF 값까지 인증 데이터에 들어가는지 확인한다.
+- `CefV8Value::CreateFunction`에 빈 이름을 주면 아무것도 만들어지지 않는다.
 - 팝업은 기본 허용이다(설정 `blockPopups`). Chromium 자체 차단은 콘텐츠 설정 `POPUPS`로 함께 바꾼다.
 - 탭 재우기는 기본 꺼짐이다(뒤로 가기 기록이 사라진다). 재생 중·글 입력·다운로드·팝업 연 탭·CDP에 붙은 탭·에이전트 탭은 재우지 않는다.
 - `thb://chrome`은 내부 전용 커스텀 스킴이다(TCP 포트 아님). `STANDARD|SECURE|DISPLAY_ISOLATED|CORS_ENABLED|FETCH_ENABLED`로

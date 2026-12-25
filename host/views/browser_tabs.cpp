@@ -1,9 +1,10 @@
 #include "browser_tabs.h"
 
-#include <QCoreApplication>
-#include <QVariantMap>
+#include <QHash>
+#include <QJsonArray>
+#include <algorithm>
 
-#include "app.h"
+#include "all_tabs.h"
 #include "browser_tab.h"
 
 namespace {
@@ -25,47 +26,12 @@ bool isKnownGroupColor(const QString& color) {
 
 }  // namespace
 
-BrowserTabs* BrowserTabs::instance() {
-  static BrowserTabs* instance = new BrowserTabs();
-  return instance;
-}
+namespace {
+int g_next_window_id = 1;
+}  // namespace
 
-BrowserTabs::BrowserTabs(QObject* parent) : QObject(parent) {
-  const QString env =
-      qEnvironmentVariable("CB_TABS_POSITION").trimmed().toLower();
-  if (env == "left" || env == "top") {
-    tabsPosition_ = env;
-    tabs_position_forced_ = true;
-  }
-}
-
-QVariantList BrowserTabs::tabs() const {
-  QVariantList list;
-  list.reserve(tabs_.size());
-  for (int i = 0; i < tabs_.size(); ++i) {
-    BrowserTab* tab = tabs_.at(i);
-    QVariantMap entry;
-    entry["id"] = tab->id();
-    entry["index"] = i;
-    entry["title"] = tab->title().isEmpty() ? tab->url() : tab->title();
-    entry["url"] = tab->url();
-    entry["active"] = (i == activeIndex_);
-    entry["loading"] = tab->loading();
-    entry["discarded"] = tab->discarded();
-    list.append(entry);
-  }
-  return list;
-}
-
-QString BrowserTabs::activeUrl() const {
-  BrowserTab* tab = activeTab();
-  return tab ? tab->url() : QString();
-}
-
-QString BrowserTabs::activeTitle() const {
-  BrowserTab* tab = activeTab();
-  return tab ? tab->title() : QString();
-}
+BrowserTabs::BrowserTabs(bool is_private, QObject* parent)
+    : QObject(parent), window_id_(g_next_window_id++), is_private_(is_private) {}
 
 bool BrowserTabs::activeLoading() const {
   BrowserTab* tab = activeTab();
@@ -88,75 +54,10 @@ BrowserTab* BrowserTabs::tabById(int id) const {
   return nullptr;
 }
 
-BrowserTab* BrowserTabs::tabByTargetId(const QString& targetId) const {
-  for (BrowserTab* tab : tabs_) {
-    if (tab->targetId() == targetId) {
-      return tab;
-    }
-  }
-  return nullptr;
-}
-
-void BrowserTabs::updateDownload(qint64 id, const QString& name,
-                                 const QString& path, const QString& state,
-                                 qint64 received, qint64 total) {
-  for (DownloadEntry& d : downloads_) {
-    if (d.id == id) {
-      if (!name.isEmpty()) d.name = name;
-      if (!path.isEmpty()) d.path = path;
-      if (!state.isEmpty()) d.state = state;
-      d.received = received;
-      d.total = total;
-      emit downloadsChanged();
-      return;
-    }
-  }
-  DownloadEntry d;
-  d.id = id;
-  d.name = name;
-  d.path = path;
-  d.state = state;
-  d.received = received;
-  d.total = total;
-  downloads_.prepend(d);
-  emit downloadsChanged();
-  emit downloadStarted();
-}
-
-void BrowserTabs::setDownloadCallback(
-    qint64 id, CefRefPtr<CefDownloadItemCallback> callback) {
-  if (callback) {
-    download_callbacks_.insert(id, callback);
-  } else {
-    download_callbacks_.remove(id);
-  }
-}
-
-bool BrowserTabs::hasRunningDownloads() const {
-  return std::any_of(
-      downloads_.begin(), downloads_.end(),
-      [](const DownloadEntry& d) { return d.state == "in_progress"; });
-}
-
 bool BrowserTabs::hasPopupsOf(int tabId) const {
   return std::any_of(tabs_.begin(), tabs_.end(), [tabId](BrowserTab* tab) {
     return tab->openerId() == tabId;
   });
-}
-
-void BrowserTabs::setDiscardDelay(int ms) {
-  discard_delay_ = std::max(0, ms);
-  for (BrowserTab* tab : std::as_const(tabs_)) tab->startDiscardTimer();
-}
-
-void BrowserTabs::cancelDownload(qint64 id) {
-  if (auto callback = download_callbacks_.take(id)) callback->Cancel();
-}
-
-void BrowserTabs::clearFinishedDownloads() {
-  downloads_.removeIf(
-      [](const DownloadEntry& d) { return d.state != "in_progress"; });
-  emit downloadsChanged();
 }
 
 TabGroup* BrowserTabs::groupById(int id) {
@@ -179,14 +80,12 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
   connect(tab, &BrowserTab::browserReady, this,
           [this, tab]() { emit tabBrowserReady(tab->id()); });
   connect(tab, &BrowserTab::willDiscard, this,
-          [this, tab]() { emit tabWillDiscard(tab->id()); });
+          [this, tab]() { emit tabWillLeave(tab->id()); });
   connect(tab, &BrowserTab::closed, this, [this, tab]() {
     // window.close() reaches this without going through closeTab().
     const int index = tabs_.indexOf(tab);
-    if (index >= 0) closeTab(index);
-    closed_tabs_.insert(tab);
-    QMetaObject::invokeMethod(
-        this, [this, tab]() { reapTab(tab); }, Qt::QueuedConnection);
+    if (index >= 0 && !gone_) removeAt(index);
+    AllTabs::instance()->addClosed(tab);
   });
   connect(tab, &BrowserTab::focusGained, this,
           [this, tab]() { emit tabFocused(tab->id()); });
@@ -194,6 +93,14 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
           [this, tab]() { emit tabFocusLost(tab->id()); });
   connect(tab, &BrowserTab::promptsChanged, this,
           [this, tab]() { emit promptsChanged(tab->id()); });
+  connect(tab, &BrowserTab::loginShown, this,
+          [this, tab]() { emit loginShown(tab->id()); });
+  connect(tab, &BrowserTab::loginMade, this,
+          [this, tab]() { emit loginMade(tab->id()); });
+  connect(tab, &BrowserTab::textsToTranslate, this,
+          [this, tab](const QString& frame, const QString& json) {
+            emit textsToTranslate(tab->id(), frame, json);
+          });
   connect(tab, &BrowserTab::fullscreenRequested, this,
           &BrowserTabs::fullscreenRequested);
   connect(tab, &BrowserTab::findResult, this,
@@ -206,17 +113,27 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
           });
 }
 
-void BrowserTabs::reapTab(BrowserTab* tab) {
-  // |tab| may already be gone; only the set says whether it is still ours.
-  if (!closed_tabs_.contains(tab) || tab->referenced()) return;
-  closed_tabs_.remove(tab);
-  tab->deleteLater();
+void BrowserTabs::windowGone() {
+  gone_ = true;
+  // The pages end with the window's views; each reports back when it has.
+  for (BrowserTab* tab : std::exchange(tabs_, {})) {
+    emit tabClosed(tab->id());
+    tab->windowGone();
+  }
+  activeIndex_ = -1;
+  deleteWhenEmpty();
+}
+
+void BrowserTabs::deleteWhenEmpty() {
+  if (gone_ &&
+      findChildren<BrowserTab*>(QString(), Qt::FindDirectChildrenOnly).isEmpty())
+    deleteLater();
 }
 
 void BrowserTabs::insertTab(BrowserTab* tab, bool activate) {
   activate = activate || tabs_.isEmpty();
   if (activate) {
-    clearFindState(true);
+    clearFindState();
     BrowserTab* previous = activeTab();
     if (previous) previous->setActive(false);
     return_to_ = previous ? previous->id() : 0;
@@ -224,7 +141,7 @@ void BrowserTabs::insertTab(BrowserTab* tab, bool activate) {
   // Tabs opened from a page sit next to it; others go to the end.
   int index = tabs_.size();
   if (BrowserTab* opener = tabById(tab->openerId())) {
-    index = tabs_.indexOf(opener) + 1;
+    index = std::max<int>(tabs_.indexOf(opener) + 1, pinnedCount());
     while (index < tabs_.size() &&
            tabs_.at(index)->openerId() == opener->id()) {
       ++index;
@@ -237,7 +154,7 @@ void BrowserTabs::insertTab(BrowserTab* tab, bool activate) {
 }
 
 BrowserTab* BrowserTabs::openTab(const QString& url, const TabOptions& options) {
-  BrowserTab* tab = new BrowserTab(nextId_++, this);
+  BrowserTab* tab = new BrowserTab(AllTabs::instance()->newTabId(), this);
   tab->setAgent(options.agent);
   tab->setOpenerId(options.opener_id);
   BrowserTab* opener = tabById(options.opener_id);
@@ -248,16 +165,17 @@ BrowserTab* BrowserTabs::openTab(const QString& url, const TabOptions& options) 
   }
   connectTab(tab);
   insertTab(tab, options.activate);
-  tab->createBrowser(parentHandle_, viewWidth_, viewHeight_, url);
-
-  emit tabsChanged();
-  if (tab->isActive()) {
-    emit activeChanged();
-    emit activeMetaChanged();
-    emit activeFrameUpdated();
-  }
+  tab->createBrowser(url);
+  announce(tab);
   emit tabCreated(tab->id());
   return tab;
+}
+
+void BrowserTabs::announce(BrowserTab* tab) {
+  emit tabsChanged();
+  if (!tab->isActive()) return;
+  emit activeChanged();
+  emit activeMetaChanged();
 }
 
 int BrowserTabs::createTab(const QString& url) {
@@ -266,8 +184,9 @@ int BrowserTabs::createTab(const QString& url) {
 }
 
 BrowserTab* BrowserTabs::preparePopup(BrowserTab* opener, const QString& url) {
-  BrowserTab* tab = new BrowserTab(nextId_++, this);
+  BrowserTab* tab = new BrowserTab(AllTabs::instance()->newTabId(), this);
   tab->setAgent(opener->agentDriven());
+  if (opener->driven()) tab->setDriven();  // the two can reach each other
   tab->setOpenerId(opener->id());
   tab->setGroupId(opener->groupId());
   tab->setInitialUrl(url);
@@ -277,44 +196,108 @@ BrowserTab* BrowserTabs::preparePopup(BrowserTab* opener, const QString& url) {
 
 void BrowserTabs::commitPopup(BrowserTab* tab, bool activate) {
   insertTab(tab, activate);
-  emit tabsChanged();
-  if (tab->isActive()) {
-    emit activeChanged();
-    emit activeMetaChanged();
-    emit activeFrameUpdated();
-  }
+  announce(tab);
   emit tabCreated(tab->id());
   if (tab->browser()) emit tabBrowserReady(tab->id());
 }
 
-int BrowserTabs::restoreGroup(const QString& title, const QString& color,
-                              bool collapsed) {
-  const int id = createGroup(title, color, QVariantList());
-  groupById(id)->collapsed = collapsed;
-  return id;
-}
-
-int BrowserTabs::restoreTab(const QString& url, const QString& title,
-                            const QString& favicon, int groupId) {
-  BrowserTab* tab = new BrowserTab(nextId_++, this);
-  tab->setRestored(url, title, favicon);
-  tab->setGroupId(groupById(groupId) ? groupId : 0);
+void BrowserTabs::takeOver(BrowserTabs* from, int id, int index,
+                           bool activate) {
+  BrowserTab* tab = from ? from->tabById(id) : nullptr;
+  if (!tab || from == this || from->is_private_ != is_private_) return;
+  const int old_index = from->tabs_.indexOf(tab);
+  const bool last = from->tabs_.size() == 1;
+  emit from->tabWillLeave(id);
+  tab->disconnect(from);
+  if (last) {
+    from->tabs_.clear();
+    from->activeIndex_ = -1;
+  } else {
+    from->removeAt(old_index);
+  }
+  tab->setGroupId(0);
+  tab->setOpenerId(0);
+  tab->setManager(this);
   connectTab(tab);
-  tabs_.append(tab);
-  emit tabCreated(tab->id());
-  return tab->id();
+  insertTab(tab, activate);
+  if (index >= 0) moveTabById(id, index);
+  emit tabArrived(id);
+  announce(tab);
+  if (last) emit from->closeRequested();
 }
 
-void BrowserTabs::finishRestore(int activeId) {
+QJsonObject BrowserTabs::sessionJson() const {
+  QJsonArray tabs;
+  int active_index = 0;
+  for (BrowserTab* tab : tabs_) {
+    if (tab->isAgent() || tab->url().isEmpty()) continue;
+    if (tab->isActive()) active_index = tabs.size();
+    QJsonObject t;
+    t["url"] = tab->url();
+    t["title"] = tab->title();
+    t["favicon"] = tab->faviconUrl();
+    t["groupId"] = tab->groupId();
+    if (tab->pinned()) t["pinned"] = true;
+    tabs.append(t);
+  }
+  QJsonArray groups;
+  for (const TabGroup& group : groups_) {
+    QJsonObject g;
+    g["id"] = group.id;
+    g["title"] = group.title;
+    g["color"] = group.color;
+    g["collapsed"] = group.collapsed;
+    groups.append(g);
+  }
+  QJsonObject session;
+  session["tabs"] = tabs;
+  session["groups"] = groups;
+  session["active"] = active_index;
+  return session;
+}
+
+void BrowserTabs::restoreSession(const QJsonObject& session) {
+  QHash<int, int> group_ids;  // saved id -> new id
+  for (const QJsonValue& v : session.value("groups").toArray()) {
+    const QJsonObject g = v.toObject();
+    const int id = createGroup(g.value("title").toString(),
+                               g.value("color").toString(), QVariantList());
+    groupById(id)->collapsed = g.value("collapsed").toBool();
+    group_ids.insert(g.value("id").toInt(), id);
+  }
+  const QJsonArray saved = session.value("tabs").toArray();
+  const int active = session.value("active").toInt(0);
+  int active_index = 0;
+  // Tabs load when they are first brought to the front.
+  for (int i = 0; i < saved.size(); ++i) {
+    const QJsonObject t = saved.at(i).toObject();
+    BrowserTab* tab = new BrowserTab(AllTabs::instance()->newTabId(), this);
+    tab->setRestored(t.value("url").toString(), t.value("title").toString(),
+                     t.value("favicon").toString());
+    tab->setGroupId(group_ids.value(t.value("groupId").toInt(), 0));
+    tab->setPinned(t.value("pinned").toBool());
+    connectTab(tab);
+    if (i == active) active_index = tabs_.size();
+    tabs_.append(tab);
+    emit tabCreated(tab->id());
+  }
   pruneEmptyGroups();
-  if (tabs_.isEmpty()) return;
-  const int index = tabs_.indexOf(tabById(activeId));
-  setActiveIndex(qMax(0, index));
+  setActiveIndex(active_index);
 }
 
 void BrowserTabs::reopenClosedTab() {
-  if (closed_urls_.isEmpty()) return;
-  createTab(closed_urls_.takeLast());
+  QJsonObject entry;
+  if (is_private_) {
+    if (!closed_.isEmpty()) entry = closed_.takeLast();
+  } else {
+    entry = AllTabs::instance()->takeRecentlyClosed();
+  }
+  const QString url = entry.value("url").toString();
+  if (!url.isEmpty()) {
+    createTab(url);
+  } else if (!entry.isEmpty()) {
+    emit windowReopened(entry);
+  }
 }
 
 void BrowserTabs::activateRelative(int offset) {
@@ -345,7 +328,12 @@ void BrowserTabs::closeTab(int index) {
   }
   BrowserTab* tab = tabs_.at(index);
   const int tabId = tab->id();
-  if (tab->isAgent() && tabs_.size() == 1) {
+  if (tabs_.size() == 1) {
+    if (!tab->isAgent()) {
+      // The tab stays until its window goes, so that a restart brings it back.
+      emit closeRequested();
+      return;
+    }
     // An agent finishing its last tab must not take the browser down.
     createTab("thb://chrome/newtab.html");
     index = tabs_.indexOf(tab);
@@ -353,11 +341,21 @@ void BrowserTabs::closeTab(int index) {
   if (!tab->isAgent() && !tab->url().isEmpty() &&
       !tab->url().startsWith("thb://chrome/newtab") &&
       tab->url() != "about:blank") {
-    closed_urls_.append(tab->url());
-    if (closed_urls_.size() > 25) closed_urls_.removeFirst();
+    const QJsonObject entry{{"url", tab->url()}};
+    if (is_private_) {
+      closed_.append(entry);
+    } else {
+      AllTabs::instance()->addRecentlyClosed(entry);
+    }
   }
-  if (tab == activeTab()) clearFindState(true);
-  emit tabWillClose(tabId);
+  emit tabWillLeave(tabId);
+  removeAt(index);
+  emit tabClosed(tabId);
+  tab->closeForGood();
+}
+
+void BrowserTabs::removeAt(int index) {
+  if (index == activeIndex_) clearFindState();
   const bool wasActive = (index == activeIndex_);
   tabs_.removeAt(index);
 
@@ -371,18 +369,10 @@ void BrowserTabs::closeTab(int index) {
     activeIndex_--;
   }
 
+  pruneEmptyGroups();
   emit tabsChanged();
   emit activeChanged();
   emit activeMetaChanged();
-  emit activeFrameUpdated();
-  emit tabClosed(tabId);
-
-  tab->closeForGood();
-  pruneEmptyGroups();
-
-  if (tabs_.isEmpty()) {
-    QuitApp();
-  }
 }
 
 int BrowserTabs::indexAfterClosing(int index) {
@@ -409,7 +399,7 @@ void BrowserTabs::setActiveIndex(int index) {
   if (index < 0 || index >= tabs_.size() || index == activeIndex_) {
     return;
   }
-  clearFindState(true);
+  clearFindState();
   if (activeIndex_ >= 0 && activeIndex_ < tabs_.size()) {
     tabs_.at(activeIndex_)->setActive(false);
   }
@@ -419,7 +409,6 @@ void BrowserTabs::setActiveIndex(int index) {
   emit tabsChanged();
   emit activeChanged();
   emit activeMetaChanged();
-  emit activeFrameUpdated();
 }
 
 void BrowserTabs::closeTabById(int id) {
@@ -465,13 +454,6 @@ void BrowserTabs::goForward() {
   }
 }
 
-void BrowserTabs::reload() {
-  BrowserTab* tab = activeTab();
-  if (tab && tab->browser()) {
-    tab->browser()->Reload();
-  }
-}
-
 void BrowserTabs::stop() {
   BrowserTab* tab = activeTab();
   if (tab && tab->browser()) {
@@ -498,7 +480,11 @@ void BrowserTabs::moveTabById(int id, int index) {
     }
   }
   if (from < 0) return;
-  index = qBound(0, index, tabs_.size() - 1);
+  // Pinned tabs and the others each keep to their own part.
+  const int pinned = pinnedCount();
+  index = tabs_.at(from)->pinned()
+              ? std::clamp(index, 0, std::max(0, pinned - 1))
+              : std::clamp<int>(index, pinned, tabs_.size() - 1);
   if (from == index) return;
   BrowserTab* active = activeTab();
   BrowserTab* tab = tabs_.takeAt(from);
@@ -513,10 +499,24 @@ double BrowserTabs::activeZoomLevel() const {
   return tab->browser()->GetHost()->GetZoomLevel();
 }
 
-void BrowserTabs::setActiveZoomLevel(double level) {
-  BrowserTab* tab = activeTab();
-  if (!tab || !tab->browser()) return;
-  tab->browser()->GetHost()->SetZoomLevel(level);
+int BrowserTabs::pinnedCount() const {
+  return static_cast<int>(
+      std::count_if(tabs_.begin(), tabs_.end(),
+                    [](BrowserTab* tab) { return tab->pinned(); }));
+}
+
+void BrowserTabs::setTabPinned(int id, bool pinned) {
+  BrowserTab* tab = tabById(id);
+  if (!tab || tab->pinned() == pinned) return;
+  BrowserTab* active = activeTab();
+  tab->setPinned(pinned);
+  if (pinned) tab->setGroupId(0);
+  tabs_.removeOne(tab);
+  // To the border between the two parts, on its new side.
+  tabs_.insert(pinnedCount(), tab);
+  activeIndex_ = tabs_.indexOf(active);
+  pruneEmptyGroups();
+  emit tabsChanged();
 }
 
 void BrowserTabs::pruneEmptyGroups() {
@@ -540,12 +540,9 @@ void BrowserTabs::pruneEmptyGroups() {
   }
 }
 
-void BrowserTabs::clearFindState(bool stop_on_active) {
-  if (stop_on_active) {
-    if (BrowserTab* tab = activeTab()) {
-      if (tab->browser()) tab->browser()->GetHost()->StopFinding(true);
-    }
-  }
+void BrowserTabs::clearFindState() {
+  BrowserTab* tab = activeTab();
+  if (tab && tab->browser()) tab->browser()->GetHost()->StopFinding(true);
   find_text_.clear();
   find_count_ = 0;
   find_ordinal_ = 0;
@@ -577,19 +574,13 @@ void BrowserTabs::findNext(bool forward) {
 }
 
 void BrowserTabs::stopFind() {
-  BrowserTab* tab = activeTab();
-  if (tab && tab->browser()) {
-    tab->browser()->GetHost()->StopFinding(true);
-  }
-  find_text_.clear();
-  find_count_ = 0;
-  find_ordinal_ = 0;
+  clearFindState();
 }
 
 int BrowserTabs::createGroup(const QString& title, const QString& color,
                              const QVariantList& tabIds) {
   TabGroup group;
-  group.id = nextGroupId_++;
+  group.id = AllTabs::instance()->newGroupId();
   group.title = title.trimmed();
   if (group.title.isEmpty()) {
     group.title = QStringLiteral("그룹 %1").arg(group.id);
@@ -604,42 +595,13 @@ int BrowserTabs::createGroup(const QString& title, const QString& color,
 
   for (const QVariant& value : tabIds) {
     BrowserTab* tab = tabById(value.toInt());
-    if (tab) {
-      tab->setGroupId(group.id);
-    }
+    if (!tab) continue;
+    if (tab->pinned()) setTabPinned(tab->id(), false);
+    tab->setGroupId(group.id);
   }
   emit groupsChanged();
   emit tabsChanged();
   return group.id;
-}
-
-void BrowserTabs::setAgentSession(const AgentSession& session) {
-  for (AgentSession& known : agents_) {
-    if (known.id != session.id) continue;
-    known = session;
-    updateAgentTabs();
-    return;
-  }
-  agents_.append(session);
-  updateAgentTabs();
-}
-
-void BrowserTabs::removeAgentSession(const QString& id) {
-  if (agents_.removeIf([&id](const AgentSession& s) { return s.id == id; })) {
-    updateAgentTabs();
-  }
-}
-
-void BrowserTabs::updateAgentTabs() {
-  QSet<int> with_user;
-  for (const AgentSession& session : agents_) {
-    if (session.state == "working") continue;
-    with_user.unite(QSet<int>(session.tab_ids.begin(), session.tab_ids.end()));
-  }
-  for (BrowserTab* tab : tabs_) {
-    tab->setUserInControl(with_user.contains(tab->id()));
-  }
-  emit agentsChanged();
 }
 
 void BrowserTabs::setGroupTitle(int groupId, const QString& title) {
@@ -719,39 +681,9 @@ void BrowserTabs::setTabGroup(int tabId, int groupId) {
   if (!tab) return;
   if (groupId != 0 && !groupById(groupId)) return;
   if (tab->groupId() == groupId) return;
+  if (groupId != 0 && tab->pinned()) setTabPinned(tabId, false);
   tab->setGroupId(groupId);
   pruneEmptyGroups();
   emit tabsChanged();
   emit groupsChanged();
-}
-
-void BrowserTabs::forceTabsPosition(const QString& position) {
-  tabs_position_forced_ = setTabsPosition(position);
-}
-
-bool BrowserTabs::setTabsPosition(const QString& position) {
-  const QString next = position.trimmed().toLower();
-  if (next != "top" && next != "left") return false;
-  if (tabsPosition_ == next) return true;
-  tabsPosition_ = next;
-  emit tabsPositionChanged();
-  return true;
-}
-
-void BrowserTabs::setParentHandle(qulonglong handle) {
-  parentHandle_ = static_cast<CefWindowHandle>(handle);
-}
-
-void BrowserTabs::setViewSize(int width, int height) {
-  if (width <= 0 || height <= 0) {
-    return;
-  }
-  if (width == viewWidth_ && height == viewHeight_) {
-    return;
-  }
-  viewWidth_ = width;
-  viewHeight_ = height;
-  for (BrowserTab* tab : tabs_) {
-    tab->resizeView(width, height);
-  }
 }

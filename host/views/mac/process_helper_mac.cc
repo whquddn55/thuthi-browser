@@ -1,6 +1,7 @@
 // CEF macOS helper process entry point (see CEF cefsimple).
 #include "include/cef_app.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "page_script.h"
 #include "thb_scheme.h"
 
 #if defined(CEF_USE_SANDBOX)
@@ -15,8 +16,13 @@ class HelperApp : public CefApp {
       CefRawPtr<CefSchemeRegistrar> registrar) override {
     RegisterThbScheme(registrar);
   }
+  CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override {
+    return page_script_;
+  }
 
  private:
+  const CefRefPtr<CefRenderProcessHandler> page_script_ =
+      new PageScriptHandler();
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 

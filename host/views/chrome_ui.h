@@ -10,6 +10,7 @@
 #include "include/views/cef_browser_view_delegate.h"
 #include "include/cef_client.h"
 #include "include/cef_drag_handler.h"
+#include "include/cef_permission_handler.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_load_handler.h"
@@ -18,15 +19,27 @@
 // The chrome UI is real HTML/CSS rendered in CEF browser views and served from
 // the internal thb:// custom scheme (no TCP port). Pages fetch
 // thb://chrome/api/state and thb://chrome/api/action; those requests are
-// dispatched on the CEF UI thread through this handler.
-using ChromeApiHandler =
-    std::function<QJsonObject(const QString& path, const QJsonObject& params)>;
+// dispatched on the CEF UI thread through this handler. |browser_id| is the
+// browser the asking page runs in, which tells the window.
+using ChromeApiHandler = std::function<QJsonObject(
+    int browser_id, const QString& path, const QJsonObject& params)>;
 
+// Call once, before the first page of ours is loaded.
 void SetChromeApiHandler(ChromeApiHandler handler);
-void ClearChromeApiHandler();
 
-// Registers the thb:// scheme handler factory. Call once after CefInitialize.
-void RegisterChromeSchemeHandler();
+// Lets pages in |context| load thb:// addresses.
+void RegisterChromeSchemeHandler(CefRefPtr<CefRequestContext> context);
+
+// What the pages of ours look like, for the native surfaces around them. The
+// chrome pages report it, as only they know what "like the system" comes to.
+bool ChromeIsDark();
+void SetChromeIsDark(bool dark);
+cef_color_t ChromeStripColor(bool dark);
+cef_color_t ChromeSurfaceColor(bool dark);
+
+// The page with the user's settings and passwords. No other program gets to see
+// it, see BrowserTab::ofTheUser().
+inline constexpr char kSettingsUrl[] = "thb://chrome/settings.html";
 
 enum class ChromePart {
   kTop,      // tab strip + toolbar (horizontal tab mode)
@@ -42,22 +55,33 @@ class ChromeUiView : public CefClient,
                      public CefDragHandler,
                      public CefKeyboardHandler,
                      public CefFocusHandler,
+                     public CefPermissionHandler,
                      public CefRequestHandler,
                      public CefBrowserViewDelegate {
  public:
-  explicit ChromeUiView(ChromePart part, const QString& custom_url = QString());
+  // Private windows look different.
+  ChromeUiView(ChromePart part, bool is_private,
+               const QString& custom_url = QString());
 
   CefRefPtr<CefBrowserView> Create();
   void Close();
   void ExecuteJavaScript(const QString& code);
+  CefRefPtr<CefBrowser> browser() const { return browser_; }
+  int browserId() const { return browser_ ? browser_->GetIdentifier() : 0; }
   // Clears the page background so a rounded panel shows what is behind it.
   void MakeTransparent();
+  // Runs |code| as if the user had just clicked, for what pages may not do by
+  // themselves.
+  void ExecuteAsUser(const QString& code);
   void CopyText(const QString& text);
+  // Empties the clipboard if |text| is still on it.
+  void ForgetCopy(const QString& text);
   // Lets the page take keys before it hears that it has focus. Opening a tab
   // moves focus to the new page and back, and what the user types meanwhile
   // would otherwise be dropped.
   void KeepKeyboardReady();
   void setFindBarVisible(bool visible) { find_bar_ = visible; }
+  void setFavoritesBarVisible(bool visible) { favorites_bar_ = visible; }
   void setDragRegionsChanged(std::function<void()> callback) {
     drag_changed_ = std::move(callback);
   }
@@ -84,6 +108,9 @@ class ChromeUiView : public CefClient,
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override {
+    return this;
+  }
 
   // CefLifeSpanHandler
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
@@ -123,6 +150,14 @@ class ChromeUiView : public CefClient,
                    const CefString& errorText,
                    const CefString& failedUrl) override;
 
+  // CefPermissionHandler
+  bool OnShowPermissionPrompt(
+      CefRefPtr<CefBrowser> browser,
+      uint64_t prompt_id,
+      const CefString& requesting_origin,
+      uint32_t requested_permissions,
+      CefRefPtr<CefPermissionPromptCallback> callback) override;
+
   // CefRequestHandler
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
                                  TerminationStatus status,
@@ -149,9 +184,11 @@ class ChromeUiView : public CefClient,
   CefSize GetPreferredSize(CefRefPtr<CefView> view) override;
 
  private:
-  ChromePart part_;
-  QString custom_url_;
+  const ChromePart part_;
+  const bool is_private_;
+  const QString custom_url_;
   bool find_bar_ = false;
+  bool favorites_bar_ = false;
   std::vector<CefDraggableRegion> drag_regions_;
   std::function<void()> drag_changed_;
   CefRefPtr<CefBrowser> browser_;

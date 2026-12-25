@@ -6,6 +6,7 @@
 #include <QLocalSocket>
 
 #include "browser_tab.h"
+#include "all_tabs.h"
 #include "browser_tabs.h"
 
 ControlServer::ControlServer(QObject* parent) : QObject(parent) {
@@ -71,11 +72,20 @@ void ControlServer::handleRequest(QLocalSocket* socket,
 
   QJsonObject reply;
   reply["ok"] = true;
-  BrowserTabs* tabs = BrowserTabs::instance();
+  AllTabs* all = AllTabs::instance();
+  // Private windows are out of reach here, like for the CDP server.
+  const auto window_of_tab = [all](int id) -> BrowserTabs* {
+    BrowserTab* tab = all->scriptTabById(id);
+    return tab ? tab->manager() : nullptr;
+  };
+  const auto window_of_group = [all](int id) -> BrowserTabs* {
+    BrowserTabs* window = all->windowOfGroup(id);
+    return window && !window->isPrivate() ? window : nullptr;
+  };
 
   if (method == "GET" && path == "/tabs") {
     QJsonArray array;
-    for (BrowserTab* tab : tabs->tabList()) {
+    for (BrowserTab* tab : all->scriptTabs()) {
       QJsonObject entry;
       entry["id"] = tab->id();
       entry["targetId"] = tab->targetId();
@@ -86,23 +96,44 @@ void ControlServer::handleRequest(QLocalSocket* socket,
       entry["loading"] = tab->loading();
       entry["discarded"] = tab->discarded();
       entry["groupId"] = tab->groupId();
+      entry["pinned"] = tab->pinned();
+      entry["audible"] = tab->audible();
+      entry["muted"] = tab->muted();
+      entry["windowId"] = tab->manager()->windowId();
       array.append(entry);
     }
     reply["tabs"] = array;
+  } else if (method == "GET" && path == "/windows") {
+    QJsonArray array;
+    for (BrowserTabs* window : all->windows()) {
+      QJsonObject entry;
+      entry["id"] = window->windowId();
+      entry["private"] = window->isPrivate();
+      entry["current"] = window == all->current();
+      if (!window->isPrivate()) {
+        entry["tabs"] = static_cast<int>(window->tabList().size());
+      }
+      array.append(entry);
+    }
+    reply["windows"] = array;
   } else if (method == "GET" && path == "/groups") {
     QJsonArray array;
-    for (const TabGroup& group : tabs->groupList()) {
-      QJsonObject entry;
-      entry["id"] = group.id;
-      entry["title"] = group.title;
-      entry["color"] = group.color;
-      entry["collapsed"] = group.collapsed;
-      QJsonArray tabIds;
-      for (BrowserTab* tab : tabs->tabList()) {
-        if (tab->groupId() == group.id) tabIds.append(tab->id());
+    for (BrowserTabs* window : all->windows()) {
+      if (window->isPrivate()) continue;
+      for (const TabGroup& group : window->groupList()) {
+        QJsonObject entry;
+        entry["id"] = group.id;
+        entry["title"] = group.title;
+        entry["color"] = group.color;
+        entry["collapsed"] = group.collapsed;
+        QJsonArray tabIds;
+        for (BrowserTab* tab : window->tabList()) {
+          if (tab->groupId() == group.id) tabIds.append(tab->id());
+        }
+        entry["tabIds"] = tabIds;
+        entry["windowId"] = window->windowId();
+        array.append(entry);
       }
-      entry["tabIds"] = tabIds;
-      array.append(entry);
     }
     reply["groups"] = array;
   } else if (method == "POST" && path == "/groups") {
@@ -115,28 +146,39 @@ void ControlServer::handleRequest(QLocalSocket* socket,
     } else if (json.contains("tabId")) {
       tabIds.append(json.value("tabId").toInt());
     }
-    const int id =
-        tabs->createGroup(json.value("title").toString(),
-                          json.value("color").toString(), tabIds);
-    reply["id"] = id;
+    BrowserTabs* window =
+        tabIds.isEmpty() ? nullptr : window_of_tab(tabIds.first().toInt());
+    if (!window) window = all->forScripts();
+    if (window) {
+      const int id =
+          window->createGroup(json.value("title").toString(),
+                              json.value("color").toString(), tabIds);
+      for (const QVariant& tab : std::as_const(tabIds)) {
+        if (window_of_tab(tab.toInt())) all->setTabGroup(tab.toInt(), id);
+      }
+      reply["id"] = id;
+    }
   } else if (method == "POST" && path == "/groups/update") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     const int id = json.value("id").toInt(-1);
-    if (json.contains("title")) {
-      tabs->setGroupTitle(id, json.value("title").toString());
+    BrowserTabs* window = window_of_group(id);
+    if (window && json.contains("title")) {
+      window->setGroupTitle(id, json.value("title").toString());
     }
-    if (json.contains("color")) {
-      tabs->setGroupColor(id, json.value("color").toString());
+    if (window && json.contains("color")) {
+      window->setGroupColor(id, json.value("color").toString());
     }
-    if (json.contains("collapsed")) {
-      tabs->setGroupCollapsed(id, json.value("collapsed").toBool());
+    if (window && json.contains("collapsed")) {
+      window->setGroupCollapsed(id, json.value("collapsed").toBool());
     }
   } else if (method == "POST" && path == "/groups/close") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->closeGroup(json.value("id").toInt(-1));
+    const int id = json.value("id").toInt(-1);
+    if (BrowserTabs* window = window_of_group(id)) window->closeGroup(id);
   } else if (method == "POST" && path == "/groups/ungroup") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->ungroupGroup(json.value("id").toInt(-1));
+    const int id = json.value("id").toInt(-1);
+    if (BrowserTabs* window = window_of_group(id)) window->ungroupGroup(id);
   } else if (method == "POST" && path == "/tabs/group") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     const int id = json.value("id").toInt(-1);
@@ -144,9 +186,11 @@ void ControlServer::handleRequest(QLocalSocket* socket,
     // The bridge lets go of a tab the user opened from an agent's page this
     // way. From then on it is the user's: it may ask for permissions, and is
     // kept in the session.
-    BrowserTab* tab = tabs->tabById(id);
+    BrowserTab* tab = all->scriptTabById(id);
     if (tab && group == 0) tab->setAgent(false);
-    tabs->setTabGroup(id, group);
+    if (tab && (group == 0 || window_of_group(group))) {
+      all->setTabGroup(id, group);
+    }
   } else if (method == "POST" && path == "/tabs") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     QString url = json.value("url").toString();
@@ -158,29 +202,40 @@ void ControlServer::handleRequest(QLocalSocket* socket,
     TabOptions options;
     options.activate = json.value("activate").toBool(false);
     options.group_id = json.value("groupId").toInt(0);
-    BrowserTab* tab = tabs->openTab(url, options);
-    reply["index"] = tabs->tabList().indexOf(tab);
-    reply["id"] = tab->id();
-    reply["targetId"] = tab->targetId();
+    BrowserTabs* window = window_of_group(options.group_id);
+    if (!window) window = all->forScripts();
+    if (window) {
+      BrowserTab* tab = window->openTab(url, options);
+      reply["index"] = window->tabList().indexOf(tab);
+      reply["id"] = tab->id();
+      reply["targetId"] = tab->targetId();
+    }
   } else if (method == "POST" && path == "/tabs/activate") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->setActiveById(json.value("id").toInt(-1));
+    const int id = json.value("id").toInt(-1);
+    if (BrowserTabs* window = window_of_tab(id)) window->setActiveById(id);
   } else if (method == "POST" && path == "/tabs/move") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->moveTabById(json.value("id").toInt(-1), json.value("index").toInt(0));
+    const int id = json.value("id").toInt(-1);
+    if (BrowserTabs* window = window_of_tab(id)) {
+      window->moveTabById(id, json.value("index").toInt(0));
+    }
   } else if (method == "POST" && path == "/tabs/close") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->closeTabById(json.value("id").toInt(-1));
+    const int id = json.value("id").toInt(-1);
+    if (BrowserTabs* window = window_of_tab(id)) window->closeTabById(id);
   } else if (method == "POST" && path == "/navigate") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    tabs->navigate(json.value("url").toString());
+    if (BrowserTabs* window = all->forScripts()) {
+      window->navigate(json.value("url").toString());
+    }
   } else if (method == "GET" && path == "/settings") {
     QJsonObject settings;
-    settings["tabsPosition"] = tabs->tabsPosition();
+    settings["tabsPosition"] = all->tabsPosition();
     reply["settings"] = settings;
   } else if (method == "POST" && path == "/settings/tabs-position") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
-    if (!tabs->setTabsPosition(json.value("position").toString())) {
+    if (!all->setTabsPosition(json.value("position").toString())) {
       reply["ok"] = false;
       reply["error"] = "position must be top or left";
     }

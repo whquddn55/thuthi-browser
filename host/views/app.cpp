@@ -16,6 +16,17 @@
 #include "include/cef_command_line.h"
 #include "thb_scheme.h"
 
+#if defined(Q_OS_LINUX)
+#include <QFile>
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#include <sched.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace {
 bool g_cef_loop_running = false;
 }  // namespace
@@ -70,8 +81,57 @@ void BrowserApp::OnScheduleMessagePumpWork(int64_t delay_ms) {
       Qt::QueuedConnection);
 }
 
+#if defined(Q_OS_LINUX)
 namespace {
-std::function<void(const QStringList&)> g_relaunch_handler;
+
+// Tries in a process of its own what the engine is going to do. Some systems
+// let anyone make a user namespace but give no rights in it.
+bool UserNamespacesWork() {
+  const pid_t child = fork();
+  if (child < 0) return false;
+  if (child == 0) {
+    const uid_t uid = getuid();
+    char map[64];
+    const int size = snprintf(map, sizeof(map), "0 %u 1", uid);
+    bool ok = unshare(CLONE_NEWUSER) == 0;
+    const int file = ok ? open("/proc/self/uid_map", O_WRONLY) : -1;
+    ok = file >= 0 && write(file, map, static_cast<size_t>(size)) == size;
+    ok = ok && unshare(CLONE_NEWPID | CLONE_NEWNET) == 0;
+    _exit(ok ? 0 : 1);
+  }
+  int status = 0;
+  while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool HasSandboxHelper() {
+  struct stat info = {};
+  const QByteArray path = QFile::encodeName(
+      QCoreApplication::applicationDirPath() + "/chrome-sandbox");
+  return stat(path.constData(), &info) == 0 && info.st_uid == 0 &&
+         (info.st_mode & S_ISUID) && (info.st_mode & S_IXOTH);
+}
+
+}  // namespace
+#endif
+
+bool SandboxActive() {
+#if defined(Q_OS_LINUX)
+  static const bool active =
+      !qEnvironmentVariableIsSet("CB_NO_SANDBOX") &&
+      !qEnvironmentVariableIsSet("CB_SINGLE_PROCESS") &&
+      (HasSandboxHelper() || UserNamespacesWork());
+  return active;
+#else
+  // These need the sandbox linked into the executable, which the build does
+  // not do yet.
+  return false;
+#endif
+}
+
+namespace {
+std::function<void(const QStringList&, bool, bool)> g_relaunch_handler;
 }  // namespace
 
 QString ProfileDir() {
@@ -103,7 +163,8 @@ QStringList UrlsFromArguments(const QStringList& arguments,
   return urls;
 }
 
-void SetRelaunchHandler(std::function<void(const QStringList&)> handler) {
+void SetRelaunchHandler(
+    std::function<void(const QStringList&, bool, bool)> handler) {
   g_relaunch_handler = std::move(handler);
 }
 
@@ -121,8 +182,11 @@ bool BrowserApp::OnAlreadyRunningAppRelaunch(
     arguments += QString::fromStdString(argument.ToString());
   }
   if (g_relaunch_handler) {
-    g_relaunch_handler(UrlsFromArguments(
-        arguments, QString::fromStdString(current_directory.ToString())));
+    g_relaunch_handler(
+        UrlsFromArguments(arguments, QString::fromStdString(
+                                         current_directory.ToString())),
+        command_line->HasSwitch("new-window"),
+        command_line->HasSwitch("private-window"));
   }
   // Always handled: the default would open a stock Chrome window.
   return true;
@@ -135,6 +199,29 @@ void BrowserApp::OnContextInitialized() {
 void BrowserApp::OnRegisterCustomSchemes(
     CefRawPtr<CefSchemeRegistrar> registrar) {
   RegisterThbScheme(registrar);
+}
+
+void BrowserApp::OnBeforeChildProcessLaunch(
+    CefRefPtr<CefCommandLine> command_line) {
+  if (command_line->GetSwitchValue("utility-sub-type").ToString() !=
+      "on_device_translation.mojom.OnDeviceTranslationService") {
+    return;
+  }
+  // CEF turns the path of the translation library into lower case on its way
+  // to this process, which then finds no such file. The last switch counts.
+  QDir versions(ProfileDir() + "/TranslateKit/lib");
+  const QStringList names = versions.entryList(
+      QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
+  for (const QString& name : names) {
+    const QDir files(versions.filePath(name) + "/TranslateKitFiles");
+    const QStringList library =
+        files.entryList({"*translatekit*"}, QDir::Files);
+    if (library.isEmpty()) continue;
+    command_line->AppendSwitchWithValue(
+        "translate-kit-binary-path",
+        files.filePath(library.first()).toStdString());
+    return;
+  }
 }
 
 void BrowserApp::OnBeforeCommandLineProcessing(
@@ -163,9 +250,14 @@ void BrowserApp::OnBeforeCommandLineProcessing(
   }
   // Slightly lighter without affecting browsing behaviour: no spare renderer
   // and no background networking/components.
-  command_line->AppendSwitch("disable-features=SpareRendererForSitePerProcess");
+  command_line->AppendSwitchWithValue("disable-features",
+                                      "SpareRendererForSitePerProcess");
   command_line->AppendSwitch("disable-background-networking");
-  command_line->AppendSwitch("disable-component-update");
+  // Components are only fetched when something asks for one, which translating
+  // a page does. The regular check would bring some twenty others along, so it
+  // is put off by ten years.
+  command_line->AppendSwitchWithValue("component-updater",
+                                      "initial-delay=315360000");
   command_line->AppendSwitch("disable-sync");
   command_line->AppendSwitch("disable-default-apps");
   command_line->AppendSwitch("disable-domain-reliability");

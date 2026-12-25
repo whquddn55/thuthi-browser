@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>thuthi-browser chrome</title>
+<script>if (new URLSearchParams(location.search).has('private')) document.documentElement.dataset.private = '';</script>
 <link rel="stylesheet" href="tokens.css">
 <style>
   html, body {
@@ -86,6 +87,25 @@
   .vtab:hover .tab-close, .vtab.active .tab-close, .tab-close:focus-visible { opacity: 1; }
   .tab-close:hover { background: var(--pressed); }
   .tab-close svg { width: 10px; height: 10px; }
+  .tab-sound {
+    width: var(--h1); height: var(--h1); flex: none; margin-right: -6px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: var(--r1); color: var(--muted);
+  }
+  .tab-sound:hover { background: var(--pressed); color: var(--text); }
+  .tab-sound svg { width: 14px; height: 14px; }
+  /* pinned: the icon alone, with its sound in the corner */
+  .tab.pinned { width: 40px; min-width: 40px; flex: none; justify-content: center; padding: 0; }
+  .tab.pinned :is(.tab-title, .tab-close) { display: none; }
+  .tab.pinned .tab-sound { position: absolute; right: 3px; top: 3px; width: 14px; height: 14px; margin: 0; pointer-events: none; color: var(--text); }
+  .tab.pinned .tab-sound svg { width: 12px; height: 12px; }
+  .vtab .pin { width: 14px; height: 14px; margin: 0 3px; flex: none; color: var(--muted); }
+  .private-mark {
+    height: 24px; padding: 0 var(--s2); margin-right: var(--s1); border-radius: var(--pill);
+    display: flex; align-items: center; gap: var(--s1); flex: none; align-self: center;
+    background: var(--hover); color: var(--text); font-weight: 500;
+  }
+  .private-mark svg { width: 16px; height: 16px; }
   .spinner {
     width: 14px; height: 14px;
     border: 2px solid var(--line-strong); border-top-color: var(--accent);
@@ -98,6 +118,7 @@
   .ready .vtab { animation: fade-in var(--fast); }
   @keyframes fade-in { from { opacity: 0; } }
   .tab.dragging, .vtab.dragging { z-index: 2; background: var(--surface); box-shadow: var(--shadow); }
+  .tearing { opacity: .45; }
 
   .tab-group { display: contents; }
   .group-chip {
@@ -107,7 +128,7 @@
     border-radius: var(--r2);
     display: inline-flex; align-items: center; gap: var(--s1);
     flex: none; max-width: 150px;
-    background: var(--gc); color: #1c1f22;
+    background: var(--gc); color: var(--on-group);
     font-size: var(--f2); font-weight: 500;
     white-space: nowrap;
   }
@@ -122,7 +143,7 @@
   .win-btn { width: 46px; display: flex; align-items: center; justify-content: center; }
   .win-btn:hover { background: var(--hover); }
   .win-btn:active { background: var(--pressed); }
-  .win-btn.close:hover { background: var(--danger); color: #fff; }
+  .win-btn.close:hover { background: var(--close); color: #fff; }
   .win-btn svg { width: 10px; height: 10px; }
 
   /* ---------- toolbar ---------- */
@@ -155,8 +176,8 @@
     user-select: text; -webkit-user-select: text;
   }
   input::placeholder { color: var(--muted); }
-  input::selection { background: var(--accent); color: #fff; }
-  #addressStar.active { color: var(--accent); }
+  input::selection { background: var(--accent); color: var(--on-accent); }
+  #addressStar.active, #loginBtn.active, #translateBtn.active { color: var(--accent); }
   #addressStar.active svg { fill: var(--accent); }
   .toolbar-right { display: flex; align-items: center; gap: var(--s1); flex: none; }
   /* An agent works in this tab: who, what, and the button to take over. */
@@ -172,7 +193,7 @@
   }
   .btn:hover { background: var(--surface); border-color: var(--muted); }
   .btn:active { background: var(--line); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .btn.primary:hover, .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); }
   @media (max-width: 760px) {
     .agent { flex: none; }
@@ -188,6 +209,32 @@
     border-radius: var(--pill); background: var(--line); overflow: hidden;
   }
   .progress i { display: block; height: 100%; background: var(--accent); transition: width var(--fast); }
+
+  /* ---------- favorites bar ---------- */
+  .toolbar:has(+ .favbar:not([hidden])) { border-bottom: 0; }
+  .favbar {
+    height: 34px; flex: none; position: relative;
+    display: flex; align-items: center; gap: 2px;
+    padding: 0 var(--s2) 4px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .fav-item {
+    height: var(--h2); max-width: 170px; flex: none;
+    padding: 0 var(--s2); border-radius: var(--r2);
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .fav-item:hover { background: var(--hover); }
+  .fav-item:active, .fav-item.open, .fav-item.into { background: var(--pressed); }
+  .fav-item.into { box-shadow: inset 0 0 0 2px var(--accent); }
+  .fav-item span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .fav-item.moving { opacity: .4; }
+  .fav-more { margin-left: auto; }
+  .fav-drop { position: absolute; top: 3px; height: 22px; width: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+  .fav-empty { color: var(--muted); padding: 0 var(--s2); display: flex; align-items: center; gap: var(--s2); }
+  .link { color: var(--accent); padding: 0 var(--s1); height: var(--h1); border-radius: var(--r1); }
+  .link:hover { text-decoration: underline; }
 
   /* ---------- find bar ---------- */
   .findbar {
@@ -243,7 +290,7 @@
     margin: var(--s1) 0 2px; padding: 0 10px;
     border-radius: var(--r2);
     display: flex; align-items: center; gap: var(--s2);
-    background: var(--gc); color: #1c1f22;
+    background: var(--gc); color: var(--on-group);
     font-weight: 500; text-align: left;
   }
 </style>
@@ -272,6 +319,8 @@
     forward: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.5L13 10l-5.5 5.5"/><path d="M12.7 10H4.3"/></svg>',
     reload: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 8.2A5.8 5.8 0 1 0 15.8 11"/><path d="M15.5 4.6v3.7h-3.7"/></svg>',
     stop: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.2 5.2l9.6 9.6M14.8 5.2l-9.6 9.6"/></svg>',
+    key: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="11.8" r="3"/><path d="M8.2 9.7L14.5 3.4M12 6l2.2 2.2"/></svg>',
+    translate: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h7M6 2.8v1.7M8 4.5c-.5 2.6-2.4 4.7-5 5.8M4 6.8c.8 1.5 2.2 2.7 4 3.4M8.8 15L12 7.5 15.2 15M9.8 12.7h4.4"/></svg>',
     info: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="9" cy="9" r="6.7"/><path d="M9 8.2v4" stroke-linecap="round"/><circle cx="9" cy="5.7" r=".85" fill="currentColor" stroke="none"/></svg>',
     globe: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.25"><circle cx="9" cy="9" r="6.4"/><path d="M2.8 9h12.4M9 2.6c2 1.8 2.9 4 2.9 6.4S11 13.6 9 15.4C7 13.6 6.1 11.4 6.1 9S7 4.4 9 2.6z"/></svg>',
     infoCircle: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="9" cy="9" r="6.6"/><path d="M9 8.1v4.1" stroke-linecap="round"/><circle cx="9" cy="5.6" r=".82" fill="currentColor" stroke="none"/></svg>',
@@ -280,6 +329,12 @@
     people: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="7" r="2.4"/><path d="M3.5 15.3c.4-2.2 2.2-3.6 4.5-3.6s4.1 1.4 4.5 3.6"/><circle cx="13.7" cy="8" r="1.7"/><path d="M13.4 11.8c1.7.2 3 1.3 3.3 3"/></svg>',
     person: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="5.6" r="2.7"/><path d="M3.1 13.6c.5-2.5 2.4-4 4.9-4s4.4 1.5 4.9 4z"/></svg>',
     more: '<svg viewBox="0 0 20 20" fill="currentColor"><circle cx="4.5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15.5" cy="10" r="1.3"/></svg>',
+    folder: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M2.7 5.3h4.1l1.5 1.6h7v6.7H2.7V5.3z"/></svg>',
+    chevrons: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l4 4-4 4M8.5 4l4 4-4 4"/></svg>',
+    sound: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z" fill="currentColor"/><path d="M10.3 6a2.8 2.8 0 0 1 0 4M12.2 4.2a5.4 5.4 0 0 1 0 7.6"/></svg>',
+    muted: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z" fill="currentColor"/><path d="M10.6 6.2l3.6 3.6M14.2 6.2l-3.6 3.6"/></svg>',
+    pin: '<svg class="pin" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 2.8h5l-.6 4.4 2.3 2.4v1.2H4.8V9.6l2.3-2.4zM9 10.8v4.4"/></svg>',
+    mask: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h13M4.5 8.3l1.2-4.1a1 1 0 0 1 1.3-.7l1.4.5a2 2 0 0 0 1.2 0l1.4-.5a1 1 0 0 1 1.3.7l1.2 4.1"/><circle cx="5.7" cy="12.2" r="2.1"/><circle cx="12.3" cy="12.2" r="2.1"/><path d="M7.8 12c.8-.4 1.6-.4 2.4 0"/></svg>',
     winMin: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M1 5h8"/></svg>',
     winMax: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x="1.5" y="1.5" width="7" height="7"/></svg>',
     winRestore: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x="1.2" y="3" width="5.8" height="5.8"/><path d="M3.4 3V1.4h5.4v5.4H7.2"/></svg>',
@@ -326,13 +381,17 @@
     return ICONS.globe;
   }
   function tabHtml(tab, kind, group) {
-    const cls = [kind, tab.active ? 'active' : '', group ? 'in-group' : '',
-                 drag && drag.started && drag.id === String(tab.id) ? 'dragging' : ''].filter(Boolean).join(' ');
+    const dragging = drag && drag.started && drag.id === String(tab.id);
+    const cls = [kind, tab.active ? 'active' : '', group ? 'in-group' : '', tab.pinned ? 'pinned' : '',
+                 dragging ? 'dragging' : '', dragging && drag.out ? 'tearing' : ''].filter(Boolean).join(' ');
+    const sound = tab.muted ? ['muted', '음소거 해제 (Ctrl+M)', 0] : tab.audible ? ['sound', '탭 음소거 (Ctrl+M)', 1] : null;
     const style = group ? ` style="--gc:${groupColor(group.color)}"` : '';
     return `<div class="${cls}" data-tab="${tab.id}"${style} title="${esc(tab.title)}&#10;${esc(shownUrl(tab.url))}">` +
       `<span class="favicon">${tab.loading ? '<span class="spinner"></span>' : faviconHtml(tab)}</span>` +
       `<span class="tab-title">${esc(tab.title)}</span>` +
-      `<button class="tab-close" data-close="${tab.id}" title="탭 닫기" tabindex="-1">${ICONS.close}</button></div>`;
+      (sound ? `<button class="tab-sound" data-key="sound" data-mute="${sound[2]}" title="${sound[1]}" tabindex="-1">${ICONS[sound[0]]}</button>` : '') +
+      (tab.pinned && kind === 'vtab' ? ICONS.pin
+        : `<button class="tab-close" data-close="${tab.id}" title="탭 닫기" tabindex="-1">${ICONS.close}</button>`) + `</div>`;
   }
   // The error page stands in for the page that failed.
   function shownUrl(url) {
@@ -351,6 +410,7 @@
     if (d.tab) return 't' + d.tab;
     if (d.close) return 'c' + d.close;
     if (d.group) return 'g' + d.group;
+    if (d.fav) return 'f' + d.fav;
     return d.key || '';
   }
   function morphChildren(from, to) {
@@ -461,6 +521,9 @@
     patchHtml(list, parts.join(''));
   }
 
+  const PRIVATE = 'private' in document.documentElement.dataset;
+  const privateMark = PRIVATE ? `<span class="private-mark" title="이 창에서 본 것은 기록되지 않습니다">${ICONS.mask}시크릿</span>` : '';
+
   function windowControlsHtml() {
     return `<button class="win-btn" data-window="minimize" title="최소화">${ICONS.winMin}</button>` +
       `<button class="win-btn" data-window="maximize" id="winMaxBtn" title="최대화">${ICONS.winMax}</button>` +
@@ -475,6 +538,8 @@
       <div class="address-wrap">
         <button class="icon-btn" id="siteInfo" data-panel="pageinfo" title="사이트 정보">${ICONS.info}</button>
         <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="주소 및 검색창" placeholder="검색하거나 웹 주소를 입력하세요">
+        <button class="icon-btn" id="translateBtn" data-panel="translate" title="페이지 번역" hidden>${ICONS.translate}</button>
+        <button class="icon-btn" id="loginBtn" data-panel="logins" title="저장된 비밀번호" hidden>${ICONS.key}</button>
         <button class="icon-btn" id="addressStar" title="즐겨찾기에 추가 (Ctrl+D)">${ICONS.star}</button>
       </div>
       <div class="agent" id="agent" hidden>
@@ -510,15 +575,17 @@
           <div class="tabs" id="tabs"></div>
           <button class="icon-btn small" id="newTabBtn" title="새 탭 (Ctrl+T)">${ICONS.plus}</button>
           <div class="titlebar-spacer"></div>
+          ${privateMark}
           <div class="window-controls">${windowControlsHtml()}</div>
         </div>
         <div class="toolbar">${toolbarHtml(false)}</div>
+        <div class="favbar" id="favbar" hidden></div>
         ${findBarHtml()}
       </div>`;
   }
 
   function buildToolbar() {
-    app.innerHTML = `<div class="top-chrome"><div class="toolbar drag" id="toolbar">${toolbarHtml(true)}</div>${findBarHtml()}</div>`;
+    app.innerHTML = `<div class="top-chrome"><div class="toolbar drag" id="toolbar">${toolbarHtml(true)}</div><div class="favbar" id="favbar" hidden></div>${findBarHtml()}</div>`;
   }
 
   function buildSidebar() {
@@ -527,6 +594,7 @@
         <div class="sidebar-header drag">
           <button class="icon-btn small" id="horizontalToggle" title="가로 탭으로 전환">${ICONS.sidebar}</button>
           <span class="sidebar-title">탭</span>
+          ${privateMark}
         </div>
         <div class="sidebar-list" id="sidebarList"></div>
       </div>`;
@@ -578,10 +646,24 @@
     }
     const star = document.getElementById('addressStar');
     star.classList.toggle('active', !!s.bookmarked);
-    star.title = (s.bookmarked ? '즐겨찾기에서 제거' : '즐겨찾기에 추가') + ' (Ctrl+D)';
+    star.title = (s.bookmarked ? '즐겨찾기 편집' : '즐겨찾기에 추가') + ' (Ctrl+D)';
     for (const el of document.querySelectorAll('[data-panel]')) {
-      el.classList.toggle('open', s.overlay === el.dataset.panel);
+      el.classList.toggle('open', s.overlay === el.dataset.panel && (el.dataset.folder || '') === (s.overlayFolder || ''));
     }
+    syncFavorites(s);
+
+    const page = s.page || {};
+    const key = document.getElementById('loginBtn');
+    const saving = !!page.madeLogin;
+    key.dataset.panel = saving ? 'savelogin' : 'logins';
+    // While the vault is locked nobody can tell whether there is something in it.
+    key.hidden = !saving && !(page.loginOrigin && (page.users.length || s.vault.state === 'locked'));
+    key.classList.toggle('active', saving || (page.users || []).length > 0);
+    key.title = saving ? '비밀번호 저장' : s.vault.state === 'locked' ? '비밀번호 금고 열기 (Ctrl+Shift+L)' : '저장된 비밀번호 채우기 (Ctrl+Shift+L)';
+    const translate = document.getElementById('translateBtn');
+    translate.hidden = !page.translated && (!page.language || page.language === (s.settings.translateTo || 'ko'));
+    translate.classList.toggle('active', !!page.translated);
+    translate.title = page.translated ? '번역한 페이지입니다. 원문 보기' : '페이지 번역';
 
     const agent = (s.agents || []).find((a) => a.tabIds.includes(s.activeId));
     const agentBox = document.getElementById('agent');
@@ -620,6 +702,94 @@
     document.getElementById('findCount').textContent =
       !searching || !find.text ? '' : find.count ? `${Math.max(1, find.ordinal)}/${find.count}` : find.done ? '결과 없음' : '';
   }
+
+  // ---------- favorites bar ----------
+  let favorites = [];
+  let favRevision = 0;
+  let favDrag = null;  // {id, startX, before, into}
+  async function syncFavorites(s) {
+    const bar = document.getElementById('favbar');
+    bar.hidden = !(s.settings && s.settings.favoritesBar);
+    if (bar.hidden || s.favoritesRevision === favRevision) return;
+    favRevision = s.favoritesRevision;
+    const reply = await act('favorites');
+    if (!reply) { favRevision = 0; return; }
+    favorites = reply.favorites;
+    renderFavbar();
+  }
+  function renderFavbar() {
+    const bar = document.getElementById('favbar');
+    const items = favorites.filter((f) => !f.parent);
+    patchHtml(bar, !items.length
+      ? `<span class="fav-empty">즐겨찾기가 여기에 표시됩니다. <button class="link" data-import>다른 브라우저에서 가져오기</button></span>`
+      : items.map((f) =>
+          `<button class="fav-item" data-fav="${f.id}"${f.folder ? ` data-panel="favfolder" data-folder="${f.id}"` : ''} title="${esc(f.title)}${f.url ? '&#10;' + esc(f.url) : ''}">` +
+          `<span class="favicon">${f.folder ? ICONS.folder : faviconHtml(f)}</span><span>${esc(f.title)}</span></button>`).join('') +
+        `<button class="icon-btn small fav-more" data-key="more" data-panel="favfolder" data-folder="0" title="더 보기">${ICONS.chevrons}</button>`);
+    fitFavbar();
+  }
+  // What does not fit goes into the menu at the end.
+  function fitFavbar() {
+    const bar = document.getElementById('favbar');
+    const more = bar && bar.querySelector('.fav-more');
+    if (!more) return;
+    const items = [...bar.querySelectorAll('.fav-item')];
+    for (const el of items) el.hidden = false;
+    more.hidden = true;
+    const right = bar.clientWidth - 8;
+    if (items[items.length - 1].getBoundingClientRect().right <= right) return;
+    more.hidden = false;
+    let first = items.findIndex((el) => el.getBoundingClientRect().right > right - 32);
+    if (first < 0) first = items.length - 1;
+    more.dataset.from = first;
+    items.forEach((el, i) => { el.hidden = i >= first; });
+  }
+  window.addEventListener('resize', fitFavbar);
+
+  function moveFavDrag(ev) {
+    if (!(ev.buttons & 1)) { endFavDrag(false); return; }
+    if (!favDrag.started) {
+      if (Math.abs(ev.clientX - favDrag.startX) < 6) return;
+      favDrag.started = true;
+    }
+    const bar = document.getElementById('favbar');
+    const items = [...bar.querySelectorAll('.fav-item:not([hidden])')];
+    const box = bar.getBoundingClientRect();
+    favDrag.into = 0;
+    favDrag.before = 0;
+    let line = null;
+    const inside = ev.clientY > box.top - 20 && ev.clientY < box.bottom + 20;
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      const at = (ev.clientX - r.left) / r.width;
+      const self = el.dataset.fav === favDrag.id;
+      if (!self && el.dataset.folder && at > .25 && at < .75) { favDrag.into = el.dataset.fav; break; }
+      if (at < .5) { favDrag.before = el.dataset.fav; line = r.left - 2; break; }
+      line = r.right;
+    }
+    favDrag.valid = inside;
+    for (const el of items) {
+      el.classList.toggle('moving', el.dataset.fav === favDrag.id);
+      el.classList.toggle('into', inside && el.dataset.fav === favDrag.into);
+    }
+    let mark = bar.querySelector('.fav-drop');
+    if (!inside || favDrag.into || line === null) { if (mark) mark.remove(); return; }
+    if (!mark) { mark = document.createElement('i'); mark.className = 'fav-drop'; bar.append(mark); }
+    mark.style.left = `${line - box.left}px`;
+  }
+  function endFavDrag(drop) {
+    const d = favDrag;
+    favDrag = null;
+    if (!d || !d.started) return;
+    const bar = document.getElementById('favbar');
+    for (const el of bar.querySelectorAll('.moving, .into')) el.classList.remove('moving', 'into');
+    const mark = bar.querySelector('.fav-drop');
+    if (mark) mark.remove();
+    favDropped = true;  // the click that follows is part of the drag
+    setTimeout(() => { favDropped = false; }, 50);
+    if (drop && d.valid && d.before !== d.id) act('moveFavorite', { id: d.id, parent: d.into || 0, before: d.into ? 0 : d.before });
+  }
+  let favDropped = false;
 
   function render(s) {
     if (!s || !s.ok) return;
@@ -710,13 +880,18 @@
     document.addEventListener('mousedown', (ev) => {
       const input = ev.target.closest('input');
       const panel = ev.target.closest('[data-panel]');
-      if (state && state.overlay && !panel) act('closeOverlay', input ? { keepFocus: '1' } : {});
+      const suggesting = state && state.overlay === 'suggest';
+      if (state && state.overlay && !panel && !(suggesting && input && input.id === 'address')) {
+        act('closeOverlay', input || suggesting ? { keepFocus: '1' } : {});
+      }
       if (input) { act('chromeFocus'); return; }
       // Buttons act without taking focus from the page or the address bar.
       ev.preventDefault();
+      const fav = ev.button === 0 && ev.target.closest('[data-fav]');
+      if (fav) { favDrag = { id: fav.dataset.fav, startX: ev.clientX }; return; }
 
       const tabEl = ev.target.closest('[data-tab]');
-      if (ev.button !== 0 || !tabEl || ev.target.closest('.tab-close')) return;
+      if (ev.button !== 0 || !tabEl || ev.target.closest('.tab-close, .tab-sound')) return;
       // Like Edge, a tab switches on press.
       if (!state || String(state.activeId) !== tabEl.dataset.tab) act('activate', { id: tabEl.dataset.tab });
       const r = tabEl.getBoundingClientRect();
@@ -724,6 +899,7 @@
                offsetX: ev.clientX - r.left, offsetY: ev.clientY - r.top, started: false, sent: -1 };
     });
     window.addEventListener('mousemove', (ev) => {
+      if (favDrag) moveFavDrag(ev);
       if (!drag) return;
       if (!(ev.buttons & 1)) { endDrag(); return; }
       drag.x = ev.clientX;
@@ -733,11 +909,24 @@
         drag.started = true;
         if (state) render(state);
       }
+      // Pulled well away from the strip, the tab gets a window of its own.
+      const out = !!state && state.tabs.length > 1 &&
+        (PART === 'sidebar' ? drag.x > SIDEBAR_W + 60 || drag.x < -60 : drag.y > 40 + 60 || drag.y < -60);
+      if (out !== !!drag.out) {
+        drag.out = out;
+        if (state) render(state);
+      }
       followPointer();
-      moveDragged();
+      if (!out) moveDragged();
     });
-    function endDrag() {
+    function endDrag(ev) {
       if (!drag) return;
+      if (ev && drag.out) {
+        const { id, offsetX, offsetY } = drag;
+        drag = null;
+        act('tabToWindow', { id, x: Math.round(ev.screenX - offsetX - 40), y: Math.round(ev.screenY - offsetY - 6) });
+        return;
+      }
       const el = document.querySelector(`[data-tab="${drag.id}"]`);
       drag = null;
       if (el && el.style.transform) {
@@ -747,7 +936,8 @@
       if (state) render(state);
     }
     window.addEventListener('mouseup', (ev) => {
-      endDrag();
+      endDrag(ev);
+      endFavDrag(true);
       // Clicking the chrome hands keyboard focus to it; give it back.
       if (!ev.target.closest || !ev.target.closest('input, [data-panel]')) act('restoreFocus');
     });
@@ -756,11 +946,17 @@
       const hit = (selector) => ev.target.closest(selector);
       let el;
       if ((el = hit('[data-close]'))) act('close', { id: el.dataset.close });
+      else if ((el = hit('[data-mute]'))) act('muteTab', { id: el.closest('[data-tab]').dataset.tab, muted: el.dataset.mute });
+      else if (favDropped && hit('#favbar')) return;
+      else if ((el = hit('[data-fav]')) && (!el.dataset.folder || ev.ctrlKey || ev.metaKey)) {
+        act('openFavorite', { id: el.dataset.fav, where: ev.ctrlKey || ev.metaKey ? 'tab' : ev.shiftKey ? 'window' : '' });
+      } else if (hit('[data-import]')) act('openSettings', { section: 'import' });
       else if ((el = hit('[data-panel]'))) {
         const r = el.getBoundingClientRect();
         act('openOverlay', { type: el.dataset.panel, toggle: '1',
+          ...(el.dataset.folder ? { folder: el.dataset.folder, from: el.dataset.from || '0' } : {}),
           x: Math.round(r.left + (PART === 'toolbar' ? SIDEBAR_W : 0)), y: Math.round(r.bottom + 6) });
-      } else if (hit('#addressStar')) act('toggleFavorite');
+      } else if (hit('#addressStar')) act('editFavorite');
       else if ((el = hit('#agentButton'))) {
         // The second click of a double click would give it right back.
         if (ev.detail < 2) act('agentControl', { id: el.dataset.agent, user: el.dataset.user });
@@ -778,8 +974,10 @@
       else if (hit('#findClose')) act('findClose');
     });
 
-    // Middle click closes a tab.
+    // Middle click closes a tab, and opens a favorite in a new one.
     document.addEventListener('auxclick', (ev) => {
+      const fav = ev.button === 1 && ev.target.closest('[data-fav]');
+      if (fav) act('openFavorite', { id: fav.dataset.fav, where: 'tab' });
       const tab = ev.button === 1 && ev.target.closest('[data-tab]');
       if (tab) act('close', { id: tab.dataset.tab });
     });
@@ -799,6 +997,8 @@
       ev.preventDefault();
       const tab = ev.target.closest('[data-tab]');
       const group = ev.target.closest('[data-group]');
+      const fav = ev.target.closest('[data-fav]');
+      if (ev.target.closest('#favbar')) openMenu('favmenu', { id: fav ? fav.dataset.fav : 0 }, ev.clientX, ev.clientY);
       if (tab) openMenu('tab', { tabId: tab.dataset.tab }, ev.clientX, ev.clientY);
       else if (group) openMenu('group', { groupId: group.dataset.group }, ev.clientX, ev.clientY);
     });
@@ -821,9 +1021,58 @@
     });
   }
 
+  // ---------- what the address bar offers ----------
+  // {text: as typed, items, index: the line chosen, completed, url}
+  let offer = null;
+  let offerAsked = 0;
+  async function askOffer(address, ev) {
+    const text = address.value;
+    const asked = ++offerAsked;
+    if (!text.trim()) { dropOffer(); return; }
+    // Only go on with what was typed when typing, not when deleting.
+    const typing = !ev.isComposing && (ev.inputType || '').startsWith('insert');
+    const box = address.closest('.address-wrap').getBoundingClientRect();
+    const reply = await act('suggest', { text, x: Math.round(box.left + (PART === 'toolbar' ? SIDEBAR_W : 0)),
+                                         y: Math.round(box.bottom + 4), w: Math.round(box.width) });
+    if (asked !== offerAsked || !reply) return;  // typed on since then
+    if (!reply.items) { offer = null; return; }
+    offer = { text, items: reply.items, index: 0, completed: null, url: null };
+    if (typing && reply.rest !== undefined && address.value === text &&
+        address.selectionStart === text.length && address.selectionEnd === text.length) {
+      offer.completed = text + reply.rest;
+      offer.url = reply.restUrl;
+      if (reply.rest) {
+        address.value = offer.completed;
+        address.setSelectionRange(text.length, address.value.length);
+      }
+    }
+  }
+  function dropOffer() {
+    ++offerAsked;
+    const had = offer;
+    offer = null;
+    if (had || (state && state.overlay === 'suggest')) act('closeOverlay', { keepFocus: '1' });
+  }
+  function choose(address, step) {
+    const n = offer.items.length;
+    offer.index = (offer.index + step + n) % n;
+    const item = offer.items[offer.index];
+    address.value = offer.index === 0 ? offer.completed || offer.text
+      : item.kind === 'search' ? item.title : item.shown;
+    address.setSelectionRange(address.value.length, address.value.length);
+    addressDirty = true;
+    act('suggestSelect', { index: offer.index });
+  }
+
   function bindAddress(address) {
-    address.addEventListener('input', () => { addressDirty = true; addressTypedAt = performance.now(); });
+    address.addEventListener('input', (ev) => {
+      addressDirty = true;
+      addressTypedAt = performance.now();
+      askOffer(address, ev);
+    });
     address.addEventListener('blur', () => {
+      offer = null;
+      ++offerAsked;
       // Not only a click elsewhere ends up here: opening a tab makes the whole
       // page lose focus for a moment.
       if (!addressDirty) address.value = displayUrl(state);
@@ -838,13 +1087,30 @@
       if (ev.isComposing) return;
       if (ev.key === 'Enter') {
         ev.preventDefault();
-        const url = address.value.trim();
+        const item = offer && offer.index > 0 ? offer.items[offer.index] : null;
+        const text = address.value.trim();
+        const url = item ? item.url : offer && offer.url && address.value === offer.completed ? offer.url : text;
+        offer = null;
+        ++offerAsked;
         addressTypedAt = 0;
         addressDirty = false;
-        if (url) act('navigate', { url });
+        if (item && item.kind === 'tab') {
+          // An empty tab opened only to find another one is done with.
+          const current = state.tabs.find((t) => t.active);
+          act('activate', { id: item.tabId }).then(() => {
+            if (current && state.tabs.length > 1 && current.url === NEWTAB_URL) act('close', { id: current.id });
+          });
+        } else if (url) act('navigate', { url, newTab: ev.altKey ? '1' : '0' });
+      } else if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && offer) {
+        ev.preventDefault();
+        choose(address, ev.key === 'ArrowDown' ? 1 : -1);
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
-        if (addressDirty) {
+        const chosen = offer && offer.index > 0 && offer.text;
+        dropOffer();
+        if (chosen) {
+          address.value = chosen;  // back to what was typed
+        } else if (addressDirty) {
           addressDirty = false;
           address.value = displayUrl(state);
           address.select();
@@ -880,7 +1146,9 @@
     if (find.value) act('find', { text: find.value });
   };
   window.thbCloseFind = () => { document.getElementById('findbar').hidden = true; };
-  window.thbCopy = (text) => {
+  window.thbCopy = async (text) => {
+    // Unlike selecting it, this leaves the selection clipboard of X11 alone.
+    if (await navigator.clipboard.writeText(text).then(() => true, () => false)) return;
     const area = document.createElement('textarea');
     const focused = document.activeElement;
     area.value = text;
@@ -890,8 +1158,18 @@
     area.remove();
     if (focused) focused.focus();
   };
+  // Takes a password off the clipboard. What was copied since then stays.
+  window.thbForgetCopy = async (text) => {
+    if (await navigator.clipboard.readText() === text) await navigator.clipboard.writeText('');
+  };
 
   init();
+  // Only the page can tell what "like the system" means. The surfaces around it
+  // that the browser draws itself have to match.
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const reportTheme = () => act('theme', { dark: dark.matches ? '1' : '0' });
+  dark.addEventListener('change', reportTheme);
+  reportTheme();
   (async function loop() {
     await refreshOnce();
     setTimeout(loop, 2000);  // the browser pushes changes; this is a safety net

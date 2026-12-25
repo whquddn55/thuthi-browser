@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>thuthi-browser menu</title>
+<script>if (new URLSearchParams(location.search).has('private')) document.documentElement.dataset.private = '';</script>
 <link rel="stylesheet" href="tokens.css">
 <style>
   html, body { margin: 0; overflow: hidden; background: transparent; font-size: var(--f2); user-select: none; -webkit-user-select: none; }
@@ -66,7 +67,7 @@
   }
   .btn:hover { background: var(--surface); border-color: var(--muted); }
   .btn:active { background: var(--line); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .btn.primary:hover, .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); }
   .btn.primary:focus-visible { outline-color: var(--text); }
   .btn:disabled { opacity: .45; }
@@ -77,7 +78,7 @@
     padding: 0 var(--s2); user-select: text; -webkit-user-select: text;
   }
   .input:focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
-  .empty { padding: var(--s5); text-align: center; color: var(--muted); line-height: 1.6; }
+  .empty { padding: var(--s5); text-align: center; color: var(--muted); line-height: 1.6; word-break: keep-all; }
   .content { padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); line-height: 1.5; }
   .content .k { color: var(--muted); font-size: var(--f1); }
   .content .v { word-break: break-all; user-select: text; -webkit-user-select: text; }
@@ -90,6 +91,28 @@
   .swatch { width: var(--h1); height: var(--h1); border-radius: 50%; background: var(--c); }
   .swatch:hover { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line-strong); }
   .swatch.selected { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+  .item.nested { padding-left: calc(var(--s2) + var(--depth, 0) * 18px); }
+  .row.nested { padding-left: calc(var(--s2) + var(--depth, 0) * 18px); }
+  .turn { transition: transform var(--fast); }
+  .turn.closed { transform: rotate(-90deg); }
+  .field.wide { grid-template-columns: 1fr 128px; }
+  .field.indent { margin-left: 24px; }
+  .section { margin-top: var(--s1); padding-top: var(--s3); border-top: 1px solid var(--line); }
+  .content.scroll { overflow-y: auto; min-height: 0; }
+  .check { display: flex; gap: var(--s2); align-items: flex-start; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 1px 0 0; flex: none; }
+  .check span { display: block; }
+  .note.bad { color: var(--danger); }
+  .field { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: var(--s2); }
+  .field label { color: var(--muted); }
+  select.input { padding: 0 var(--s1); }
+  .grow { flex: 1 1 auto; }
+
+  /* address bar offers */
+  .panel.still { animation: none; }
+  .offer { gap: var(--s3); min-height: 36px; }
+  .offer .name { flex: 0 1 auto; min-width: 40px; font-size: var(--f3); }
+  .offer .at { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--accent); }
   .toast { padding: var(--s2) var(--s3); text-align: center; }
 </style>
 </head>
@@ -125,13 +148,24 @@
     trash: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.2h5.8l.6-8.2M6.7 6.7v3.6M9.3 6.7v3.6"/></svg>',
     check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>',
     folder: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M2.7 5.3h4.1l1.5 1.6h7v6.7H2.7V5.3z"/></svg>',
+    window: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="3.6" width="12.4" height="10.8" rx="2"/><path d="M2.8 6.8h12.4"/></svg>',
+    mask: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h13M4.5 8.3l1.2-4.1a1 1 0 0 1 1.3-.7l1.4.5a2 2 0 0 0 1.2 0l1.4-.5a1 1 0 0 1 1.3.7l1.2 4.1"/><circle cx="5.7" cy="12.2" r="2.1"/><circle cx="12.3" cy="12.2" r="2.1"/><path d="M7.8 12c.8-.4 1.6-.4 2.4 0"/></svg>',
+    sound: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z"/><path d="M10.3 6a2.8 2.8 0 0 1 0 4M12.2 4.2a5.4 5.4 0 0 1 0 7.6"/></svg>',
+    muted: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z"/><path d="M10.6 6.2l3.6 3.6M14.2 6.2l-3.6 3.6"/></svg>',
+    pin: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 2.8h5l-.6 4.4 2.3 2.4v1.2H4.8V9.6l2.3-2.4zM9 10.8v4.4"/></svg>',
     group: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="4" width="12.4" height="10" rx="2"/><path d="M2.8 7.2h12.4M6.5 4v10"/></svg>',
     copy: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="6" y="6" width="8.5" height="8.5" rx="1.5"/><path d="M4 11.5H3.5A1.5 1.5 0 0 1 2 10V4.2A1.2 1.2 0 0 1 3.2 3H9a1.5 1.5 0 0 1 1.5 1.5V5"/></svg>',
+    globe: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.25"><circle cx="9" cy="9" r="6.4"/><path d="M2.8 9h12.4M9 2.6c2 1.8 2.9 4 2.9 6.4S11 13.6 9 15.4C7 13.6 6.1 11.4 6.1 9S7 4.4 9 2.6z"/></svg>',
+    pencil: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l.6-2.8 7-7a1.2 1.2 0 0 1 1.7 0l.5.5a1.2 1.2 0 0 1 0 1.7l-7 7z"/></svg>',
+    back: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>',
     chevronUp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>',
     chevronDown: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
     search: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7.8" cy="7.8" r="4.6"/><path d="M11.3 11.3L15 15"/></svg>',
     code: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5L2.5 9 6 13M12 5l3.5 4L12 13"/></svg>',
     print: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V3h8v3.5"/><rect x="3" y="6.5" width="12" height="6" rx="1.5"/><path d="M5.5 10.5h7V15h-7z"/><circle cx="12.6" cy="8.8" r=".6" fill="currentColor" stroke="none"/></svg>',
+    key: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="11.8" r="3"/><path d="M8.2 9.7L14.5 3.4M12 6l2.2 2.2"/></svg>',
+    lock: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="3.8" y="8" width="10.4" height="6.8" rx="1.6"/><path d="M6 8V5.8a3 3 0 0 1 6 0V8"/></svg>',
+    translate: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h7M6 2.8v1.7M8 4.5c-.5 2.6-2.4 4.7-5 5.8M4 6.8c.8 1.5 2.2 2.7 4 3.4M8.8 15L12 7.5 15.2 15M9.8 12.7h4.4"/></svg>',
     info: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="9" cy="9" r="6.5"/><path d="M9 8.2v4" stroke-linecap="round"/><circle cx="9" cy="5.7" r=".8" fill="currentColor" stroke="none"/></svg>'
   };
 
@@ -142,16 +176,31 @@
   const failedFavicons = new Set();
   let lastReportedHeight = 0;
 
-  async function act(op, extra) {
+  // |secret| goes into the body, which unlike the address is not kept anywhere.
+  async function act(op, extra, secret) {
     const q = new URLSearchParams({ op, ...(extra || {}) });
     try {
-      const res = await fetch('/api/action?' + q.toString(), { cache: 'no-store' });
+      const res = await fetch('/api/action?' + q.toString(), { cache: 'no-store',
+        ...(secret ? { method: 'POST', body: JSON.stringify(secret) } : {}) });
       if (!res.ok) return null;
       const reply = await res.json();
       if (reply && reply.ok === false) console.warn('action failed', reply.error);
       return reply;
     } catch { return null; }
   }
+  // For what takes longer than a request may: waits for the outcome.
+  async function perform(op, extra, secret) {
+    const started = await act(op, extra, secret);
+    if (!started || !started.operation) return { success: false, message: started && started.error };
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 80));
+      const result = await act('result', { id: started.operation });
+      if (!result || !result.ok) return { success: false };
+      if (result.done) return result;
+    }
+  }
+  // Work takes a while, and by its end something else may be open.
+  const closePanel = (type) => { if (TYPE === type) act('closeOverlay', { panel: type }); };
   // Close first: the menu is gone the moment it is used.
   async function run(op, extra) {
     await act('closeOverlay');
@@ -163,7 +212,7 @@
       return `<img src="${esc(item.favicon)}" data-fav="${esc(item.favicon)}" alt="">`;
     }
     if ((item.url || '').startsWith('thb://chrome/')) return I.info;
-    return I.star;
+    return I.globe;
   }
   function timeAgo(ms) {
     const d = new Date(ms);
@@ -184,6 +233,8 @@
     const zoom = s.zoomPercent || 100;
     return `<div class="menu">
       ${itemHtml('newTab', I.plus, '새 탭', 'Ctrl+T')}
+      ${itemHtml('newWindow', I.window, '새 창', 'Ctrl+N')}
+      ${itemHtml('newWindow', I.mask, '새 시크릿 창', 'Ctrl+Shift+N', 'data-private="1"')}
       <div class="zoom-row">
         <span class="ico">${I.zoom}</span><span class="label">확대/축소</span>
         <span class="zoom-ctrl">
@@ -200,12 +251,15 @@
       ${itemHtml('openOverlay', I.puzzle, '확장 프로그램', '', 'data-sub="extensions"')}
       <div class="divider"></div>
       ${itemHtml('openFind', I.search, '페이지에서 찾기', 'Ctrl+F')}
+      ${itemHtml('openOverlay', I.translate, '페이지 번역', '', 'data-sub="translate"')}
       ${itemHtml('openOverlay', I.print, '인쇄', 'Ctrl+P', 'data-sub="print"')}
       ${itemHtml('devTools', I.code, '개발자 도구', 'F12')}
       ${itemHtml('toggleFullscreen', I.fullscreen, s.window && s.window.fullscreen ? '전체 화면 종료' : '전체 화면', 'F11')}
       <div class="divider"></div>
+      ${itemHtml('openSettings', I.key, '비밀번호', '', 'data-section="passwords"')}
       ${itemHtml('openSettings', I.gear, '설정')}
-      ${itemHtml('windowClose', I.power, '브라우저 닫기', 'Ctrl+Shift+W', '', 'danger')}
+      ${s.windows > 1 ? itemHtml('windowClose', I.close, '창 닫기', 'Ctrl+Shift+W') : ''}
+      ${itemHtml('quit', I.power, '브라우저 닫기', s.windows > 1 ? '' : 'Ctrl+Shift+W', '', 'danger')}
     </div>`;
   }
 
@@ -228,6 +282,9 @@
       ${itemHtml('newTab', I.plus, '새 탭', 'Ctrl+T')}
       ${itemHtml('reload', I.reload, '새로 고침', 'Ctrl+R', `data-id="${tab.id}"`)}
       ${itemHtml('newTab', I.copy, '탭 복제', '', `data-url="${esc(tab.url)}"`)}
+      ${itemHtml('pinTab', I.pin, tab.pinned ? '탭 고정 해제' : '탭 고정', '', `data-id="${tab.id}" data-pinned="${tab.pinned ? '0' : '1'}"`)}
+      ${itemHtml('muteTab', tab.muted ? I.sound : I.muted, tab.muted ? '탭 음소거 해제' : '탭 음소거', 'Ctrl+M', `data-id="${tab.id}" data-muted="${tab.muted ? '0' : '1'}"`)}
+      ${s.tabs.length > 1 ? itemHtml('tabToWindow', I.window, '새 창으로 옮기기', '', `data-id="${tab.id}"`) : ''}
       ${itemHtml('close', I.close, '탭 닫기', 'Ctrl+W', `data-id="${tab.id}"`)}
       <div class="divider"></div>${agentItems(s, [tab])}`;
     if (group) {
@@ -268,37 +325,133 @@
       `<button class="icon-btn" data-op="closeOverlay" title="닫기">${I.close}</button></div>`;
   }
 
+  // Favorites, kept across openings: which folders are unfolded.
+  const unfolded = new Set();
+  const inFolder = (s, id) => (s.favorites || []).filter(f => (f.parent || 0) === Number(id));
   function renderFavorites(s) {
     const favs = s.favorites || [];
-    let body = '';
-    if (!favs.length) {
-      body = `<div class="empty">즐겨찾기가 없습니다.<br>주소 표시줄의 ★나 Ctrl+D로 추가하세요.</div>`;
-    } else {
-      body = `<div class="list">` + favs.map(f => `<div class="row clickable" data-op="navigate" data-url="${esc(f.url)}">
+    const rows = (parent, depth) => inFolder(s, parent).map(f => {
+      const tools = `<button class="icon-btn" data-op="editFavoriteItem" data-id="${f.id}" title="편집">${I.pencil}</button>` +
+        `<button class="icon-btn" data-op="removeFavorite" data-id="${f.id}" title="삭제">${I.trash}</button>`;
+      if (f.folder) {
+        const open = unfolded.has(f.id);
+        return `<div class="row clickable nested" style="--depth:${depth};min-height:36px" data-op="unfold" data-id="${f.id}">
+          <span class="fav">${I.folder}</span><span class="body"><span class="name">${esc(f.title)}</span></span>
+          ${tools}<span class="ico turn ${open ? '' : 'closed'}">${I.chevronDown}</span></div>` + (open ? rows(f.id, depth + 1) : '');
+      }
+      return `<div class="row clickable nested" style="--depth:${depth}" data-op="openFavorite" data-id="${f.id}">
           <span class="fav">${favIcon(f)}</span>
-          <span class="body"><span class="name">${esc(f.title)}</span><span class="url">${esc(f.url)}</span></span>
-          <button class="icon-btn" data-op="removeFavorite" data-url="${esc(f.url)}" title="삭제">${I.trash}</button>
-        </div>`).join('') + `</div>`;
-    }
-    return panelHeader('즐겨찾기', `${favs.length}개`) + body +
-      `<div class="footer"><button class="btn primary" data-op="toggleFavorite">${I.star}<span>${s.bookmarked ? '현재 페이지 제거' : '현재 페이지 추가'}</span></button></div>`;
+          <span class="body"><span class="name">${esc(f.title)}</span><span class="url">${esc(f.url)}</span></span>${tools}</div>`;
+    }).join('');
+    const body = favs.length ? `<div class="list">${rows(0, 0)}</div>`
+      : `<div class="empty">즐겨찾기가 없습니다.<br>주소 표시줄의 ★나 Ctrl+D로 추가하세요.</div>`;
+    return panelHeader('즐겨찾기', `${favs.filter(f => !f.folder).length}개`) + body +
+      `<div class="footer"><button class="btn primary" data-op="editFavorite">${I.star}<span>${s.bookmarked ? '현재 페이지 편집' : '현재 페이지 추가'}</span></button>
+        <button class="btn" data-op="newFolder">${I.folder}<span>새 폴더</span></button><span class="grow"></span>
+        <button class="btn" data-op="openSettings" data-section="import">가져오기</button></div>`;
   }
 
-  function renderHistory(s) {
-    const hist = s.history || [];
-    let body = '';
-    if (!hist.length) {
-      body = `<div class="empty">방문 기록이 없습니다.</div>`;
-    } else {
-      body = `<div class="list">` + hist.slice(0, 120).map(h => `<div class="row clickable" data-op="navigate" data-url="${esc(h.url)}">
+  // What is in a folder of the favorites bar, or did not fit on the bar.
+  let FOLDER = 0;
+  let FOLDER_FROM = 0;
+  let FOLDER_TOP = 0;
+  function renderFavFolder(s) {
+    const items = inFolder(s, FOLDER).slice(FOLDER === FOLDER_TOP ? FOLDER_FROM : 0);
+    const self = (s.favorites || []).find(f => f.id === FOLDER);
+    const up = FOLDER !== FOLDER_TOP && self
+      ? itemHtml('enterFolder', I.back, self.title, '', `data-id="${self.parent || 0}"`) + '<div class="divider"></div>' : '';
+    const lines = items.map(f => f.folder
+      ? `<button class="item" data-op="enterFolder" data-id="${f.id}"><span class="ico">${I.folder}</span><span class="label">${esc(f.title)}</span><span class="ico turn closed">${I.chevronDown}</span></button>`
+      : `<button class="item" data-op="openFavorite" data-id="${f.id}" title="${esc(f.url)}"><span class="fav">${favIcon(f)}</span><span class="label">${esc(f.title)}</span></button>`).join('');
+    return `<div class="menu">${up}${lines || '<div class="empty">비어 있습니다.</div>'}</div>`;
+  }
+
+  let FAV_ID = 0;
+  let FAV_ADDED = false;
+  function renderFavMenu(s) {
+    const f = (s.favorites || []).find(f => f.id === FAV_ID);
+    const at = `data-id="${FAV_ID}"`;
+    const many = f && f.folder;
+    return `<div class="menu">` + (f ? `
+      ${itemHtml('openFavorite', I.plus, many ? '모두 새 탭에서 열기' : '새 탭에서 열기', '', `${at} data-where="tab"`)}
+      ${itemHtml('openFavorite', I.window, many ? '모두 새 창에서 열기' : '새 창에서 열기', '', `${at} data-where="window"`)}
+      ${s.private ? '' : itemHtml('openFavorite', I.mask, many ? '모두 시크릿 창에서 열기' : '시크릿 창에서 열기', '', `${at} data-where="private"`)}
+      <div class="divider"></div>
+      ${itemHtml('editFavoriteItem', I.pencil, many ? '이름 바꾸기' : '편집', '', at)}
+      ${itemHtml('removeFavoriteItem', I.trash, '삭제', '', at, 'danger')}
+      <div class="divider"></div>` : itemHtml('editFavorite', I.star, s.bookmarked ? '현재 페이지 편집' : '현재 페이지 추가', 'Ctrl+D')) + `
+      ${itemHtml('newFolder', I.folder, '새 폴더')}
+      ${itemHtml('openOverlay', I.star, '모든 즐겨찾기', 'Ctrl+Shift+O', 'data-sub="favorites"')}
+      ${itemHtml('favoritesBar', I.close, '즐겨찾기 막대 숨기기', 'Ctrl+Shift+B')}
+    </div>`;
+  }
+
+  function renderFavEdit(s) {
+    const all = s.favorites || [];
+    const f = all.find(f => f.id === FAV_ID);
+    if (!f) return panelHeader('즐겨찾기') + `<div class="empty">삭제된 즐겨찾기입니다.</div>`;
+    const options = [];
+    const add = (parent, depth) => {
+      for (const o of inFolder(s, parent)) {
+        if (!o.folder || o.id === f.id) continue;
+        options.push(`<option value="${o.id}" ${o.id === (f.parent || 0) ? 'selected' : ''}>${'\u2003'.repeat(depth)}${esc(o.title)}</option>`);
+        add(o.id, depth + 1);
+      }
+    };
+    add(0, 1);
+    return panelHeader(FAV_ADDED ? (f.folder ? '새 폴더를 만들었습니다' : '즐겨찾기에 추가했습니다') : f.folder ? '폴더 편집' : '즐겨찾기 편집') +
+      `<div class="content">
+        <div class="field"><label for="favTitle">이름</label><input class="input" id="favTitle" value="${esc(f.title)}" spellcheck="false"></div>
+        ${f.folder || FAV_ADDED ? '' : `<div class="field"><label for="favUrl">주소</label><input class="input" id="favUrl" value="${esc(f.url)}" spellcheck="false"></div>`}
+        <div class="field"><label for="favParent">폴더</label><select class="input" id="favParent"><option value="0">즐겨찾기 막대</option>${options.join('')}</select></div>
+        <div class="actions">
+          <button class="btn" data-op="removeFavoriteItem" data-id="${f.id}">제거</button>
+          <button class="btn primary" data-op="saveFavorite" data-id="${f.id}">완료</button>
+        </div>
+      </div>`;
+  }
+
+  // ---------- what the address bar offers ----------
+  let OFFERS = [];
+  let OFFER_AT = 0;
+  function renderSuggest(s) {
+    const engine = { bing: 'Bing', google: 'Google', naver: '네이버' }[s.settings.searchEngine] || '검색';
+    const icon = { search: I.search, history: I.clock, favorite: I.star, tab: I.window, url: I.globe };
+    return `<div class="menu">` + OFFERS.map((o, i) => {
+      const image = o.kind !== 'search' && o.favicon ? `<span class="fav">${favIcon(o)}</span>` : `<span class="ico">${icon[o.kind]}</span>`;
+      const same = !o.title || o.title === o.shown || o.title === o.url;
+      const text = o.kind === 'search' ? `<span class="name">${esc(o.title)}</span><span class="hint grow">${engine} 검색</span>`
+        : same ? `<span class="name at">${esc(o.shown)}</span>`
+        : `<span class="name">${esc(o.title)}</span><span class="at">${esc(o.shown)}</span>`;
+      return `<button class="item offer ${i === OFFER_AT ? 'current' : ''}" data-op="takeOffer" data-index="${i}">${image}${text}${o.kind === 'tab' ? '<span class="hint">탭으로 전환</span>' : ''}</button>`;
+    }).join('') + `</div>`;
+  }
+  window.thbSelect = (index) => { OFFER_AT = index; select(app.querySelectorAll('.offer')[index]); };
+
+  const historyRows = (list) => list.map(h => `<div class="row clickable" data-op="navigate" data-url="${esc(h.url)}">
           <span class="fav">${favIcon({url: h.url})}</span>
           <span class="body"><span class="name">${esc(h.title)}</span><span class="url">${esc(h.url)} · ${timeAgo(h.time)}</span></span>
           <button class="icon-btn" data-op="removeHistory" data-url="${esc(h.url)}" data-time="${Number(h.time) || 0}" title="삭제">${I.trash}</button>
-        </div>`).join('') + `</div>`;
-    }
-    return panelHeader('기록', `${hist.length}개`) + body +
-      `<div class="footer"><button class="btn" data-op="clearHistory">${I.trash}<span>모두 지우기</span></button></div>`;
+        </div>`).join('');
+  function renderHistory(s) {
+    const hist = s.history || [];
+    const body = !hist.length ? `<div class="empty">방문 기록이 없습니다.</div>`
+      : `<div class="content" style="padding-bottom:var(--s1);flex:none"><input class="input" id="historySearch" placeholder="기록 검색" aria-label="기록 검색" spellcheck="false" value="${esc(historyQuery)}"></div>
+        <div class="list" id="historyList">${historyRows(historyFound || hist)}</div>`;
+    return panelHeader('기록', `${s.historySize || 0}개`) + body +
+      `<div class="footer"><button class="btn" data-op="openOverlay" data-sub="cleardata">${I.trash}<span>인터넷 사용 기록 지우기</span></button></div>`;
   }
+  let historyQuery = '';
+  let historyFound = null;
+  document.addEventListener('input', async (ev) => {
+    if (ev.target.id !== 'historySearch') return;
+    const text = historyQuery = ev.target.value;
+    const reply = text.trim() ? await act('searchHistory', { text }) : { history: null };
+    if (!reply || text !== historyQuery) return;
+    historyFound = reply.history;
+    const list = document.getElementById('historyList');
+    if (list) list.innerHTML = historyRows(historyFound || state.history) || '<div class="empty">찾는 기록이 없습니다.</div>';
+  });
 
   function renderWorkspaces(s) {
     const list = s.workspaces || [];
@@ -362,10 +515,177 @@
     else if (url.startsWith('file://')) secure = '이 컴퓨터의 파일';
     else if (url.startsWith('http://')) secure = '암호화되지 않은 연결 (HTTP)';
     return panelHeader('페이지 정보') +
-      `<div class="content">
+      `<div class="content scroll">
         <div><div class="k">제목</div><div class="v">${esc(tab.title || '제목 없음')}</div></div>
         <div><div class="k">주소</div><div class="v">${esc(url.slice(0, 600))}</div></div>
         <div><div class="k">연결</div><div class="v">${esc(secure)}</div></div>
+        ${SITE && SITE.origin ? `<div class="k section">이 사이트의 권한</div>
+        ${PERMISSIONS.map(([kind, name]) => `<div class="field wide"><label for="p-${kind}">${name}</label>
+          <select class="input" id="p-${kind}" data-permission="${kind}">
+            ${[['', '기본값'], ['allow', '허용'], ['block', '차단']].map(([v, t]) =>
+              `<option value="${v}" ${(SITE.permissions[kind] || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
+          </select></div>`).join('')}
+        <div class="note">권한을 바꾸면 페이지를 새로 고칠 때 적용됩니다.</div>
+        <div class="actions"><button class="btn" data-op="clearSite" ${BUSY ? 'disabled' : ''}>${I.trash}<span>이 사이트 데이터 지우기</span></button></div>` : ''}
+      </div>`;
+  }
+  const PERMISSIONS = [['geolocation', '위치'], ['camera', '카메라'], ['microphone', '마이크'], ['notifications', '알림'],
+    ['popups', '팝업'], ['clipboard', '클립보드 읽기'], ['downloads', '여러 파일 다운로드'], ['javascript', 'JavaScript']];
+  let SITE = null;
+  let BUSY = false;
+  let MESSAGE = '';
+  async function loadSite() {
+    const reply = await act('site');
+    if (TYPE !== 'pageinfo' || !reply) return;
+    SITE = reply;
+    render();
+  }
+  document.addEventListener('change', async (ev) => {
+    const kind = ev.target.dataset.permission;
+    if (!kind) return;
+    const reply = await act('setPermission', { origin: SITE.origin, kind, value: ev.target.value });
+    if (reply && reply.permissions) SITE.permissions = reply.permissions;
+  });
+
+  // ---------- clearing what was left behind ----------
+  function renderClearData(s) {
+    if (s.private) {
+      return panelHeader('인터넷 사용 기록 지우기') +
+        `<div class="empty">시크릿 창에서 본 것은 기록되지 않습니다.<br>쿠키와 사이트 데이터는 마지막 시크릿 창을 닫을 때 사라집니다.</div>`;
+    }
+    const line = (id, name, note, on) => `<label class="check"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${BUSY ? 'disabled' : ''}>
+      <span><span>${name}</span><span class="note">${note}</span></span></label>`;
+    return panelHeader('인터넷 사용 기록 지우기') +
+      `<div class="content">
+        ${line('clearHistory', '방문 기록', '최근에 닫은 탭 목록도 지웁니다.', true)}
+        <div class="field wide indent"><label for="clearRange">기간</label><select class="input" id="clearRange" ${BUSY ? 'disabled' : ''}>
+          <option value="1">지난 1시간</option><option value="24">지난 24시간</option><option value="168">지난 7일</option><option value="672">지난 4주</option><option value="0" selected>전체</option></select></div>
+        ${line('clearCache', '캐시된 이미지와 파일', '사이트를 다음에 열 때 조금 느릴 수 있습니다.', true)}
+        ${line('clearCookies', '쿠키 및 사이트 데이터', '모든 사이트에서 로그아웃됩니다. 기간과 상관없이 전부 지웁니다.', false)}
+        <div class="actions">
+          <button class="btn" data-op="closeOverlay">취소</button>
+          <button class="btn primary" data-op="clearData" ${BUSY ? 'disabled' : ''}>${BUSY ? '지우는 중' : '지우기'}</button>
+        </div>
+      </div>`;
+  }
+
+  // ---------- passwords ----------
+  const siteName = (origin) => String(origin || '').replace(/^https:\/\//, '');
+  const vaultFields = (s) => s.vault.state === 'none'
+    ? `${s.vault.damaged ? '<div class="note bad">전에 쓰던 금고 파일을 읽지 못했습니다. 그 파일은 이름을 바꿔 프로필 폴더에 남겨 두고 새로 만듭니다.</div>' : ''}<div class="note">비밀번호는 이 브라우저의 금고에 암호화해서 보관합니다. 금고를 열 때 쓸 비밀번호를 정하세요. 어디에도 저장하지 않으므로 잊으면 되찾을 수 없습니다.</div>
+       <input class="input" type="password" id="vaultPassword" placeholder="새 금고 비밀번호 (10자 이상)" aria-label="새 금고 비밀번호" autocomplete="off" data-focus>
+       <input class="input" type="password" id="vaultRepeat" placeholder="한 번 더 입력" aria-label="금고 비밀번호 확인" autocomplete="off">`
+    : `<input class="input" type="password" id="vaultPassword" placeholder="금고 비밀번호" aria-label="금고 비밀번호" autocomplete="off" data-focus>`;
+  const message = () => MESSAGE ? `<div class="note bad" role="alert">${esc(MESSAGE)}</div>` : '';
+  // Opens the vault with what was typed, or makes it. True when it is open.
+  async function openVault() {
+    const field = document.getElementById('vaultPassword');
+    if (!field) return true;
+    const repeat = document.getElementById('vaultRepeat');
+    const password = field.value;
+    if (repeat && repeat.value !== password) { MESSAGE = '두 비밀번호가 서로 다릅니다'; render(true); return false; }
+    if (!password) return false;
+    BUSY = true; MESSAGE = '';
+    render(true);
+    const result = await perform(repeat ? 'vaultCreate' : 'vaultUnlock', {}, { password });
+    BUSY = false;
+    if (!result.success) MESSAGE = result.message || '열지 못했습니다';
+    return result.success;
+  }
+
+  function renderSaveLogin(s) {
+    const made = s.page.madeLogin;
+    if (!made) return panelHeader('비밀번호') + `<div class="empty">저장할 비밀번호가 없습니다.</div>`;
+    const open = s.vault.state === 'open';
+    return panelHeader(made.known ? '바뀐 비밀번호를 저장할까요?' : '비밀번호를 저장할까요?') +
+      `<form class="content" data-form="saveLogin">
+        <div class="field"><label>사이트</label><span class="v">${esc(siteName(made.origin))}</span></div>
+        <div class="field"><label for="loginUser">아이디</label><input class="input" id="loginUser" value="${esc(made.user)}" placeholder="없음" autocomplete="off" spellcheck="false" ${BUSY ? 'disabled' : ''}></div>
+        ${open ? '' : vaultFields(s)}${message()}
+        <div class="actions">
+          <button type="button" class="btn" data-op="declineLogin" ${open ? 'data-never="1"' : ''}>${open ? '이 사이트는 안 함' : '안 함'}</button>
+          <button type="submit" class="btn primary" ${BUSY ? 'disabled' : ''}>${BUSY ? '여는 중' : s.vault.state === 'locked' ? '금고 열고 저장' : '저장'}</button>
+        </div>
+      </form>`;
+  }
+
+  function renderLogins(s) {
+    const page = s.page || {};
+    const manage = `<button class="btn" data-op="openSettings" data-section="passwords">비밀번호 관리</button>`;
+    if (page.driven) {
+      return panelHeader('저장된 비밀번호') + `<div class="empty">다른 프로그램이나 에이전트가 조작한 탭에는 비밀번호를 채우지 않습니다.<br>새 탭에서 이 사이트를 여세요.</div>`;
+    }
+    if (s.vault.state === 'none' && s.vault.damaged) {
+      return panelHeader('저장된 비밀번호') + `<div class="empty">금고 파일을 읽지 못해 저장한 비밀번호를 쓸 수 없습니다.</div><div class="footer">${manage}</div>`;
+    }
+    if (s.vault.state === 'none') {
+      return panelHeader('저장된 비밀번호') + `<div class="empty">아직 저장한 비밀번호가 없습니다.<br>사이트에 로그인하면 저장할지 물어봅니다.</div>`;
+    }
+    if (s.vault.state === 'locked') {
+      return panelHeader('비밀번호 금고 열기') +
+        `<form class="content" data-form="unlock">
+          <div class="note">저장해 둔 비밀번호를 쓰려면 금고 비밀번호를 입력하세요.</div>${vaultFields(s)}${message()}
+          <div class="actions"><button type="submit" class="btn primary" ${BUSY ? 'disabled' : ''}>${BUSY ? '여는 중' : '열기'}</button></div>
+        </form>`;
+    }
+    const users = page.users || [];
+    return panelHeader('저장된 비밀번호', siteName(page.loginOrigin)) +
+      (users.length ? `<div class="menu">` + users.map((user) =>
+        `<button class="item" data-op="fillLogin" data-user="${esc(user)}"><span class="ico">${I.key}</span><span class="label">${esc(user || '(아이디 없음)')}</span><span class="hint">채우기</span></button>`).join('') + `</div>`
+        : `<div class="empty">이 사이트에 저장한 비밀번호가 없습니다.</div>`) +
+      `<div class="footer">${manage}<span class="grow"></span><button class="btn" data-op="vaultLock">${I.lock}<span>금고 잠그기</span></button></div>`;
+  }
+
+  // ---------- translating ----------
+  const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어(간체)', 'zh-Hant': '중국어(번체)', es: '스페인어', fr: '프랑스어',
+    de: '독일어', it: '이탈리아어', pt: '포르투갈어', ru: '러시아어', vi: '베트남어', th: '태국어', id: '인도네시아어', tr: '튀르키예어',
+    pl: '폴란드어', nl: '네덜란드어', uk: '우크라이나어', ar: '아랍어', hi: '힌디어' };
+  const translators = new Map();
+  let PROGRESS = null;
+  async function translator(from, to, monitor) {
+    const key = `${from}>${to}`;
+    if (!translators.has(key)) {
+      const create = () => Translator.create({ sourceLanguage: from, targetLanguage: to,
+        monitor: (m) => m.addEventListener('downloadprogress', (ev) => monitor && monitor(ev.loaded)) });
+      const made = create().catch(async (error) => {
+        // The first time the engine that does it is missing as well.
+        const result = monitor ? await perform('updateTranslator') : { success: false };
+        if (!result.success) throw error;
+        await new Promise((resolve) => { window.thbGesture = resolve; act('lendGesture'); });
+        return create();
+      });
+      translators.set(key, made);
+      made.catch(() => translators.delete(key));
+    }
+    return translators.get(key);
+  }
+  window.thbTranslate = async ({ tab, frame, id, from, to, texts }) => {
+    const engine = await translator(from, to).catch(() => null);
+    if (!engine) return;
+    const done = await Promise.all(texts.map((text) => engine.translate(text).catch(() => text)));
+    act('translated', { tab, frame, id }, { texts: done });
+  };
+  function renderTranslate(s) {
+    const page = s.page || {};
+    const active = (s.tabs || []).find((t) => t.active);
+    if (!active || !/^(https?|file):/.test(active.url)) {
+      return panelHeader('페이지 번역') + `<div class="empty">이 페이지는 번역할 수 없습니다.</div>`;
+    }
+    const chosen = (id, value) => { const el = document.getElementById(id); return el ? el.value : value; };
+    const from = chosen('trFrom', page.translated ? page.from : LANGUAGES[page.language] ? page.language : 'en');
+    const wanted = s.settings.translateTo;
+    const to = chosen('trTo', page.translated ? page.to : wanted === from ? (from === 'ko' ? 'en' : 'ko') : wanted);
+    const select = (id, name, value) => `<div class="field"><label for="${id}">${name}</label><select class="input" id="${id}" ${BUSY ? 'disabled' : ''}>` +
+      Object.entries(LANGUAGES).map(([code, text]) => `<option value="${code}" ${code === value ? 'selected' : ''}>${text}</option>`).join('') + `</select></div>`;
+    return panelHeader('페이지 번역') +
+      `<div class="content">
+        ${select('trFrom', '원문', from)}${select('trTo', '번역', to)}
+        <div class="note">${BUSY ? (PROGRESS > 0 && PROGRESS < 1 ? `번역에 필요한 파일을 받는 중입니다. ${Math.round(PROGRESS * 100)}%` : '준비하는 중입니다.')
+          : '번역은 이 컴퓨터 안에서 하고 내용을 밖으로 보내지 않습니다. 언어마다 처음 한 번은 필요한 파일을 내려받습니다.'}</div>${message()}
+        <div class="actions">
+          ${page.translated ? `<button class="btn" data-op="showOriginal">원문 보기</button>` : ''}
+          <button class="btn primary" data-op="translatePage" ${BUSY ? 'disabled' : ''}>번역</button>
+        </div>
       </div>`;
   }
 
@@ -414,27 +734,36 @@
   const RENDER = {
     main: renderMain, tab: renderTabMenu, group: renderGroupMenu, favorites: renderFavorites,
     history: renderHistory, workspaces: renderWorkspaces, downloads: renderDownloads,
+    suggest: renderSuggest, favfolder: renderFavFolder, favmenu: renderFavMenu, favedit: renderFavEdit,
+    cleardata: renderClearData, savelogin: renderSaveLogin, logins: renderLogins, translate: renderTranslate,
     extensions: renderExtensions, pageinfo: renderPageInfo, print: renderPrint, prompt: renderPrompt,
     fullscreen: () => '<div class="toast">전체 화면입니다. <b>Esc</b>를 누르면 끝납니다.</div>'
   };
 
-  function render() {
+  function render(force) {
     if (!state || !state.ok || !RENDER[TYPE]) return;
     const html = RENDER[TYPE](state);
     if (html === lastRenderKey) return;
     // Do not clobber a text field that is being edited.
     const active = document.activeElement;
-    if (lastRenderKey && active && active.tagName === 'INPUT') return;
+    if (!force && lastRenderKey && active && /^(INPUT|SELECT)$/.test(active.tagName)) return;
+    // What was typed so far stays, except for passwords that were used.
+    const typed = [...app.querySelectorAll('input:not([type=password]):not([type=checkbox])')].map((el) => [el.id, el.value]);
     const list = app.querySelector('.list, .menu');
     const scroll = list ? list.scrollTop : 0;
     let panel = app.firstElementChild;
     if (!panel) {
       panel = document.createElement('div');
-      panel.className = 'panel';
+      panel.className = TYPE === 'suggest' ? 'panel still' : 'panel';
       app.append(panel);
     }
     panel.innerHTML = html;
     lastRenderKey = html;
+    if (force) {
+      for (const [id, value] of typed) { const el = id && document.getElementById(id); if (el) el.value = value; }
+      const field = panel.querySelector('[data-focus]');
+      if (field) field.focus();
+    }
     const next = app.querySelector('.list, .menu');
     if (next) next.scrollTop = scroll;
     reportHeight();
@@ -454,7 +783,7 @@
   }, true);
 
   // Keyboard navigation. The page behind keeps focus, so keys arrive here.
-  const lines = () => [...app.querySelectorAll('.item:not(:disabled), .row.clickable')];
+  const lines = () => TYPE === 'favedit' ? [] : [...app.querySelectorAll('.item:not(:disabled), .row.clickable')];
   function select(el) {
     app.querySelectorAll('.current').forEach((n) => n.classList.remove('current'));
     if (!el) return;
@@ -469,20 +798,37 @@
     else if (key === 'Home') select(all[0]);
     else if (key === 'End') select(all[all.length - 1]);
     else if (key === 'Enter') {
-      const target = all[at] || (TYPE === 'print' && app.querySelector('.btn.primary'));
+      const target = all[at] || (/^(print|favedit|cleardata|translate)$/.test(TYPE) && app.querySelector('.btn.primary'));
       if (target) target.click();
     }
   };
   document.addEventListener('mouseover', (ev) => {
-    const line = ev.target.closest('.item, .row.clickable');
+    const line = TYPE !== 'suggest' && ev.target.closest('.item, .row.clickable');
     if (line && !line.classList.contains('current')) select(null);
   });
 
   window.thbOpen = (o) => {
+    OFFERS = o.items || [];
+    OFFER_AT = 0;
+    if (o.type === 'suggest' && TYPE === 'suggest') {  // typing on
+      document.documentElement.style.setProperty('--max', `${o.maxHeight}px`);
+      state = o.state;
+      render();
+      return;
+    }
+    historyQuery = '';
+    historyFound = null;
+    FOLDER = FOLDER_TOP = Number(o.folder) || 0;
+    FOLDER_FROM = Number(o.from) || 0;
+    FAV_ID = Number(o.id) || 0;
+    FAV_ADDED = o.added === true || o.added === '1';
     if (document.activeElement) document.activeElement.blur();
     TYPE = o.type;
     TAB_ID = o.tabId;
     GROUP_ID = o.groupId;
+    BUSY = false;
+    MESSAGE = '';
+    SITE = null;
     app.replaceChildren();
     lastRenderKey = '';
     lastReportedHeight = 0;
@@ -490,16 +836,41 @@
     document.documentElement.style.setProperty('--max', `${o.maxHeight}px`);
     state = o.state;
     render();
+    if (TYPE === 'pageinfo') loadSite();
+    const field = app.querySelector('[data-focus]');
+    if (field && state.overlay) field.focus();
   };
   window.thbState = (s) => { state = s; render(); };
 
-  document.addEventListener('focusin', (ev) => { if (ev.target.matches('input')) act('overlayInput', { active: '1' }); });
-  document.addEventListener('focusout', (ev) => { if (ev.target.matches('input')) act('overlayInput', { active: '0' }); });
+  // The wheel button opens a favorite in a tab behind this one.
+  document.addEventListener('auxclick', (ev) => {
+    const el = ev.button === 1 && ev.target.closest('[data-op=openFavorite]');
+    if (el) act('openFavorite', { id: el.dataset.id, where: 'tab' });
+  });
+  document.addEventListener('focusin', (ev) => { if (ev.target.matches('input, select')) act('overlayInput', { active: '1' }); });
+  document.addEventListener('focusout', (ev) => { if (ev.target.matches('input, select')) act('overlayInput', { active: '0' }); });
   // A panel the browser opened by itself stays while the pointer is on it.
   document.addEventListener('mouseenter', () => { if (state && !state.overlay) act('overlayHold'); }, true);
 
-  document.addEventListener('submit', (ev) => {
+  document.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    const form = ev.target.dataset.form;
+    if (form) {
+      if (BUSY) return;
+      const type = TYPE;
+      const user = form === 'saveLogin' && document.getElementById('loginUser').value.trim();
+      const open = await openVault();
+      if (TYPE !== 'savelogin' && TYPE !== 'logins') return;  // closed meanwhile
+      if (open && form === 'saveLogin') {
+        const reply = await act('saveLogin', { user });
+        if (reply && reply.ok) { closePanel(type); return; }
+        MESSAGE = (reply && reply.error) || '저장하지 못했습니다';
+      }
+      const now = await act('refresh');
+      if (now && now.state) state = now.state;
+      render(true);
+      return;
+    }
     act('answerPrompt', { id: state.prompt.id, ok: '1',
       user: document.getElementById('authUser').value, password: document.getElementById('authPassword').value });
   });
@@ -511,12 +882,87 @@
     const d = el.dataset;
     switch (op) {
       case 'openOverlay': act('openOverlay', { type: d.sub, ...(d.group ? { groupId: d.group } : {}) }); break;
+      case 'clearData': {
+        const on = (id) => document.getElementById(id).checked ? '1' : '0';
+        const what = { history: on('clearHistory'), hours: document.getElementById('clearRange').value, cookies: on('clearCookies'), cache: on('clearCache') };
+        if (what.history + what.cookies + what.cache === '000') break;
+        el.disabled = true;
+        el.textContent = '지우는 중';
+        await perform('clearData', what);
+        closePanel('cleardata');
+        break;
+      }
+      case 'clearSite': {
+        const type = TYPE;
+        el.disabled = true;
+        await perform(op);
+        closePanel(type);
+        break;
+      }
+      case 'declineLogin': run(op, { never: d.never || '0' }); break;
+      case 'fillLogin': run(op, { user: d.user }); break;
+      case 'vaultLock': run(op); break;
+      case 'translatePage': {
+        const from = document.getElementById('trFrom').value, to = document.getElementById('trTo').value;
+        if (from === to) { MESSAGE = '원문과 번역 언어가 같습니다'; render(true); break; }
+        BUSY = true; MESSAGE = ''; PROGRESS = 0;
+        render(true);
+        // The user may look at another tab while the files come in.
+        const page = (state.tabs || []).find((t) => t.active);
+        try {
+          await translator(from, to, (loaded) => { PROGRESS = loaded; if (TYPE === 'translate') render(true); });
+        } catch (error) {
+          console.warn('no translator', String(error));
+          BUSY = false;
+          MESSAGE = '번역에 필요한 파일을 받지 못했습니다. 인터넷 연결을 확인하고 다시 해 보세요.';
+          if (TYPE === 'translate') render(true);
+          break;
+        }
+        BUSY = false;
+        await act('setSetting', { key: 'translateTo', value: to });
+        await act('translatePage', { from, to, tabId: page ? page.id : 0 });
+        closePanel('translate');
+        break;
+      }
+      case 'showOriginal': run(op); break;
+      case 'takeOffer': {
+        const o = OFFERS[d.index];
+        if (o.kind === 'tab') act('activate', { id: o.tabId });
+        else act('navigate', { url: o.url, newTab: ev.ctrlKey ? '1' : '0' });
+        break;
+      }
+      case 'unfold':
+        if (!unfolded.delete(Number(d.id))) unfolded.add(Number(d.id));
+        render();
+        break;
+      case 'enterFolder': FOLDER = Number(d.id); render(); break;
+      case 'openFavorite': run(op, { id: d.id, where: d.where || (ev.ctrlKey ? 'tab' : '') }); break;
+      case 'editFavorite': act(op); break;
+      case 'editFavoriteItem': act('openOverlay', { type: 'favedit', id: d.id }); break;
+      case 'removeFavoriteItem': run('removeFavorite', { id: d.id }); break;
+      case 'newFolder': {
+        const target = (state.favorites || []).find((f) => f.id === FAV_ID);
+        const reply = await act('addFolder', { title: '', parent: TYPE === 'favmenu' && target && target.folder ? FAV_ID : 0 });
+        if (reply && reply.id) act('openOverlay', { type: 'favedit', id: reply.id, added: '1' });
+        break;
+      }
+      case 'saveFavorite': {
+        const url = document.getElementById('favUrl');
+        run('updateFavorite', { id: d.id, title: document.getElementById('favTitle').value, url: url ? url.value : '',
+                                parent: document.getElementById('favParent').value });
+        break;
+      }
+      case 'favoritesBar': run('setSetting', { key: op, value: '0' }); break;
+      case 'openSettings': run(op, d.section ? { section: d.section } : {}); break;
       case 'newTab': run('newTab', d.url ? { url: d.url } : {}); break;
+      case 'newWindow': run(op, { private: d.private || '0', ...(d.url ? { url: d.url } : {}) }); break;
+      case 'pinTab': run(op, { id: d.id, pinned: d.pinned }); break;
+      case 'muteTab': run(op, { id: d.id, muted: d.muted }); break;
+      case 'tabToWindow': run(op, { id: d.id }); break;
       case 'reload': case 'close': case 'openWorkspace': run(op, { id: d.id }); break;
       case 'navigate': run('navigate', { url: d.url }); break;
-      case 'removeFavorite': act(op, { url: d.url }); break;
       case 'removeHistory': act(op, { url: d.url, time: d.time }); break;
-      case 'removeWorkspace': case 'openDownload': case 'showDownload': case 'cancelDownload': act(op, { id: d.id }); break;
+      case 'removeFavorite': case 'removeWorkspace': case 'openDownload': case 'showDownload': case 'cancelDownload': act(op, { id: d.id }); break;
       case 'saveWorkspace': {
         const input = document.getElementById('wsName');
         const name = input.value;
@@ -538,7 +984,7 @@
       case 'setTabGroup': run(op, { tabId: d.tab, groupId: '0' }); break;
       case 'answerPrompt': act(op, { id: state.prompt.id, ok: d.ok }); break;
       case 'openFind': case 'closeOverlay': case 'zoomIn': case 'zoomOut': case 'zoomReset':
-      case 'toggleFavorite': case 'clearHistory': case 'clearDownloads': case 'windowClose': act(op); break;
+      case 'clearDownloads': case 'windowClose': act(op); break;
       default: run(op);  // printPdf, openSettings, toggleFullscreen, devTools
     }
   });
@@ -547,7 +993,7 @@
     if (ev.isComposing) return;
     if (ev.key === 'Escape') { ev.preventDefault(); act('closeOverlay'); }
     if (ev.key !== 'Enter') return;
-    const button = { groupName: 'groupUpdateTitle', wsName: 'saveWorkspace' }[ev.target.id];
+    const button = { groupName: 'groupUpdateTitle', wsName: 'saveWorkspace', favTitle: 'saveFavorite', favUrl: 'saveFavorite' }[ev.target.id];
     if (!button) return;
     ev.preventDefault();
     document.querySelector(`[data-op="${button}"]`).click();

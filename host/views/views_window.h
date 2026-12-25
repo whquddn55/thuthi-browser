@@ -5,8 +5,8 @@
 #include <QList>
 #include <QObject>
 #include <QStringList>
-#include <QTimer>
 #include <atomic>
+#include <functional>
 
 #include "chrome_ui.h"
 #include "include/cef_browser.h"
@@ -16,6 +16,18 @@
 #include "include/views/cef_window.h"
 #include "include/views/cef_window_delegate.h"
 
+class BrowserTab;
+class BrowserTabs;
+
+struct WindowOptions {
+  bool is_private = false;
+  QStringList urls;
+  QJsonObject session;  // see UserData::savedWindows()
+  int take_tab = 0;     // a tab of another window to move into this one
+  bool has_place = false;  // open it at |place|
+  CefPoint place;
+};
+
 // Native CEF Views window: its chrome (tab strip, toolbar, vertical tabs) is
 // HTML/CSS rendered in CefBrowserViews (thb://chrome), so it can match Edge's
 // rounded, light UI. Each content tab is a CefBrowserView in |content_|.
@@ -23,18 +35,26 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   Q_OBJECT
 
  public:
-  explicit ViewsWindow(QObject* parent = nullptr);
-  ~ViewsWindow() override;
-
-  void Create(const QStringList& initialUrls);
+  // The windows of the last run, or a new one, and |urls| in the last of them.
+  static void start(const QStringList& urls, bool is_private);
+  static void open(const WindowOptions& options);
   // The browser was started again while running.
-  void onRelaunch(const QStringList& urls);
+  static void relaunch(const QStringList& urls, bool new_window,
+                       bool is_private);
+  // Closes every window and with the last one the browser.
+  static void quit();
+  // What a page of ours asks for, by the browser it runs in.
+  static QJsonObject answer(int browser_id, const QString& path,
+                            const QJsonObject& params);
 
   // CefWindowDelegate
   void OnWindowCreated(CefRefPtr<CefWindow> window) override;
   void OnWindowDestroyed(CefRefPtr<CefWindow> window) override;
   bool CanClose(CefRefPtr<CefWindow> window) override;
   bool OnAccelerator(CefRefPtr<CefWindow> window, int command_id) override;
+  void OnWindowActivationChanged(CefRefPtr<CefWindow> window,
+                                 bool active) override;
+  void OnThemeChanged(CefRefPtr<CefView> view) override;
   void OnWindowBoundsChanged(CefRefPtr<CefWindow> window,
                              const CefRect& new_bounds) override;
   // The HTML chrome draws the title bar. CEF keeps edge resizing and the
@@ -53,33 +73,36 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   }
 
  private:
-  struct FavoriteItem {
-    QString title;
-    QString url;
-    QString favicon;
-  };
-  struct HistoryItem {
-    QString title;
-    QString url;
-    qint64 time = 0;
-  };
-  struct WorkspaceItem {
-    int id = 0;
-    QString name;
-    QStringList urls;
-  };
-
+  explicit ViewsWindow(const WindowOptions& options);
+  ~ViewsWindow() override;
   void buildUi();
-  void loadUiState();
-  void saveUiState();   // debounced
-  void writeUiState();
-  void restoreSession();
-  void recordHistory(const QString& url, const QString& title);
-  void toggleFavoriteForUrl(const QString& url, const QString& title,
-                            const QString& favicon);
-  void applySleepTabs();
-  void applyBlockPopups();
-  void removeFavorite(const QString& url);
+  void placeWindow();
+  static bool onScreen(const CefRect& bounds);
+  // Everything a restart needs to bring this window back.
+  QJsonObject sessionJson() const;
+  QJsonObject geometryJson() const;
+  static QJsonArray openSessions();
+  void updateTitle();
+  void updateColors();
+  // Adds the page if it is not one yet, and opens its details.
+  void editFavorite();
+  void openFavorite(int id, const QString& where);
+  QJsonObject importFavorites(const QString& source);
+  // Asks whether to keep the login just made in that tab.
+  void offerToSave(int tab_id);
+  // Shows the accounts kept for the login form in that tab.
+  void offerToFill(int tab_id);
+  bool fillLogin(const QString& user);
+  void fillLoginShortcut();
+  // What has to do with kept passwords; empty when |op| does not.
+  QJsonObject vaultAction(const QString& op, const QJsonObject& params);
+  QJsonObject clearData(const QJsonObject& params);
+  // Shows what the address bar offers for the text in it.
+  QJsonObject suggest(const QJsonObject& params);
+  // Asks for a file or a folder; |done| is not called when cancelled.
+  void chooseFile(cef_file_dialog_mode_t mode, const QString& title,
+                  const QString& start, const QString& filter,
+                  std::function<void(const QString& path)> done);
 
   // Keyboard shortcuts are window accelerators, so they work wherever focus is.
   void registerAccelerators();
@@ -110,7 +133,8 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   void updateDragRegions();
   void setChromeRowHeight();
   void notifyUi();
-  void copyText(const QString& text);
+  // A |secret| is taken off the clipboard again after a while.
+  void copyText(const QString& text, bool secret = false);
   void scheduleApplyLayout();
   void applyLayout();
   void closeChromeView(CefRefPtr<ChromeUiView>& ui,
@@ -120,9 +144,17 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   void hideInactiveTabs();
   // |full| adds the lists only panels need (history, workspaces).
   QJsonObject stateJson(bool full) const;
-  QJsonObject handleChromeApi(const QString& path, const QJsonObject& params);
+  // What only the chrome itself gets to know: logins, and translating.
+  QJsonObject pageToolsJson() const;
+  bool ownsBrowser(int browser_id) const;
+  BrowserTab* tabOfBrowser(int browser_id) const;
+  // |asking| is the tab the page runs in, or null for the chrome.
+  QJsonObject handleChromeApi(const QString& path, const QJsonObject& params,
+                              const BrowserTab* asking);
   QJsonObject handleChromeAction(const QJsonObject& params);
 
+  const WindowOptions options_;
+  BrowserTabs* const tabs_;
   CefRefPtr<CefWindow> window_;
   CefRefPtr<CefPanel> right_column_;
   CefRefPtr<CefPanel> content_;
@@ -149,48 +181,35 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   bool overlay_focused_ = false;  // the user clicked into it
   bool overlay_keeps_focus_ = false;  // the page is still being typed into
   QElapsedTimer overlay_opened_;
+  QElapsedTimer chrome_asked_;  // when focus was last sent to the chrome UI
   int overlay_x_ = 0;
   int overlay_y_ = 0;
   int overlay_w_ = 0;
 
   bool focus_content_ = true;    // where focus belongs once a tab is ready
+  QString offered_login_;  // the page a login was last offered for
   bool find_open_ = false;
   bool fullscreen_ = false;       // F11
   bool page_fullscreen_ = false;  // Element.requestFullscreen()
   bool peek_chrome_ = false;      // chrome shown on demand in fullscreen
   bool notify_queued_ = false;
   bool shutting_down_ = false;
+  bool destroyed_ = false;
+  QString title_;
   int frame_ = -1;
   int window_width_ = 1200;
   int window_height_ = 800;
   bool window_maximized_ = false;
 
-  QList<FavoriteItem> favorites_;
-  QList<HistoryItem> history_;
-  QList<WorkspaceItem> workspaces_;
-  int next_workspace_id_ = 1;
-  QString search_engine_ = "bing";
-  bool new_tab_blank_ = false;
-  bool parallel_browser_ = false;
-  bool restore_tabs_ = true;
-  bool sleep_tabs_ = false;
-  bool block_popups_ = false;
-  QJsonObject session_;
-  QTimer save_timer_;
-
   CefRefPtr<CefView> shown_view_;
   QList<CefRefPtr<CefView>> content_views_;
-  QStringList initial_urls_;
   bool update_content_queued_ = false;
   bool apply_layout_queued_ = false;
   bool tabs_on_left_ = false;
 
   // QObject owns lifetime; CEF only holds a non-owning reference.
   void AddRef() const override { ref_count_.fetch_add(1); }
-  bool Release() const override {
-    ref_count_.fetch_sub(1);
-    return false;
-  }
+  bool Release() const override;
   bool HasOneRef() const override { return ref_count_.load() == 1; }
   bool HasAtLeastOneRef() const override { return ref_count_.load() >= 1; }
   mutable std::atomic<int> ref_count_{0};

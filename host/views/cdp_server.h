@@ -133,6 +133,7 @@ class CdpServer : public QObject {
   QString createSession(int clientId, int tabId, QString* targetIdOut);
   void closeSession(const QString& sessionId);
   void releaseTab(int tabId);
+  bool hasSession(int clientId, int tabId) const;
   bool hasSessionForTab(int tabId) const;
 
   // Applies what the attached clients ask for to the shared agent. Returns

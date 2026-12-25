@@ -28,8 +28,16 @@
 
 namespace {
 
-std::mutex g_handler_mutex;
-ChromeApiHandler g_api_handler;
+constexpr int kUnusedKey = 0x87;  // F24
+
+// |text| as an expression of a script.
+QString JsString(const QString& text) {
+  return QString::fromUtf8(QJsonDocument(QJsonArray{text})
+                               .toJson(QJsonDocument::Compact)) +
+         "[0]";
+}
+
+ChromeApiHandler g_api_handler;  // UI thread
 
 // Runs |fn| on the CEF UI thread and waits for it to finish. Scheme/resource
 // handlers execute on the IO thread while the tab model and CefWindow must be
@@ -92,6 +100,10 @@ const Asset* FindAsset(const QString& path) {
 
 class ChromeResourceHandler : public CefResourceHandler {
  public:
+  ChromeResourceHandler(CefRefPtr<CefBrowser> browser,
+                        CefRefPtr<CefFrame> frame)
+      : browser_id_(browser ? browser->GetIdentifier() : 0), frame_(frame) {}
+
   bool Open(CefRefPtr<CefRequest> request,
             bool& handle_request,
             CefRefPtr<CefCallback> callback) override {
@@ -103,6 +115,13 @@ class ChromeResourceHandler : public CefResourceHandler {
 
     if (const Asset* asset = FindAsset(path)) {
       SetBody(std::string(asset->data, asset->size), asset->mime);
+    } else if (path.startsWith("/api/") &&
+               request->GetResourceType() != RT_XHR) {
+      // Only for scripts of our pages. An address can be opened by a redirect
+      // of any web site, at a moment when one of our pages is still shown.
+      status_ = 403;
+      mime_ = "text/plain; charset=utf-8";
+      body_ = "not allowed";
     } else if (path.startsWith("/api/")) {
       QJsonObject params;
       // URLSearchParams encodes spaces as "+", which QUrlQuery keeps literally.
@@ -112,17 +131,28 @@ class ChromeResourceHandler : public CefResourceHandler {
       for (const auto& item : query.queryItems(QUrl::FullyDecoded)) {
         params.insert(item.first, item.second);
       }
+      // Long or secret values come in the body: addresses end up in logs.
+      const QJsonObject body = QJsonDocument::fromJson(PostedBody(request)).object();
+      for (auto it = body.begin(); it != body.end(); ++it) {
+        params.insert(it.key(), it.value());
+      }
       QJsonObject reply;
       auto result = std::make_shared<QJsonObject>();
-      const bool ok = RunOnUiThreadSync([path, params, result]() {
-        std::lock_guard<std::mutex> lock(g_handler_mutex);
-        if (g_api_handler) {
-          *result = g_api_handler(path, params);
-        } else {
-          result->insert("ok", false);
-          result->insert("error", "chrome api handler is not set");
-        }
-      });
+      const bool ok =
+          RunOnUiThreadSync([id = browser_id_, frame = frame_, path, params,
+                             result]() {
+            // The engine keeps web pages away from here. Should one get past
+            // it, this is the second lock.
+            const bool ours =
+                frame && frame->IsMain() &&
+                frame->GetURL().ToString().rfind("thb://chrome/", 0) == 0;
+            if (!ours) {
+              result->insert("ok", false);
+              result->insert("error", "not allowed");
+            } else if (g_api_handler) {
+              *result = g_api_handler(id, path, params);
+            }
+          });
       if (ok) reply = *result;
       if (!ok) {
         reply.insert("ok", false);
@@ -158,7 +188,6 @@ class ChromeResourceHandler : public CefResourceHandler {
     response->SetStatus(status_);
     response->SetMimeType(mime_);
     response->SetHeaderByName("Cache-Control", "no-store", true);
-    response->SetHeaderByName("Access-Control-Allow-Origin", "*", true);
     response_length = static_cast<int64_t>(body_.size());
   }
 
@@ -212,6 +241,21 @@ class ChromeResourceHandler : public CefResourceHandler {
   void Cancel() override {}
 
  private:
+  static QByteArray PostedBody(CefRefPtr<CefRequest> request) {
+    CefRefPtr<CefPostData> data = request->GetPostData();
+    if (!data) return QByteArray();
+    CefPostData::ElementVector elements;
+    data->GetElements(elements);
+    QByteArray body;
+    for (const CefRefPtr<CefPostDataElement>& element : elements) {
+      if (element->GetType() != PDE_TYPE_BYTES) continue;
+      const qsizetype start = body.size();
+      body.resize(start + static_cast<qsizetype>(element->GetBytesCount()));
+      element->GetBytes(element->GetBytesCount(), body.data() + start);
+    }
+    return body;
+  }
+
   void SetBody(std::string body, const char* mime) {
     body_ = std::move(body);
     mime_ = mime;
@@ -219,6 +263,8 @@ class ChromeResourceHandler : public CefResourceHandler {
     offset_ = 0;
   }
 
+  const int browser_id_;
+  const CefRefPtr<CefFrame> frame_;
   std::string body_;
   std::string mime_ = "text/plain; charset=utf-8";
   size_t offset_ = 0;
@@ -232,7 +278,7 @@ class ChromeSchemeHandlerFactory : public CefSchemeHandlerFactory {
                                        CefRefPtr<CefFrame> frame,
                                        const CefString& scheme_name,
                                        CefRefPtr<CefRequest> request) override {
-    return new ChromeResourceHandler();
+    return new ChromeResourceHandler(browser, frame);
   }
   IMPLEMENT_REFCOUNTING(ChromeSchemeHandlerFactory);
 };
@@ -251,23 +297,35 @@ QString PartToQuery(ChromePart part) {
 
 }  // namespace
 
+namespace {
+bool g_dark = false;
+}
+
+bool ChromeIsDark() { return g_dark; }
+void SetChromeIsDark(bool dark) { g_dark = dark; }
+
+// The same as in ui/chrome/tokens.css.
+cef_color_t ChromeStripColor(bool dark) {
+  return dark ? CefColorSetARGB(255, 0x17, 0x18, 0x1a)
+              : CefColorSetARGB(255, 0xd0, 0xd3, 0xd7);
+}
+cef_color_t ChromeSurfaceColor(bool dark) {
+  return dark ? CefColorSetARGB(255, 0x29, 0x2b, 0x2f)
+              : CefColorSetARGB(255, 0xf7, 0xf8, 0xf9);
+}
+
 void SetChromeApiHandler(ChromeApiHandler handler) {
-  std::lock_guard<std::mutex> lock(g_handler_mutex);
   g_api_handler = std::move(handler);
 }
 
-void ClearChromeApiHandler() {
-  std::lock_guard<std::mutex> lock(g_handler_mutex);
-  g_api_handler = nullptr;
+void RegisterChromeSchemeHandler(CefRefPtr<CefRequestContext> context) {
+  context->RegisterSchemeHandlerFactory("thb", "chrome",
+                                        new ChromeSchemeHandlerFactory());
 }
 
-void RegisterChromeSchemeHandler() {
-  CefRegisterSchemeHandlerFactory("thb", "chrome",
-                                  new ChromeSchemeHandlerFactory());
-}
-
-ChromeUiView::ChromeUiView(ChromePart part, const QString& custom_url)
-    : part_(part), custom_url_(custom_url) {}
+ChromeUiView::ChromeUiView(ChromePart part, bool is_private,
+                           const QString& custom_url)
+    : part_(part), is_private_(is_private), custom_url_(custom_url) {}
 
 void ChromeUiView::MakeTransparent() {
   if (!browser_) return;
@@ -288,13 +346,40 @@ void ChromeUiView::KeepKeyboardReady() {
 }
 
 void ChromeUiView::CopyText(const QString& text) {
+  // Copying needs a user gesture.
+  ExecuteAsUser("thbCopy(" + JsString(text) + ")");
+}
+
+void ChromeUiView::ForgetCopy(const QString& text) {
   if (!browser_) return;
-  // execCommand('copy') needs a user gesture, which only DevTools can lend.
-  const QByteArray json =
-      QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact);
+  // The clipboard reads as empty in a page that nobody has used just now. This
+  // key does nothing but count as use.
+  CefKeyEvent key;
+  key.type = KEYEVENT_RAWKEYDOWN;
+  key.windows_key_code = kUnusedKey;
+  browser_->GetHost()->SendKeyEvent(key);
+  key.type = KEYEVENT_KEYUP;
+  browser_->GetHost()->SendKeyEvent(key);
+  ExecuteAsUser("thbForgetCopy(" + JsString(text) + ")");
+}
+
+bool ChromeUiView::OnShowPermissionPrompt(
+    CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+    const CefString& requesting_origin, uint32_t requested_permissions,
+    CefRefPtr<CefPermissionPromptCallback> callback) {
+  // Only our own pages are shown here, and all they need is the clipboard.
+  callback->Continue(requested_permissions == CEF_PERMISSION_TYPE_CLIPBOARD
+                         ? CEF_PERMISSION_RESULT_ACCEPT
+                         : CEF_PERMISSION_RESULT_DENY);
+  return true;
+}
+
+
+void ChromeUiView::ExecuteAsUser(const QString& code) {
+  if (!browser_) return;
+  // Only DevTools can lend a user gesture.
   CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
-  params->SetString("expression",
-                    "thbCopy(" + json.toStdString() + "[0])");
+  params->SetString("expression", code.toStdString());
   params->SetBool("userGesture", true);
   browser_->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", params);
 }
@@ -326,12 +411,13 @@ CefRefPtr<CefBrowserView> ChromeUiView::Create() {
   CefBrowserSettings settings;
   const bool popup = custom_url_.contains("popup.html");
   settings.background_color =
-      popup ? 0 : CefColorSetARGB(255, 243, 243, 243);
-  const QString url =
+      popup ? 0 : ChromeSurfaceColor(is_private_ || ChromeIsDark());
+  QString url =
       custom_url_.isEmpty()
           ? QStringLiteral("thb://chrome/chrome.html?part=%1")
                 .arg(PartToQuery(part_))
           : custom_url_;
+  if (is_private_) url += url.contains('?') ? "&private" : "?private";
   return CefBrowserView::CreateBrowserView(
       CefRefPtr<CefClient>(this), url.toStdString(), settings, nullptr,
       CefRequestContext::GetGlobalContext(),
@@ -339,11 +425,12 @@ CefRefPtr<CefBrowserView> ChromeUiView::Create() {
 }
 
 CefSize ChromeUiView::GetPreferredSize(CefRefPtr<CefView> view) {
+  const int bars = (find_bar_ ? 40 : 0) + (favorites_bar_ ? 34 : 0);
   switch (part_) {
     case ChromePart::kTop:
-      return CefSize(1, 86 + (find_bar_ ? 40 : 0));
+      return CefSize(1, 86 + bars);
     case ChromePart::kToolbar:
-      return CefSize(1, 46 + (find_bar_ ? 40 : 0));
+      return CefSize(1, 46 + bars);
     case ChromePart::kSidebar:
       return CefSize(224, 1);
   }

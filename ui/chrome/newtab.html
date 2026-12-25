@@ -9,10 +9,10 @@
   html, body { margin: 0; height: 100%; }
   body {
     background:
-      radial-gradient(900px 520px at 12% 8%, rgba(110, 170, 255, .28), transparent 62%),
-      radial-gradient(820px 520px at 88% 12%, rgba(102, 214, 190, .20), transparent 62%),
-      radial-gradient(900px 600px at 55% 100%, rgba(196, 160, 255, .18), transparent 65%),
-      linear-gradient(180deg, #f7f9fc 0%, #eef2f8 100%);
+      radial-gradient(900px 520px at 12% 8%, light-dark(rgba(110, 170, 255, .28), rgba(70, 120, 210, .20)), transparent 62%),
+      radial-gradient(820px 520px at 88% 12%, light-dark(rgba(102, 214, 190, .20), rgba(50, 140, 120, .14)), transparent 62%),
+      radial-gradient(900px 600px at 55% 100%, light-dark(rgba(196, 160, 255, .18), rgba(120, 90, 190, .14)), transparent 65%),
+      linear-gradient(180deg, light-dark(#f7f9fc, #202226) 0%, light-dark(#eef2f8, #1b1d20) 100%);
     min-height: 100vh;
     display: flex;
     flex-direction: column;
@@ -20,7 +20,7 @@
     overflow-x: hidden;
   }
   .wrap { width: min(660px, 92vw); margin-top: 17vh; display: flex; flex-direction: column; align-items: center; }
-  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: #1f2a3a; font-size: var(--f4); font-weight: 600; letter-spacing: -.1px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: var(--text); font-size: var(--f4); font-weight: 600; letter-spacing: -.1px; }
   .brand svg { width: 34px; height: 34px; }
   .search {
     width: 100%;
@@ -48,7 +48,7 @@
     outline: 0;
     background: transparent;
     font-size: var(--f4);
-    color: #23262c;
+    color: var(--text);
   }
   .search input::placeholder { color: var(--muted); }
   .search button {
@@ -57,7 +57,7 @@
     border: 0;
     border-radius: 19px;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-size: var(--f3);
     font-weight: 600;
     cursor: default;
@@ -79,11 +79,13 @@
     padding: 12px 4px 10px;
     border-radius: 12px;
     text-decoration: none;
-    color: #333a46;
+    color: var(--text);
     font-size: var(--f2);
     transition: background .1s ease;
   }
-  .shortcut:hover { background: rgba(255,255,255,.75); }
+  .shortcut:hover { background: light-dark(rgba(255, 255, 255, .75), var(--hover)); }
+  .private { max-width: 460px; margin: 30px 0 0; color: var(--muted); font-size: var(--f3); line-height: 1.7; text-align: center; }
+  :root[data-private] body { background: linear-gradient(180deg, #24262b, #1a1b1e); }
   .shortcut .tile {
     width: 46px; height: 46px;
     border-radius: 50%;
@@ -125,7 +127,8 @@
       <input id="q" name="q" type="text" placeholder="웹 검색" aria-label="웹 검색">
       <button type="submit">검색</button>
     </form>
-    <div class="shortcuts">
+    <p class="private" id="private" hidden>시크릿 창입니다. 여기서 본 페이지와 로그인은 시크릿 창을 모두 닫으면 사라지고, 방문 기록에도 남지 않습니다. 내려받은 파일과 추가한 즐겨찾기는 남습니다.</p>
+    <div class="shortcuts" id="shortcuts">
       <a class="shortcut" href="https://www.youtube.com/">
         <span class="tile" style="background:#ff3b30">▶</span><span class="label">YouTube</span>
       </a>
@@ -149,6 +152,11 @@
   <div class="footer">thuthi-browser</div>
   <script>
     fetch('/api/state').then((r) => r.json()).then((s) => {
+      if (s.private) {
+        document.documentElement.dataset.private = '';
+        document.getElementById('private').hidden = false;
+        document.getElementById('shortcuts').hidden = true;
+      }
       const name = { bing: 'Bing', google: 'Google', naver: 'NAVER' }[s.settings.searchEngine];
       if (name) document.getElementById('q').placeholder = `${name}에서 검색하거나 주소 입력`;
     }).catch(() => {});

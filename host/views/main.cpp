@@ -7,7 +7,7 @@
 #include <QTimer>
 
 #include "app.h"
-#include "browser_tabs.h"
+#include "all_tabs.h"
 #include "chrome_ui.h"
 #include "cdp_server.h"
 #include "control_server.h"
@@ -15,9 +15,13 @@
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
 #include "pb_bridge.h"
+#include "vault.h"
 #include "views_window.h"
 
 #if defined(Q_OS_UNIX)
+#include <QSocketNotifier>
+#include <csignal>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 #if defined(OS_WIN)
@@ -28,6 +32,37 @@
 #endif
 #if defined(OS_MAC)
 #include "include/wrapper/cef_library_loader.h"
+#endif
+
+#if defined(Q_OS_UNIX)
+// CEF would end the process on the spot, and with it what was not saved yet.
+// Logging out and `kill` close the windows instead, like the user would.
+static int g_signal_pipe[2];
+
+static void QuitOnSignals() {
+  if (pipe(g_signal_pipe) != 0) return;
+  for (int end : g_signal_pipe) {
+    fcntl(end, F_SETFD, FD_CLOEXEC);  // macOS has no pipe2()
+    fcntl(end, F_SETFL, O_NONBLOCK);
+  }
+  auto* notifier = new QSocketNotifier(g_signal_pipe[0], QSocketNotifier::Read,
+                                       QCoreApplication::instance());
+  QObject::connect(notifier, &QSocketNotifier::activated, notifier,
+                   [notifier]() {
+                     notifier->setEnabled(false);
+                     ViewsWindow::quit();
+                   });
+  struct sigaction action = {};
+  action.sa_handler = [](int) {
+    const char byte = 0;
+    [[maybe_unused]] const ssize_t n = write(g_signal_pipe[1], &byte, 1);
+  };
+  // A second one ends it for good.
+  action.sa_flags = SA_RESETHAND;
+  for (int signal : {SIGTERM, SIGINT, SIGHUP}) {
+    sigaction(signal, &action, nullptr);
+  }
+}
 #endif
 
 static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
@@ -44,18 +79,22 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   const QStringList initialUrls = UrlsFromArguments(args, QDir::currentPath());
   for (const QString& arg : args) {
     if (arg.startsWith("--tabs=")) {
-      BrowserTabs::instance()->forceTabsPosition(arg.mid(7));
+      AllTabs::instance()->forceTabsPosition(arg.mid(7));
     }
   }
 
   CefSettings settings;
-  settings.no_sandbox = true;
+  settings.no_sandbox = !SandboxActive();
+  if (settings.no_sandbox) qWarning("pages run without a sandbox");
   settings.windowless_rendering_enabled = false;
   const bool cef_loop = CanUseCefMessageLoop();
   settings.external_message_pump = !cef_loop;
   settings.remote_debugging_port = 0;
   settings.persist_session_cookies = true;
   settings.log_severity = LOGSEVERITY_WARNING;
+#if defined(Q_OS_UNIX)
+  settings.disable_signal_handlers = true;
+#endif
 
   CefString(&settings.root_cache_path)
       .FromString(QDir::toNativeSeparators(ProfileDir()).toStdString());
@@ -66,7 +105,12 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
     const int code = CefGetExitCode();
     return code == CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED ? 0 : code;
   }
-  RegisterChromeSchemeHandler();
+#if defined(Q_OS_UNIX)
+  QuitOnSignals();
+#endif
+  RegisterChromeSchemeHandler(CefRequestContext::GetGlobalContext());
+  SetChromeApiHandler(&ViewsWindow::answer);
+  SetRelaunchHandler(&ViewsWindow::relaunch);
 
   ControlServer control_server;
   QString controlName = qEnvironmentVariable("CB_CONTROL_SOCKET");
@@ -108,13 +152,10 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
     pump_timer.start(16);
   }
 
-  int result = 0;
-  {
-    ViewsWindow* window = new ViewsWindow();
-    window->Create(initialUrls);
-    result = cef_loop ? RunCefMessageLoop() : qt_app.exec();
-  }
+  ViewsWindow::start(initialUrls, args.contains("--private-window"));
+  const int result = cef_loop ? RunCefMessageLoop() : qt_app.exec();
 
+  Vault::instance()->shutdown();
   PbBridge::instance()->shutdown();
   cdp_server.shutdown();
   if (!cef_loop) {

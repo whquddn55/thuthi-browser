@@ -15,6 +15,7 @@ add_custom_command(
           "kSettingsHtml=${CMAKE_SOURCE_DIR}/ui/chrome/settings.html"
           "kErrorHtml=${CMAKE_SOURCE_DIR}/ui/chrome/error.html"
           "kTokensCss=${CMAKE_SOURCE_DIR}/ui/chrome/tokens.css"
+          "kPageJs=${CMAKE_SOURCE_DIR}/ui/page/page.js"
           "kPbBridge=${CMAKE_SOURCE_DIR}/scripts/pb-bridge.mjs"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
@@ -24,13 +25,17 @@ add_custom_command(
     "${CMAKE_SOURCE_DIR}/ui/chrome/settings.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/error.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/tokens.css"
+    "${CMAKE_SOURCE_DIR}/ui/page/page.js"
     "${CMAKE_SOURCE_DIR}/scripts/pb-bridge.mjs"
   COMMENT "Embedding thuthi-browser chrome UI assets"
   VERBATIM)
 
 set(CEF_APP_TARGET "thuthi_browser_views")
+set(MONOCYPHER_DIR "${CMAKE_SOURCE_DIR}/third_party/monocypher")
 set(VIEWS_SRCS
   main.cpp
+  all_tabs.cpp
+  all_tabs.h
   app.cpp
   app.h
   browser_tab.cpp
@@ -43,16 +48,33 @@ set(VIEWS_SRCS
   chrome_ui.h
   control_server.cpp
   control_server.h
+  page_script.cpp
+  page_script.h
+  favorites_import.cpp
+  favorites_import.h
   pb_bridge.cpp
   pb_bridge.h
+  site_data.cpp
+  site_data.h
+  suggestions.cpp
+  suggestions.h
   thb_scheme.h
   views_window.cpp
   views_window.h
   url_util.cpp
   url_util.h
+  user_data.cpp
+  user_data.h
+  vault.cpp
+  vault.h
+  "${MONOCYPHER_DIR}/monocypher.c"
+  "${MONOCYPHER_DIR}/monocypher.h"
   "${CHROME_ASSETS_H}"
 )
 set(CMAKE_AUTOMOC ON)
+# Not our code, so not our warnings.
+set_source_files_properties("${MONOCYPHER_DIR}/monocypher.c" PROPERTIES
+  SKIP_AUTOMOC ON COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
 
 if(OS_LINUX)
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
@@ -61,7 +83,7 @@ if(OS_LINUX)
 
   add_executable(${CEF_APP_TARGET} ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   target_link_libraries(${CEF_APP_TARGET} PRIVATE
@@ -82,7 +104,7 @@ elseif(OS_WINDOWS)
 
   add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)
@@ -105,7 +127,7 @@ elseif(OS_MAC)
 
   add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)
@@ -135,9 +157,13 @@ elseif(OS_MAC)
     file(WRITE "${_helper_info_plist}" "${_plist_contents}")
 
     add_executable(${_helper_target} MACOSX_BUNDLE
-      ${CMAKE_CURRENT_SOURCE_DIR}/mac/process_helper_mac.cc)
+      ${CMAKE_CURRENT_SOURCE_DIR}/mac/process_helper_mac.cc
+      ${CMAKE_CURRENT_SOURCE_DIR}/page_script.cpp
+      "${CHROME_ASSETS_H}")
     SET_EXECUTABLE_TARGET_PROPERTIES(${_helper_target})
-    target_include_directories(${_helper_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(${_helper_target} PROPERTIES AUTOMOC OFF)
+    target_include_directories(${_helper_target} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
     add_dependencies(${_helper_target} libcef_dll_wrapper)
     target_link_libraries(${_helper_target} PRIVATE
       libcef_dll_wrapper ${CEF_STANDARD_LIBS})

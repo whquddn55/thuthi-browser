@@ -1,16 +1,10 @@
 #pragma once
 
-#include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
-#include <QSet>
 #include <QString>
-#include <QStringList>
 #include <QVariantList>
-#include <atomic>
-
-#include "include/cef_base.h"
-#include "include/cef_download_handler.h"
 
 class BrowserTab;
 
@@ -21,28 +15,6 @@ struct TabGroup {
   bool collapsed = false;
 };
 
-// An agent at work in some of the tabs, as its driver describes it over CDP
-// (ThuthiBrowser.setAgentSession).
-struct AgentSession {
-  QString id;
-  QString name;
-  QString color;
-  QString status;
-  // working | taken (the user took over) | handed (the agent asks the user to
-  // take over; status says what for)
-  QString state;
-  QList<int> tab_ids;
-};
-
-struct DownloadEntry {
-  qint64 id = 0;
-  QString name;
-  QString path;
-  QString state;  // in_progress | completed | canceled
-  qint64 received = 0;
-  qint64 total = 0;
-};
-
 struct TabOptions {
   bool activate = true;
   bool agent = false;
@@ -50,95 +22,76 @@ struct TabOptions {
   int group_id = 0;
 };
 
-// Owns the tab list, active tab selection, tab groups, and the view geometry
-// shared by every tab's off-screen browser.
+// The tabs of one window: their order, which one is in front, groups, and the
+// search in the page. AllTabs has what the windows share.
 class BrowserTabs : public QObject {
   Q_OBJECT
-  Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
-  Q_PROPERTY(int activeIndex READ activeIndex NOTIFY activeChanged)
-  Q_PROPERTY(QString activeUrl READ activeUrl NOTIFY activeMetaChanged)
-  Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY activeMetaChanged)
-  Q_PROPERTY(bool activeLoading READ activeLoading NOTIFY activeMetaChanged)
 
  public:
-  static BrowserTabs* instance();
+  BrowserTabs(bool is_private, QObject* parent);
 
-  explicit BrowserTabs(QObject* parent = nullptr);
+  int windowId() const { return window_id_; }
+  // Nothing done in a private window is written down.
+  bool isPrivate() const { return is_private_; }
 
-  QVariantList tabs() const;
   int activeIndex() const { return activeIndex_; }
-  QString activeUrl() const;
-  QString activeTitle() const;
   bool activeLoading() const;
-
   BrowserTab* activeTab() const;
+  int activeTabId() const;
   BrowserTab* tabById(int id) const;
-  BrowserTab* tabByTargetId(const QString& targetId) const;
   const QList<BrowserTab*>& tabList() const { return tabs_; }
 
   const QList<TabGroup>& groupList() const { return groups_; }
   TabGroup* groupById(int id);
-  const QList<AgentSession>& agentSessions() const { return agents_; }
-  void setAgentSession(const AgentSession& session);
-  void removeAgentSession(const QString& id);
-  // The user takes the tabs of an agent over, or gives them back. Its driver
-  // answers with setAgentSession.
-  void requestAgentControl(const QString& id, bool user) {
-    emit agentControlRequested(id, user);
-  }
-  // Whether pages may open tabs without a click.
-  bool blockPopups() const { return block_popups_; }
-  void setBlockPopups(bool block) { block_popups_ = block; }
-  const QList<DownloadEntry>& downloadList() const { return downloads_; }
-  void setDownloadCallback(qint64 id,
-                           CefRefPtr<CefDownloadItemCallback> callback);
-  bool hasRunningDownloads() const;
   bool hasPopupsOf(int tabId) const;
-  // Milliseconds after which hidden tabs give their memory back; 0 is never.
-  int discardDelay() const { return discard_delay_; }
-  void setDiscardDelay(int ms);
-  void cancelDownload(qint64 id);
-  void clearFinishedDownloads();
   void requestCopy(const QString& text) { emit copyRequested(text); }
   void requestSearch(const QString& text) { emit searchRequested(text); }
+  void requestWindow(const QString& url, bool is_private) {
+    emit windowRequested(url, is_private);
+  }
+
   // Set once the window starts closing, so browsers going away are not
   // mistaken for the user closing tabs.
   bool shuttingDown() const { return shutting_down_; }
   void setShuttingDown(bool value) { shutting_down_ = value; }
-  void updateDownload(qint64 id, const QString& name, const QString& path,
-                      const QString& state, qint64 received, qint64 total);
+  // The window is gone, and its pages with it. This object goes as soon as the
+  // last of them has.
+  void windowGone();
+  void deleteWhenEmpty();
 
   // Opens a foreground tab and returns its index.
-  Q_INVOKABLE int createTab(const QString& url);
+  int createTab(const QString& url);
   BrowserTab* openTab(const QString& url, const TabOptions& options);
   // Popups: CEF creates the browser, so the tab is registered in two steps.
   BrowserTab* preparePopup(BrowserTab* opener, const QString& url);
   void commitPopup(BrowserTab* tab, bool activate);
-  // Session restore: tabs load when first activated.
-  int restoreGroup(const QString& title, const QString& color, bool collapsed);
-  int restoreTab(const QString& url, const QString& title,
-                 const QString& favicon, int groupId);
-  void finishRestore(int activeId);
+  // Moves a tab here, page and all. |index| -1 is the end.
+  void takeOver(BrowserTabs* from, int id, int index, bool activate);
+
+  // What a restart needs, and back: {tabs, groups, active}.
+  QJsonObject sessionJson() const;
+  void restoreSession(const QJsonObject& session);
   void reopenClosedTab();
+
   void activateRelative(int offset);
-  Q_INVOKABLE void closeTab(int index);
-  Q_INVOKABLE void closeTabById(int id);
-  void reapTab(BrowserTab* tab);
-  Q_INVOKABLE void setActiveById(int id);
-  Q_INVOKABLE int activeTabId() const;
-  Q_INVOKABLE void setActiveIndex(int index);
-  Q_INVOKABLE void navigate(const QString& url);
-  Q_INVOKABLE void goBack();
-  Q_INVOKABLE void goForward();
-  Q_INVOKABLE void reload();
+  void closeTab(int index);
+  void closeTabById(int id);
+  void setActiveById(int id);
+  void setActiveIndex(int index);
+  void navigate(const QString& url);
+  void goBack();
+  void goForward();
   void reloadTab(int id, bool ignoreCache);
-  Q_INVOKABLE void stop();
-  Q_INVOKABLE bool canGoBack() const;
-  Q_INVOKABLE bool canGoForward() const;
-  Q_INVOKABLE void moveTabById(int id, int index);
-  Q_INVOKABLE double activeZoomLevel() const;
-  Q_INVOKABLE void setActiveZoomLevel(double level);
+  void stop();
+  bool canGoBack() const;
+  bool canGoForward() const;
+  void moveTabById(int id, int index);
+  // Pinned tabs stay at the front, shown by their icon only.
+  void setTabPinned(int id, bool pinned);
+  int pinnedCount() const;
+  double activeZoomLevel() const;
   void notifyShortcut(const QString& name) { emit shortcut(name); }
+
   QString findText() const { return find_text_; }
   int findCount() const { return find_count_; }
   int findOrdinal() const { return find_ordinal_; }
@@ -146,84 +99,65 @@ class BrowserTabs : public QObject {
   void startFind(const QString& text, bool forward, bool matchCase);
   void findNext(bool forward);
   void stopFind();
-  Q_INVOKABLE void setParentHandle(qulonglong handle);
-  Q_INVOKABLE void setViewSize(int width, int height);
 
-  // Tab groups
-  Q_INVOKABLE int createGroup(const QString& title, const QString& color,
-                              const QVariantList& tabIds);
-  Q_INVOKABLE void setGroupTitle(int groupId, const QString& title);
-  Q_INVOKABLE void setGroupColor(int groupId, const QString& color);
-  Q_INVOKABLE void setGroupCollapsed(int groupId, bool collapsed);
-  Q_INVOKABLE void closeGroup(int groupId);
-  Q_INVOKABLE void ungroupGroup(int groupId);
-  Q_INVOKABLE void setTabGroup(int tabId, int groupId);
-
-  // Tab strip position: "top" (default) or "left"
-  QString tabsPosition() const { return tabsPosition_; }
-  bool tabsPositionForced() const { return tabs_position_forced_; }
-  void forceTabsPosition(const QString& position);
-  Q_INVOKABLE bool setTabsPosition(const QString& position);
+  int createGroup(const QString& title, const QString& color,
+                  const QVariantList& tabIds);
+  void setGroupTitle(int groupId, const QString& title);
+  void setGroupColor(int groupId, const QString& color);
+  void setGroupCollapsed(int groupId, bool collapsed);
+  void closeGroup(int groupId);
+  void ungroupGroup(int groupId);
+  void setTabGroup(int tabId, int groupId);
 
  signals:
   void tabsChanged();
   void activeChanged();
-  void activeFrameUpdated();
   void activeMetaChanged();
   void tabCreated(int id);
   void tabClosed(int id);
-  // Emitted right before a tab's browser is closed so the Views window can
-  // make a hidden CefBrowserView visible (closing a hidden view tears down the
-  // CEF Views window).
-  void tabWillClose(int id);
+  // Right before a tab's view leaves this window, for good or for another one.
+  void tabWillLeave(int id);
+  void tabArrived(int id);
   void tabFocused(int id);
   void tabFocusLost(int id);
   void tabMetaChanged(int id);
   void tabBrowserReady(int id);
-  void tabWillDiscard(int id);
   void groupsChanged();
-  void agentsChanged();
-  void agentControlRequested(const QString& id, bool user);
-  void tabsPositionChanged();
   void shortcut(const QString& name);
-  void downloadsChanged();
-  void downloadStarted();
   void findChanged();
   void copyRequested(const QString& text);
   void searchRequested(const QString& text);
+  void windowRequested(const QString& url, bool is_private);
+  void windowReopened(const QJsonObject& session);
+  // The last tab is to be closed, which takes the window along.
+  void closeRequested();
   void promptsChanged(int id);
+  void loginShown(int id);
+  void loginMade(int id);
+  void textsToTranslate(int id, const QString& frame, const QString& json);
   void fullscreenRequested(bool fullscreen);
 
  private:
   void connectTab(BrowserTab* tab);
   void insertTab(BrowserTab* tab, bool activate);
+  void announce(BrowserTab* tab);
   int indexAfterClosing(int index);
+  void removeAt(int index);
   void pruneEmptyGroups();
-  void clearFindState(bool stop_on_active);
-  void updateAgentTabs();
+  void clearFindState();
 
+  const int window_id_;
+  const bool is_private_;
+  bool gone_ = false;
   QList<BrowserTab*> tabs_;
-  int discard_delay_ = 0;
   int return_to_ = 0;  // tab in front when the active one was opened
-  QSet<BrowserTab*> closed_tabs_;  // waiting for their last reference
   QList<TabGroup> groups_;
-  QList<AgentSession> agents_;
-  std::atomic<bool> block_popups_{false};
-  QList<DownloadEntry> downloads_;
-  QStringList closed_urls_;
-  QHash<qint64, CefRefPtr<CefDownloadItemCallback>> download_callbacks_;
+  QList<QJsonObject> closed_;  // a private window keeps its own
   bool shutting_down_ = false;
-  bool tabs_position_forced_ = false;
   int activeIndex_ = -1;
-  int nextId_ = 1;
-  int nextGroupId_ = 1;
-  QString tabsPosition_ = "top";
   QString find_text_;
   bool find_case_ = false;
   int find_count_ = 0;
   int find_ordinal_ = 0;
   bool find_done_ = false;
-  CefWindowHandle parentHandle_ = 0;
-  int viewWidth_ = 1024;
-  int viewHeight_ = 700;
 };

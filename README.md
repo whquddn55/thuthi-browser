@@ -34,11 +34,13 @@ scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거
 | 옵션 | 뜻 |
 | --- | --- |
 | `URL ...`, `--open=a,b` | 열 페이지. 있는 파일 경로도 된다. 이미 실행 중이면 그 창에 탭으로 열린다 |
+| `--new-window`, `--private-window` | 새 창 / 시크릿 창으로 연다 |
 | `--tabs=top\|left`, `CB_TABS_POSITION` | 탭 위치 |
 | `CB_PROFILE_DIR` | 프로필 폴더 |
 | `CB_PARALLEL_BROWSER=0\|1` | parallel-browser 연결을 이번 실행만 끄거나 켠다 |
 | `CB_TAB_DISCARD_MS` | 보지 않은 탭을 재울 때까지의 시간. `0`은 재우지 않음 |
 | `CB_DISABLE_GPU=1` | GPU 없는 환경용 |
+| `CB_NO_SANDBOX=1` | 페이지 샌드박스를 끈다. 문제를 찾을 때만 쓴다 |
 | `CB_SINGLE_PROCESS=1` | 실험용. 크래시 격리가 없어진다 |
 
 프로필은 `CB_PROFILE_DIR` → 현재 폴더의 `profile-app`(이미 있을 때만) → 사용자 데이터 폴더
@@ -46,15 +48,35 @@ scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거
 
 ## 기능
 
-- 탭: 그룹(색·이름·접기), 드래그 정렬, 위/왼쪽 배치, 닫은 탭 다시 열기, 이전 탭·창 크기 복원, 오래 안 쓴 탭 재우기(선택)
-- 주소창 검색(Bing/Google/네이버), 즐겨찾기, 방문 기록, 작업 공간, 다운로드
+- 탭: 그룹(색·이름·접기), 고정, 음소거와 소리 표시, 드래그 정렬, 위/왼쪽 배치, 닫은 탭 다시 열기, 이전 탭·창 크기 복원, 오래 안 쓴 탭 재우기(선택)
+- 창: 여러 창, 시크릿 창(기록·쿠키·비밀번호를 남기지 않는다), 탭을 끌어 새 창으로 떼어 내기
+- 주소창: 검색(Bing/Google/네이버), 즐겨찾기·기록·열린 탭 자동완성
+- 즐겨찾기: 막대, 폴더, Edge/Chrome 등에서 바로 가져오기, HTML 파일 가져오기(Firefox·Safari는 HTML로 내보내서)
+- 비밀번호 저장과 채우기([아래](#비밀번호))
+- 방문 기록·쿠키·캐시 지우기, 사이트마다 권한 정하기와 데이터 지우기
+- 다운로드: 폴더 고르기, 저장할 위치를 매번 묻기
+- 어두운 테마(시스템/밝게/어둡게), 페이지 번역(이 컴퓨터 안에서. 언어마다 처음 한 번 모델을 내려받는다)
+- 작업 공간
 - 페이지 내 찾기, 확대/축소, 전체 화면, PDF로 저장, 개발자 도구
 - 권한 요청, HTTP 로그인, 멈춘 페이지 복구
 - 팝업(`window.opener` 유지)은 새 탭으로 열린다. 기본은 허용이고, 설정의 **팝업 차단**을 켜면 클릭 없이 열리는 것만 막는다
-- 없는 것: 확장 프로그램(CEF minimal에 API가 없음), 여러 창(Ctrl+N), MS 계정, Copilot
+- 없는 것: 확장 프로그램(CEF minimal에 API가 없음), 종이 인쇄(PDF 저장만), 기기 간 동기화, MS 계정, Copilot
 
 주요 단축키: `Ctrl+T/W/Shift+T`, `Ctrl+Tab`, `Ctrl+1..9`, `Ctrl+L`, `Ctrl+F`, `Ctrl+R`, `Ctrl+P`, `Ctrl+J`,
-`Ctrl+ +/-/0`, `Alt+←/→`, `F5`, `F11`, `F12`, `Ctrl+Shift+W`.
+`Ctrl+ +/-/0`, `Alt+←/→`, `F5`, `F11`, `F12`, `Ctrl+Shift+W`, `Ctrl+N`, `Ctrl+Shift+N`(시크릿), `Ctrl+M`(음소거),
+`Ctrl+D`, `Ctrl+Shift+B`(즐겨찾기 막대), `Ctrl+Shift+L`(비밀번호 채우기), `Ctrl+Shift+Delete`(기록 지우기).
+
+## 비밀번호
+
+운영체제의 키링을 쓰지 않는다. 브라우저 안의 금고 파일(`thuthi-vault.json`) 하나에 보관하고, 금고 비밀번호로만 열린다.
+
+- 금고 비밀번호는 어디에도 저장하지 않는다. **잊으면 되찾을 방법이 없다.**
+- Argon2id(256MiB, 3회)로 만든 키가 XChaCha20-Poly1305로 전부를 암호화한다. 사이트 주소와 아이디도 읽을 수 없고, 고친 파일은 열리지 않는다
+- 시작할 때 잠겨 있고, 쓰지 않으면 15분(설정) 뒤 다시 잠긴다. 보거나 복사하려면 비밀번호를 다시 넣어야 하고, 복사한 것은 30초 뒤 클립보드에서 지운다
+- 스스로 채우지 않는다. 사용자가 누르거나 단축키를 쓸 때, 저장한 곳과 정확히 같은 주소의 HTTPS 페이지(또는 이 컴퓨터의 `localhost`)에만 채운다
+- 에이전트와 웹 페이지는 금고에 닿을 수 없다. 프로그램이 한 번이라도 조작한 탭에는 비밀번호를 채우지 않는다
+- 시크릿 창과 에이전트 탭의 로그인은 저장하지 않는다
+- 막지 못하는 것: 이미 이 컴퓨터를 장악한 프로그램(키 입력 가로채기 등)과, 채운 뒤 그 사이트 스스로 하는 일
 
 ## parallel-browser
 
@@ -82,8 +104,9 @@ node scripts/poc-cdp.mjs     # Playwright connectOverCDP('ws+unix://...') 점검
 ## 시험
 
 ```bash
-tests/ui_test.py                       # 전부 (약 40초)
+tests/ui_test.py                       # 전부 (약 1분 30초)
 tests/ui_test.py find menu             # 골라서
+tests/ui_test.py translation           # 번역. 모델을 내려받으므로 이름을 적을 때만 돈다
 tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 ```
 
@@ -94,21 +117,22 @@ tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 
 - `host/views/` 브라우저 본체 (Linux/Windows/macOS 공통)
 - `ui/chrome/` 크롬 UI, 새 탭·설정·오류 페이지. 빌드할 때 실행 파일에 들어간다
+- `ui/page/` 웹 페이지 안에서 도는 스크립트 (로그인 칸 찾기, 번역)
+- `third_party/monocypher/` 비밀번호 금고의 암호화 (Monocypher 4.0.3 원본 그대로)
 - `scripts/` CLI, 브리지, CEF 내려받기, 점검 스크립트
 - `tests/` UI 시험
 - `host/app/`, `host/poc/` 리눅스 전용 초기 시제품 (QML, 최소 실행)
 - `docs/` 초기 실측 기록
 
-## 측정값 (2026-12-24, Linux x64, 로컬 페이지, PSS 합계)
+## 측정값 (2026-12-25, Linux x64, 로컬 페이지, PSS 합계)
 
 | | 1탭 | 5탭 | 가만히 둘 때 CPU |
 | --- | --- | --- | --- |
-| 현재 | 378MB | 412MB | 1% 미만 |
+| 현재 | 374MB | 402MB | 1% 미만 |
 | 이전 (c7bb78f) | 366MB | 416MB | 107% |
 
 ## 남은 일
 
 - Windows/macOS 실제 빌드와 실행 확인. macOS는 Cocoa 이벤트 루프 통합 포함
-- CEF 샌드박스 켜기 (`USE_SANDBOX=OFF`로 빌드한다)
-- 여러 창
+- Windows/macOS의 페이지 샌드박스. 리눅스는 켜져 있다(사용자 네임스페이스를 쓸 수 있을 때. 설정 → 정보에 상태가 나온다)
 - Android: Kotlin + 시스템 WebView 셸

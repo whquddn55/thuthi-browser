@@ -14,12 +14,14 @@ import concurrent.futures
 import http.client
 import http.server
 import json
+import math
 import os
 import pathlib
 import random
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -29,6 +31,18 @@ import traceback
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "build/host/poc/Release/thuthi_browser_views"
 
+
+def tone(seconds, rate=8000):
+    """A sound as a data: address."""
+    samples = b"".join(struct.pack("<h", int(9000 * math.sin(i * 440 * 2 * math.pi / rate)))
+                       for i in range(int(rate * seconds)))
+    head = (b"RIFF" + struct.pack("<I", 36 + len(samples)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) +
+            b"data" + struct.pack("<I", len(samples)))
+    return "data:audio/wav;base64," + base64.b64encode(head + samples).decode()
+
+
+WAV = tone(2)
 PAGES = {
     "/a.html": "<title>a</title><h1>a</h1>",
     "/b.html": "<title>b</title><h1>b</h1>",
@@ -47,6 +61,31 @@ PAGES = {
                  "e=>document.title='geo:'+e.code)\">geo</button>"
                  "<a href=file.bin download>download</a>"
                  "<a href=slow.bin download>slow</a>",
+    "/theme.html": "<title>?</title><script>const m=matchMedia('(prefers-color-scheme: dark)');"
+                   "const f=()=>document.title=m.matches?'dark':'light';f();m.onchange=f</script>",
+    "/guide.html": "<title>Guide to apples</title><h1>guide</h1>",
+    "/script.html": "<title>no script</title>"
+                    "<script>setTimeout(()=>document.title='script ran',300)</script>",
+    "/store.html": "<title>store</title><script>if(!location.search){"
+                   "document.cookie='c=1;max-age=9999';localStorage.x=1;indexedDB.open('d')}"
+                   "setTimeout(async()=>document.title=`cookies ${document.cookie?1:0}, "
+                   "local ${localStorage.length}, "
+                   "databases ${(await indexedDB.databases()).length}`,700)</script>",
+    "/sound.html": "<title>sound</title><style>body{margin:0}button{display:block;width:300px;"
+                   "height:50px;margin:0 0 10px}</style>"
+                   "<button onclick='new Audio(WAV).play()'>element</button>"
+                   "<button onclick='c=new AudioContext;o=c.createOscillator();"
+                   "o.connect(c.destination);o.start();setTimeout(()=>c.close(),2000)'>"
+                   f"oscillator</button><script>WAV='{WAV}'</script>",
+    "/signin.html": "<title>signin</title><form action=welcome.html style='padding:40px'>"
+                    "<input id=u name=u autocomplete=username><br>"
+                    "<input id=p name=p type=password><br><button>Log in</button></form><script>"
+                    "u.oninput=p.oninput=()=>document.title=u.value+':'+p.value</script>",
+    "/welcome.html": "<title>welcome</title>",
+    "/english.html": "<html lang=en><title>Spring weather</title><h1>The weather in spring</h1>"
+                     "<p id=p1>Click <a href=a.html>here</a> to <b>continue</b> reading the "
+                     "article about the weather.</p><p id=p2>The committee said on Monday that "
+                     "<a href=b.html>the new library</a> would call <code>code()</code>.</p>",
     "/login.html": "<title>welcome</title>",
     "/moves.html": "<title>moves</title><script>"
                    "setTimeout(()=>history.replaceState(0,'','?moved'),1500)</script>",
@@ -84,11 +123,20 @@ class Pages(http.server.BaseHTTPRequestHandler):
             return self.wfile.write(b"locked")
         if path == "/ping":
             PINGS[self.path] = time.monotonic()
+        if path.startswith("/to/"):
+            self.send_response(302)
+            self.send_header("Location", self.path[len("/to/"):])
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        sandboxed = path.startswith("/sandboxed/")
+        path = path.removeprefix("/sandboxed")
         body = b"x" * 300000 if path == "/file.bin" else PAGES.get(path, "").encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream"
                          if path == "/file.bin" else "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if sandboxed:
+            self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-forms")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -143,9 +191,12 @@ class Cdp:
             size = int.from_bytes(self.file.read(2 if size == 126 else 8), "big")
         return json.loads(self.file.read(size))
 
-    def call(self, method, **params):
+    def call(self, method, session=None, **params):
         self.id += 1
-        data = json.dumps({"id": self.id, "method": method, "params": params}).encode()
+        message = {"id": self.id, "method": method, "params": params}
+        if session:
+            message["sessionId"] = session
+        data = json.dumps(message).encode()
         size = bytes([128 | len(data)]) if len(data) < 126 else \
             bytes([128 | 126]) + len(data).to_bytes(2, "big")
         self.socket.sendall(b"\x81" + size + bytes(4) + data)  # masked with zeros
@@ -165,8 +216,8 @@ class Browser:
 
     running = set()
 
-    def __init__(self, binary, web, urls, env={}):
-        self.binary, self.web = binary, web
+    def __init__(self, binary, web, urls, env={}, files={}):
+        self.binary, self.web, self.files = binary, web, files
         self.helpers, self.process = [], None
         Browser.running.add(self)
         try:
@@ -177,6 +228,10 @@ class Browser:
 
     def set_up(self, urls, env):
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="thb-ui-"))
+        self.profile = self.dir / ".local/share/thuthi-browser"
+        for name, content in self.files.items():
+            (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / name).write_text(json.dumps(content))
         while True:
             self.display = random.randint(3000, 9000)
             if not os.path.exists(f"/tmp/.X11-unix/X{self.display}"):
@@ -292,6 +347,20 @@ class Browser:
                         t["url"].split("/")[-1].split("?")[0].replace(".html", "")
                         for t in self.tabs())
 
+    def windows(self):
+        """names() of each window."""
+        windows = {}
+        for tab in self.tabs():
+            windows.setdefault(tab["windowId"], []).append(
+                ("*" if tab["active"] else "") +
+                tab["url"].split("/")[-1].split("?")[0].replace(".html", ""))
+        return [" ".join(names) for _, names in sorted(windows.items())]
+
+    def data(self, name="thuthi-ui.json"):
+        """What the browser has saved."""
+        path = self.profile / name
+        return json.loads(path.read_text()) if path.exists() else {}
+
     def window(self):
         out = self.run("xdotool", "search", "--onlyvisible", "--class", "thuthi-browser").split()
         return out[-1] if out else ""
@@ -350,9 +419,16 @@ class Browser:
 TESTS = {}
 
 
-def test(*urls, **env):
+ONLINE = set()  # need the internet, and run only when named
+
+
+def test(*urls, FILES={}, ONLINE=False, **env):
+    """FILES are put into the home folder first, everything else is environment."""
     def register(function):
-        TESTS[function.__name__.removeprefix("test_")] = (function, urls, env)
+        name = function.__name__.removeprefix("test_")
+        TESTS[name] = (function, urls, env, FILES)
+        if ONLINE:
+            globals()["ONLINE"].add(name)
         return function
     return register
 
@@ -828,12 +904,534 @@ def test_crashed_pages_recover(b):
     b.expect("tab click", b.names, "*error type")
 
 
+@test("a.html", "type.html")
+def test_windows(b):
+    b.key("ctrl+n")
+    b.expect("a second window", b.windows, ["a *type", "*newtab"])
+    time.sleep(.8)
+    b.type(f"{b.web[7:]}/b.html\n")
+    b.expect("typing goes to the new window", b.windows, ["a *type", "*b"])
+    b.quit()
+    b.start()
+    b.expect("both come back", b.windows, ["a *type", "*b"])
+    time.sleep(.5)
+    b.key("ctrl+shift+w")
+    b.expect("one closed", lambda: len(b.windows()), 1)
+    time.sleep(.6)
+    b.key("ctrl+shift+t")
+    b.expect("and opened again", lambda: len(b.windows()), 2)
+
+
+@test("a.html")
+def test_private_window(b):
+    b.key("ctrl+shift+n")
+    private = lambda: [w["private"] for w in b.api("GET", "/windows")["windows"]].count(True)
+    b.expect("a private window", private, 1)
+    time.sleep(1)
+    b.type(f"{b.web[7:]}/signin.html?marker\n")
+    time.sleep(1.2)
+    b.click(230, 200)
+    b.type("marker\tmarker\n")  # logs in
+    time.sleep(3.2)  # everything is saved by then
+    b.expect("scripts do not see it", b.windows, ["*a"])
+    traces = lambda: b.run("grep", "-rl", "marker", str(b.dir / ".local"))
+    assert not traces(), f"left on disk: {traces()}"
+    b.key("ctrl+shift+w")
+    b.expect("closed", private, 0)
+    b.quit()
+    assert not traces(), f"left on disk: {traces()}"
+
+
+@test("a.html", "b.html", "type.html")
+def test_pinning_and_tearing_off(b):
+    b.key("ctrl+2", "ctrl+m")
+    state = lambda name: [t["title"] for t in b.tabs() if t[name]]
+    b.expect("muted", lambda: state("muted"), ["b"])
+    b.click(440, 70, button=3)
+    time.sleep(.5)
+    b.key("Down", "Down", "Down", "Down", "Return")
+    b.expect("pinned", lambda: state("pinned"), ["b"])
+    b.expect("pinned tabs come first", b.names, "*b a type")
+    time.sleep(.4)
+    b.drag(420, 70, 30, 260)
+    b.expect("torn off", b.windows, ["b *a", "*type"])
+    time.sleep(1)
+    b.type("abc")
+    b.expect("typing in the torn off tab", lambda: "v:abc" in [t["title"] for t in b.tabs()], True)
+
+
+@test("sound.html", "a.html")
+def test_tabs_with_sound(b):
+    audible = lambda: [t["title"] for t in b.tabs() if t["audible"]]
+    b.key("ctrl+1")
+    time.sleep(.4)
+    for y, what in ((160, "an element"), (220, "an oscillator")):
+        b.click(200, y)
+        b.expect(what, audible, ["sound"])
+        b.expect(f"{what} has ended", audible, [], 8)
+
+
+@test("guide.html", "b.html")
+def test_suggestions(b):
+    b.key("ctrl+t")
+    time.sleep(.6)
+    b.type("127.0")
+    time.sleep(.5)
+    b.key("Return")
+    b.expect("the host is completed", lambda: b.active()["url"], b.web + "/")
+    b.key("ctrl+l")
+    b.type("apples")
+    time.sleep(.5)
+    b.key("Down", "Return")
+    b.expect("goes to the open tab", lambda: b.active()["title"], "Guide to apples")
+    b.key("ctrl+w")
+    time.sleep(.5)
+    b.key("ctrl+t")
+    time.sleep(.5)
+    b.type("guide")
+    time.sleep(.6)
+    b.click(400, 197)
+    b.expect("a click on a visited page", lambda: b.active()["title"], "Guide to apples")
+    b.key("ctrl+l")
+    b.type(b.web[7:] + "/a.html\n", delay=5)
+    b.expect("typed quickly", lambda: b.active()["url"], b.web + "/a.html")
+
+
+BOOKMARKS = {"roots": {"bookmark_bar": {"type": "folder", "name": "bar", "children": [
+    {"type": "url", "name": "Imported", "url": "https://a.example/"},
+    {"type": "folder", "name": "Work", "children": [
+        {"type": "url", "name": "Inner", "url": "https://b.example/"}]}]}}}
+
+
+@test("a.html", "type.html", FILES={".config/microsoft-edge/Default/Bookmarks": BOOKMARKS})
+def test_favorites(b):
+    def favorites():
+        all_ = b.data()["favorites"]
+        names = {f["id"]: f["title"] for f in all_}
+        return sorted((names.get(f.get("parent"), ""), f["title"]) for f in all_)
+    b.key("ctrl+1")
+    time.sleep(.4)
+    b.key("ctrl+d")
+    b.expect("added", favorites, [("", "a")])
+    time.sleep(.5)
+    b.click(1140, 213)
+    b.key("ctrl+a")
+    b.type("Renamed\n")
+    b.expect("renamed", favorites, [("", "Renamed")])
+    time.sleep(.3)
+    b.key("ctrl+shift+b")
+    time.sleep(.6)
+    b.click(400, 155, button=3)
+    time.sleep(.5)
+    b.key("Down", "Down", "Return")
+    time.sleep(.7)
+    b.key("Return")
+    b.expect("a folder", favorites, [("", "Renamed"), ("", "새 폴더")])
+    time.sleep(.4)
+    b.drag(150, 155, 90, 1)
+    b.expect("dropped into it", favorites, [("", "새 폴더"), ("새 폴더", "Renamed")])
+    b.key("ctrl+2")
+    time.sleep(.4)
+    b.click(150, 155)
+    time.sleep(.6)
+    b.key("Down", "Return")
+    b.expect("opened from the folder", lambda: b.active()["url"], b.web + "/a.html")
+    b.key("ctrl+l")
+    b.type("thb://chrome/settings.html#import\n")
+    time.sleep(1.5)
+    b.click(1100, 240)
+    b.expect("imported", lambda: [t for _, t in favorites() if t in ("Imported", "Work", "Inner")],
+             ["Imported", "Work", "Inner"])
+
+
+@test("theme.html", FILES={".local/share/thuthi-browser/thuthi-ui.json":
+                           {"settings": {"theme": "dark"}}})
+def test_dark_theme(b):
+    title = lambda: b.active()["title"]
+    b.expect("pages are told", title, "dark")
+    b.key("ctrl+t")
+    time.sleep(.5)
+    b.type("thb://chrome/settings.html\n")
+    time.sleep(1.5)
+    b.click(1040, 277)  # light
+    b.expect("saved", lambda: b.data()["settings"]["theme"], "light")
+    b.key("ctrl+1")
+    b.expect("pages are told of a change", title, "light")
+
+
+@test("a.html")
+def test_clearing_data(b):
+    title = lambda: b.active()["title"]
+    history = lambda: len(b.data("thuthi-history.json"))
+
+    def clear(*boxes):
+        b.key("ctrl+shift+Delete")
+        time.sleep(.7)
+        for y in boxes:
+            b.click(949, y)
+        b.click(1250, 382)
+
+    b.key("ctrl+l")
+    b.type(f"{b.web}/store.html\n")
+    b.expect("stored", title, "cookies 1, local 1, databases 1")
+    b.expect("history", history, 2)
+    clear()
+    b.expect("the history is gone", history, 0)
+    b.key("ctrl+l")
+    b.type(f"{b.web}/store.html?look\n")
+    b.expect("the rest is not", title, "cookies 1, local 1, databases 1")
+    clear(329)
+    time.sleep(1.5)
+    b.key("ctrl+r")
+    b.expect("now it is", title, "cookies 0, local 0, databases 0")
+
+
+@test("store.html")
+def test_clearing_one_site(b):
+    title = lambda: b.active()["title"]
+    other = b.web.replace("127.0.0.1", "localhost")
+    for page in ("store.html", "store.html?look"):
+        b.key("ctrl+t")
+        b.type(f"{other}/{page}\n")
+        b.expect("stored", title, "cookies 1, local 1, databases 1")
+    b.click(241, 117)
+    time.sleep(.8)
+    b.click(511, 692)
+    b.expect("its data is gone", title, "cookies 0, local 0, databases 0")
+    b.key("ctrl+l")
+    b.type(f"{b.web}/store.html?look\n")
+    b.expect("the other site keeps its data", title, "cookies 1, local 1, databases 1")
+
+
+@test("script.html", "autopop.html")
+def test_site_permissions(b):
+    title = lambda: b.active()["title"]
+
+    def choose(y, *keys):
+        b.click(241, 117)
+        time.sleep(.7)
+        b.click(560, y)
+        time.sleep(.5)
+        b.key(*keys)
+        time.sleep(.3)
+        b.key("Escape", "ctrl+r")
+
+    b.expect("popups are fine", b.names, "script autopop *child")
+    b.key("ctrl+w", "ctrl+2")
+    time.sleep(.4)
+    choose(526, "Down", "Down", "Return")
+    b.expect("popups are blocked", title, "blocked")
+    b.expect("on this site", b.names, "script *autopop")
+    choose(526, "Up", "Up", "Return")
+    b.key("ctrl+1")
+    time.sleep(.4)
+    b.expect("scripts run", title, "script ran")
+    choose(628, "Down", "Down", "Return")
+    b.expect("scripts are off", title, "no script")
+    choose(628, "Up", "Up", "Return")
+    b.expect("scripts are on again", title, "script ran")
+
+
+@test("pop.html")
+def test_download_folder(b):
+    (b.dir / "else").mkdir()
+    b.key("ctrl+t")
+    b.type("thb://chrome/settings.html#downloads\n")
+    time.sleep(1.5)
+    b.click(1106, 223)
+    time.sleep(2)
+    b.type(str(b.dir / "else"))
+    time.sleep(.6)
+    b.key("Return")
+    b.expect("chosen", lambda: b.data()["settings"].get("downloadDir"), str(b.dir / "else"))
+    b.click(1112, 285)  # ask every time
+    b.expect("asks", lambda: b.data()["settings"].get("askDownload"), True)
+    b.click(1112, 285)
+    b.key("ctrl+1")
+    b.click(200, 340)
+    b.expect("saved there", (b.dir / "else/file.bin").exists, True)
+    b.key("ctrl+2")
+    time.sleep(6)  # the list of downloads goes away
+    b.click(1112, 285)
+    b.key("ctrl+1")
+    b.click(200, 340)
+    time.sleep(2)
+    b.key("ctrl+a")
+    b.type(f"{b.dir}/named.bin")
+    time.sleep(.6)
+    b.key("Return")
+    b.expect("saved where asked", (b.dir / "named.bin").exists, True)
+
+
+VAULT = "correct horse 9"
+
+
+def log_in(b, user, password):
+    b.key("ctrl+l")
+    b.type(b.web + "/signin.html\n")
+    b.expect("the form", lambda: b.active()["title"], "signin")
+    time.sleep(.6)
+    b.click(230, 200)
+    b.type(f"{user}\t{password}\n")
+    b.expect("logged in", lambda: b.active()["title"], "welcome")
+    time.sleep(1.6)
+
+
+def make_vault(b):
+    log_in(b, "hong@example.com", "s3cret-pw")
+    b.click(1140, 334)
+    b.type(f"{VAULT}\t{VAULT}\n")
+    b.expect("a vault", (b.profile / "thuthi-vault.json").exists, True, 10)
+    time.sleep(.8)
+
+
+@test("a.html")
+def test_passwords(b):
+    title = lambda: b.active()["title"]
+    # Like the bridge of parallel-browser: there, but not using the user's tabs.
+    bridge = Cdp(b.env["CB_CDP_SOCKET"])
+    bridge.call("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=False,
+                flatten=True)
+    make_vault(b)
+    saved = (b.profile / "thuthi-vault.json").read_text()
+    assert (b.profile / "thuthi-vault.json").stat().st_mode & 0o777 == 0o600
+    for word in ("hong", "s3cret", "127.0.0.1", "correct"):
+        assert word not in saved, f"{word} can be read in the file"
+    b.key("ctrl+l")
+    b.type(b.web + "/signin.html\n")
+    time.sleep(2)
+    b.expect("nothing by itself", title, "signin")
+    b.click(1140, 215)
+    b.expect("filled in by a click", title, "hong@example.com:s3cret-pw")
+    b.key("Return")
+    b.expect("Enter logs in", title, "welcome")
+    log_in(b, "hong@example.com", "newer-pw")
+    b.click(1245, 279)  # save the changed one
+    time.sleep(.6)
+    b.quit()
+    b.start()
+    b.key("ctrl+l")
+    b.type(b.web + "/signin.html\n")
+    b.expect("after a restart", title, "signin")
+    time.sleep(1)
+    b.key("ctrl+shift+l")
+    time.sleep(.6)
+    b.type("wrong password\n")
+    time.sleep(2)
+    b.key("Down", "Return")
+    b.expect("a wrong password opens nothing", title, "signin")
+    b.type(VAULT + "\n")
+    time.sleep(2.2)
+    b.key("Down", "Return")
+    b.expect("the right one does", title, "hong@example.com:newer-pw")
+
+
+def evaluate(client, session, expression):
+    return client.call("Runtime.evaluate", session=session, returnByValue=True,
+                       awaitPromise=True, expression=expression)["result"].get("value")
+
+
+def attach(client, target):
+    return client.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+
+
+def refused(function, *args, **params):
+    try:
+        answer = function(*args, **params)
+    except AssertionError:
+        return True
+    raise AssertionError(f"{args} {params} got {answer}")
+
+
+@test("a.html")
+def test_passwords_stay_with_the_user(b):
+    """What programs on the CDP socket and web pages must not get to."""
+    title = lambda: b.active()["title"]
+    make_vault(b)
+    agent = Cdp(b.env["CB_CDP_SOCKET"])
+
+    # The settings: neither attached to, nor opened, nor prepared from a tab.
+    b.api("POST", "/tabs", {"url": "thb://chrome/settings.html", "activate": True})
+    time.sleep(1.2)
+    settings = b.active()["targetId"]
+    refused(agent.call, "Target.attachToTarget", targetId=settings, flatten=True)
+    listed = [t["targetId"] for t in agent.call("Target.getTargets")["targetInfos"]]
+    assert settings not in listed and listed, listed
+    refused(agent.call, "Target.createTarget", url="thb://chrome/settings.html")
+    b.key("ctrl+w")
+    time.sleep(.5)
+
+    # Other pages, the browser's own windows among them, by way of a web page.
+    page = attach(agent, b.active()["targetId"])
+    for method in ("Target.getTargets", "Target.createTarget", "Target.attachToBrowserTarget",
+                   "Target.exposeDevToolsProtocol", "Browser.setPermission", "Tethering.bind"):
+        refused(agent.call, method, session=page, url="about:blank", port=1)
+    ask = ("fetch('thb://chrome/api/%s',{method:'POST',body:'{}'})"
+           ".then(r=>r.text(),()=>'refused')")
+    for path in ("state", "action?op=vaultLogins", "action?op=vaultPassword"):
+        assert evaluate(agent, page, ask % path) == "refused"
+
+    # That tab has been driven: nothing is filled in, and what the program left
+    # there gets nowhere with our pages either.
+    b.key("ctrl+l")
+    b.type(b.web + "/signin.html\n")
+    b.expect("the form", title, "signin")
+    time.sleep(1)
+    b.key("ctrl+shift+l")
+    time.sleep(.6)
+    b.key("Return")
+    time.sleep(.4)
+    b.expect("not filled in", title, "signin")
+    b.key("Escape")
+    agent.call("Page.navigate", session=page, url="thb://chrome/newtab.html")
+    time.sleep(1)
+    for op in ("vaultLogins", "vaultPassword", "vaultCopy", "vaultLock", "vaultDestroy",
+               "clearData", "setPermission"):
+        answer = json.loads(evaluate(agent, page, ask % f"action?op={op}"))
+        assert not answer["ok"] and "logins" not in answer, f"{op}: {answer}"
+    assert json.loads(evaluate(agent, page, ask % "state"))["vault"] == {"state": "hidden"}
+    before = b.active()["id"]
+    b.key("ctrl+l")
+    b.type("thb://chrome/settings.html\n")
+    b.expect("the settings open in a clean tab",
+             lambda: b.active()["title"] == "설정" and b.active()["id"] != before, True)
+
+
+@test("a.html", "type.html")
+def test_keys_of_programs_stay_in_the_page(b):
+    title = lambda: b.active()["title"]
+    client = Cdp(b.env["CB_CDP_SOCKET"])
+    page = attach(client, b.active()["targetId"])
+
+    def press(code, native, key, modifiers=0, **more):
+        for kind in ("keyDown" if more else "rawKeyDown", "keyUp"):
+            client.call("Input.dispatchKeyEvent", session=page, type=kind, key=key,
+                        modifiers=modifiers, windowsVirtualKeyCode=code,
+                        nativeVirtualKeyCode=native, **more)
+        time.sleep(.3)
+
+    press(65, 38, "a", text="a")
+    b.expect("the page gets them", title, "v:a")
+    for native in (0, 84, 28):
+        press(84, native, "t", 2)
+        press(87, native, "w", 2)
+    b.expect("no shortcut of the browser", b.names, "a *type")
+    b.key("ctrl+shift+Delete")  # the user has a menu open
+    time.sleep(.7)
+    visits = len(b.data("thuthi-history.json"))
+    press(13, 36, "Enter")
+    time.sleep(1.5)
+    assert len(b.data("thuthi-history.json")) == visits, "Enter went to the menu"
+
+
+@test("a.html")
+def test_web_sites_and_the_vault(b):
+    title = lambda: b.active()["title"]
+    make_vault(b)
+    vault = b.profile / "thuthi-vault.json"
+    # A redirect of a web site, while a page of ours is still shown.
+    for target in ("api/action?op=vaultDestroy", "settings.html", "chrome.html"):
+        b.key("ctrl+t")
+        time.sleep(.5)
+        b.type(f"{b.web}/to/thb://chrome/{target}\n")
+        time.sleep(1.2)
+        assert vault.exists(), "a web site erased the vault"
+        assert title() not in ("설정", "thuthi-browser"), f"redirected to {target}"
+        b.key("ctrl+w")
+        time.sleep(.3)
+    # A page with the address of its site that is not trusted by it.
+    b.key("ctrl+l")
+    b.type(b.web + "/sandboxed/signin.html\n")
+    b.expect("the form", title, "signin")
+    time.sleep(1.5)
+    b.key("ctrl+shift+l")
+    time.sleep(.6)
+    b.key("Return")
+    time.sleep(.5)
+    b.expect("not filled in", title, "signin")
+
+
+@test("a.html")
+def test_vault_file_survives(b):
+    title = lambda: b.active()["title"]
+    make_vault(b)
+    b.key("ctrl+l")
+    b.type("thb://chrome/settings.html#passwords\n")
+    time.sleep(1.5)
+
+    def change(old, new):
+        b.click(989, 346)
+        time.sleep(.6)
+        b.type(f"{old}\t{new}\t{new}\n")
+
+    def opens_with(password):
+        b.start()
+        b.key("ctrl+l")
+        b.type(b.web + "/signin.html\n")
+        b.expect("the form", title, "signin")
+        time.sleep(1)
+        b.key("ctrl+shift+l")
+        time.sleep(.6)
+        b.type(password + "\n")
+        time.sleep(2.2)
+        b.key("Down", "Return")
+        b.expect(f"opened with {password}", title, "hong@example.com:s3cret-pw")
+
+    old_file = (b.profile / "thuthi-vault.json").read_text()
+    change(VAULT, "battery staple 7")
+    time.sleep(1.2)  # in the middle of it
+    os.killpg(b.process.pid, signal.SIGKILL)
+    b.process.wait()
+    now = VAULT if (b.profile / "thuthi-vault.json").read_text() == old_file \
+        else "battery staple 7"
+    opens_with(now)
+    b.quit()
+    # A file that cannot be read is not thrown away.
+    (b.profile / "thuthi-vault.json").write_text(old_file[:200])
+    b.start()
+    log_in(b, "hong@example.com", "s3cret-pw")
+    b.click(1140, 375)  # below the note about the damaged file
+    b.type(f"{VAULT}\t{VAULT}\n")
+    kept = lambda: [p.read_text() for p in b.profile.glob("thuthi-vault.json.old-*")]
+    b.expect("the damaged file is kept", kept, [old_file[:200]], 10)
+
+
+@test("english.html", ONLINE=True)
+def test_translation(b):
+    """Downloads the translation model, so it only runs when asked for by name."""
+    time.sleep(1.5)
+    b.click(1129, 117)
+    time.sleep(.7)
+    b.key("Return")
+    b.expect("the title is Korean", lambda: any("가" <= c <= "힣" for c in b.active()["title"]),
+             True, 60)
+    time.sleep(1.5)
+    page = Cdp(b.env["CB_CDP_SOCKET"])
+    session = page.call("Target.attachToTarget", targetId=b.active()["targetId"],
+                        flatten=True)["sessionId"]
+
+    def text(expression):
+        return page.call("Runtime.evaluate", session=session, returnByValue=True,
+                         expression=expression)["result"].get("value")
+
+    before = "Click here to continue reading the article about the weather."
+    links = "[...document.links].map(a=>a.pathname).join()"
+    assert text("p1.innerText") != before
+    assert text(links) == "/a.html,/b.html", text(links)
+    assert "code()" in text("p2.innerText")
+    b.click(1129, 117)
+    time.sleep(.7)
+    b.click(1190, 331)  # show the original
+    b.expect("the original is back", lambda: text("p1.innerText"), before)
+    b.expect("and its title", lambda: b.active()["title"], "Spring weather")
+
+
 def run(name, binary, web):
-    function, urls, env = TESTS[name]
+    function, urls, env, files = TESTS[name]
     browser = None
     started = time.monotonic()
     try:
-        browser = Browser(binary, web, urls, env)
+        browser = Browser(binary, web, urls, env, files)
         function(browser)
         if browser.process.poll() not in (None, 0):
             raise AssertionError(f"the browser ended with {browser.process.returncode}")
@@ -884,7 +1482,7 @@ def main():
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         jobs = [pool.submit(run, name, options.binary.resolve(), web)
-                for name in options.names or TESTS]
+                for name in options.names or [n for n in TESTS if n not in ONLINE]]
         for job in concurrent.futures.as_completed(jobs):
             name, error, seconds = job.result()
             failed += error is not None

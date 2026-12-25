@@ -1,21 +1,29 @@
-/* Shared by every thb://chrome page. Use these instead of literal values. */
+/* Shared by every thb://chrome page. Use these instead of literal values.
+   Colours are given for the light and the dark theme. The browser hands its
+   theme setting to pages as their preferred colour scheme. */
 :root {
-  /* surfaces, from the back to the front */
-  --strip: #d0d3d7;
-  --surface: #f7f8f9;
-  --raised: #ffffff;
+  color-scheme: light dark;
+  /* surfaces, from the back to the front (strip and surface are also in
+     host/views/chrome_ui.cpp) */
+  --strip: light-dark(#d0d3d7, #17181a);
+  --surface: light-dark(#f7f8f9, #292b2f);
+  --raised: light-dark(#ffffff, #35383d);
   /* text and lines */
-  --text: #202326;
-  --muted: #5c6167;
-  --line: #d9dce0;
-  --line-strong: #b4b9bf;
+  --text: light-dark(#202326, #e8eaed);
+  --muted: light-dark(#5c6167, #a9aeb5);
+  --line: light-dark(#d9dce0, #404349);
+  --line-strong: light-dark(#b4b9bf, #5d6269);
   /* interaction */
-  --hover: rgba(20, 28, 38, .07);
-  --pressed: rgba(20, 28, 38, .13);
-  --accent: #1f5fd6;
-  --accent-hover: #184fb6;
-  --accent-soft: #e4ecfb;
-  --danger: #c42b1c;
+  --hover: light-dark(rgba(20, 28, 38, .07), rgba(255, 255, 255, .08));
+  --pressed: light-dark(rgba(20, 28, 38, .13), rgba(255, 255, 255, .15));
+  --accent: light-dark(#1f5fd6, #8ab4f8);
+  --accent-hover: light-dark(#184fb6, #a8c7fa);
+  --accent-soft: light-dark(#e4ecfb, #2c3a54);
+  --on-accent: light-dark(#ffffff, #0f2547);
+  --danger: light-dark(#c42b1c, #f59488);
+  /* the close button of the window, and text on the colours of groups */
+  --close: #c42b1c;
+  --on-group: #1c1f22;
   /* spacing: 4 8 12 16 24 */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
   /* radius: small controls, buttons and fields, cards, panels, pills */
@@ -26,9 +34,11 @@
   --f1: 11px; --f2: 12px; --f3: 13px; --f4: 15px;
   --font: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system,
     "Noto Sans", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", Arial, sans-serif;
-  --shadow: 0 2px 10px rgba(15, 22, 32, .22);
+  --shadow: 0 2px 10px light-dark(rgba(15, 22, 32, .22), rgba(0, 0, 0, .6));
   --fast: 120ms cubic-bezier(.2, 0, 0, 1);
 }
+/* Private windows are dark whatever the theme. */
+:root[data-private] { color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: antialiased; }

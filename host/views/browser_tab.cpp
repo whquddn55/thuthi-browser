@@ -5,9 +5,13 @@
 #include <QUrl>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <algorithm>
 #include <utility>
 
+#include "all_tabs.h"
 #include "browser_tabs.h"
+#include "chrome_ui.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_image.h"
@@ -19,13 +23,11 @@
 #include "include/views/cef_window_delegate.h"
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_helpers.h"
+#include "page_script.h"
+#include "site_data.h"
 #include "url_util.h"
-
-QString DownloadsDir() {
-  const QString path = QDir::homePath() + "/Downloads";
-  QDir().mkpath(path);
-  return path;
-}
+#include "user_data.h"
+#include "vault.h"
 
 BrowserTab::BrowserTab(int id, BrowserTabs* manager)
     : QObject(manager), id_(id), manager_(manager) {
@@ -33,6 +35,14 @@ BrowserTab::BrowserTab(int id, BrowserTabs* manager)
   discardTimer_.setSingleShot(true);
   connect(&discardTimer_, &QTimer::timeout, this,
           &BrowserTab::onDiscardTimeout);
+  sound_timer_.setInterval(1000);
+  connect(&sound_timer_, &QTimer::timeout, this, &BrowserTab::checkSound);
+  forget_login_.setSingleShot(true);
+  forget_login_.setInterval(5 * 60 * 1000);
+  connect(&forget_login_, &QTimer::timeout, this, [this]() {
+    trying_login_.reset();
+    forgetMadeLogin();
+  });
 }
 
 BrowserTab::~BrowserTab() {
@@ -44,17 +54,16 @@ BrowserTab::~BrowserTab() {
   browser_view_ = nullptr;
 }
 
-void BrowserTab::createBrowser(CefWindowHandle parent,
-                               int width,
-                               int height,
-                               const QString& url) {
+void BrowserTab::setManager(BrowserTabs* manager) {
+  manager_ = manager;
+  setParent(manager);
+}
+
+void BrowserTab::createBrowser(const QString& url) {
   if (browser_ || browser_creating_ || closing_) {
     return;
   }
   browser_creating_ = true;
-  parentHandle_ = parent;
-  viewWidth_ = width > 0 ? width : 1024;
-  viewHeight_ = height > 0 ? height : 700;
   QString target = url.trimmed();
   if (target.isEmpty()) {
     target = "about:blank";
@@ -63,11 +72,14 @@ void BrowserTab::createBrowser(CefWindowHandle parent,
   url_ = target;
 
   CefBrowserSettings settings;
-  settings.background_color = CefColorSetARGB(255, 255, 255, 255);
+  // Web pages expect white, pages of ours must not flash.
+  settings.background_color = target.startsWith("thb://")
+                                  ? ChromeSurfaceColor(ChromeIsDark())
+                                  : CefColorSetARGB(255, 255, 255, 255);
 
   browser_view_ = CefBrowserView::CreateBrowserView(
       CefRefPtr<CefClient>(this), target.toStdString(), settings, nullptr,
-      CefRequestContext::GetGlobalContext(),
+      AllTabs::instance()->context(manager_->isPrivate()),
       CefRefPtr<CefBrowserViewDelegate>(this));
 }
 
@@ -81,7 +93,7 @@ void BrowserTab::loadUrl(const QString& url) {
   discardTimer_.stop();
   if (!browser_) {
     discarded_ = false;
-    createBrowser(parentHandle_, viewWidth_, viewHeight_, target);
+    createBrowser(target);
     return;
   }
   if (browser_->GetMainFrame()) {
@@ -158,9 +170,14 @@ bool BrowserTab::DoClose(CefRefPtr<CefBrowser> browser) {
   // window.close(): the view has to leave the window before its browser goes,
   // or CEF closes the whole window. closeTabById() does that in order.
   const int tab_id = id_;
-  BrowserTabs* manager = manager_;
+  AllTabs* all = AllTabs::instance();
   QMetaObject::invokeMethod(
-      manager, [manager, tab_id]() { manager->closeTabById(tab_id); },
+      all,
+      [all, tab_id]() {
+        if (BrowserTabs* window = all->windowOfTab(tab_id)) {
+          window->closeTabById(tab_id);
+        }
+      },
       Qt::QueuedConnection);
   return true;
 }
@@ -169,6 +186,8 @@ namespace {
 
 enum ContextCommand {
   kOpenLinkInNewTab = MENU_ID_USER_FIRST,
+  kOpenLinkInWindow,
+  kOpenLinkPrivately,
   kCopyLink,
   kSaveLink,
   kOpenImageInNewTab,
@@ -199,6 +218,10 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
 
   if (type & CM_TYPEFLAG_LINK) {
     model->AddItem(kOpenLinkInNewTab, "새 탭에서 링크 열기");
+    model->AddItem(kOpenLinkInWindow, "새 창에서 링크 열기");
+    if (!manager_->isPrivate()) {
+      model->AddItem(kOpenLinkPrivately, "시크릿 창에서 링크 열기");
+    }
     model->AddItem(kSaveLink, "다른 이름으로 링크 저장");
     model->AddItem(kCopyLink, "링크 주소 복사");
   }
@@ -264,6 +287,12 @@ bool BrowserTab::OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
   switch (command_id) {
     case kOpenLinkInNewTab:
       manager_->openTab(link, background);
+      return true;
+    case kOpenLinkInWindow:
+      manager_->requestWindow(link, manager_->isPrivate());
+      return true;
+    case kOpenLinkPrivately:
+      manager_->requestWindow(link, true);
       return true;
     case kCopyLink:
       manager_->requestCopy(link);
@@ -338,23 +367,24 @@ class DevToolsAnswer : public CefDevToolsMessageObserver {
 }  // namespace
 
 void BrowserTab::startDiscardTimer() {
-  const int delay = manager_->discardDelay();
+  const int delay = AllTabs::instance()->discardDelay();
   if (delay <= 0) {
     discardTimer_.stop();
     return;
   }
-  if (pinned_ || agent_ || closing_ || !browser_ || active_) {
+  if (attached_ || agent_ || closing_ || !browser_ || active_) {
     return;
   }
   discardTimer_.start(delay);
 }
 
 void BrowserTab::onDiscardTimeout() {
-  if (active_ || closing_ || pinned_ || !browser_) {
+  if (active_ || closing_ || attached_ || !browser_) {
     return;
   }
   if (loading_ || !prompts_.isEmpty() || browser_->GetHost()->HasDevTools() ||
-      manager_->hasRunningDownloads() || manager_->hasPopupsOf(id_)) {
+      AllTabs::instance()->hasRunningDownloads() ||
+      manager_->hasPopupsOf(id_)) {
     startDiscardTimer();
     return;
   }
@@ -385,7 +415,7 @@ void BrowserTab::onDiscardTimeout() {
 }
 
 void BrowserTab::discard() {
-  if (active_ || closing_ || pinned_ || !browser_) return;
+  if (active_ || closing_ || attached_ || !browser_) return;
   discardRequested_ = true;
   emit willDiscard();
   destroyView();
@@ -399,7 +429,7 @@ void BrowserTab::setActive(bool active) {
   if (!browser_) {
     if (active && discarded_ && !closing_) {
       discarded_ = false;
-      createBrowser(parentHandle_, viewWidth_, viewHeight_, url_);
+      createBrowser(url_);
     }
     return;
   }
@@ -408,16 +438,301 @@ void BrowserTab::setActive(bool active) {
   }
 }
 
+// -------------------------------------------------------------------- sound
+
+namespace {
+
+class DevToolsEvents : public CefDevToolsMessageObserver {
+ public:
+  explicit DevToolsEvents(
+      std::function<void(const QString&, const QJsonObject&)> event)
+      : event_(std::move(event)) {}
+  void OnDevToolsEvent(CefRefPtr<CefBrowser> browser,
+                       const CefString& method,
+                       const void* params,
+                       size_t params_size) override {
+    const QString name = QString::fromStdString(method.ToString());
+    if (!name.startsWith("Media.") && !name.startsWith("WebAudio.")) return;
+    event_(name, QJsonDocument::fromJson(
+                     QByteArray(static_cast<const char*>(params),
+                                static_cast<qsizetype>(params_size)))
+                     .object());
+  }
+
+ private:
+  const std::function<void(const QString&, const QJsonObject&)> event_;
+  IMPLEMENT_REFCOUNTING(DevToolsEvents);
+};
+
+}  // namespace
+
+void BrowserTab::setMuted(bool muted) {
+  if (muted_ == muted) return;
+  muted_ = muted;
+  if (browser_) browser_->GetHost()->SetAudioMuted(muted);
+  emit metaChanged();
+}
+
+CefRefPtr<CefAudioHandler> BrowserTab::GetAudioHandler() {
+  QMetaObject::invokeMethod(this, &BrowserTab::soundStarted,
+                            Qt::QueuedConnection);
+  return nullptr;
+}
+
+void BrowserTab::soundStarted() {
+  quiet_checks_ = 0;
+  if (audible_ || !browser_) return;
+  audible_ = true;
+  sound_timer_.start();
+  emit metaChanged();
+}
+
+bool BrowserTab::stillPlaying() const {
+  for (auto it = sound_frames_.begin(); it != sound_frames_.end(); ++it) {
+    if (it.value() > 0 && browser_ &&
+        browser_->GetFrameByIdentifier(it.key().toStdString())) {
+      return true;
+    }
+  }
+  return std::any_of(players_.begin(), players_.end(),
+                     [](bool playing) { return playing; });
+}
+
+void BrowserTab::checkSound() {
+  if (browser_ && stillPlaying()) {
+    quiet_checks_ = 0;
+    return;
+  }
+  if (browser_ && !player_watch_ && !attached_) {
+    watchPlayers();
+    return;
+  }
+  // Not at the first silence: one song follows another.
+  if (++quiet_checks_ < 2) return;
+  sound_timer_.stop();
+  audible_ = false;
+  players_.clear();
+  if (player_watch_ && browser_) {
+    browser_->GetHost()->ExecuteDevToolsMethod(0, "Media.disable", nullptr);
+    browser_->GetHost()->ExecuteDevToolsMethod(0, "WebAudio.disable", nullptr);
+  }
+  player_watch_ = nullptr;
+  emit metaChanged();
+}
+
+void BrowserTab::watchPlayers() {
+  player_watch_ = browser_->GetHost()->AddDevToolsMessageObserver(
+      new DevToolsEvents(
+          [this](const QString& method, const QJsonObject& params) {
+            onPlayerEvent(method, params);
+          }));
+  // Both report what is there already first.
+  browser_->GetHost()->ExecuteDevToolsMethod(0, "Media.enable", nullptr);
+  browser_->GetHost()->ExecuteDevToolsMethod(0, "WebAudio.enable", nullptr);
+}
+
+void BrowserTab::onPlayerEvent(const QString& method,
+                               const QJsonObject& params) {
+  if (method == "Media.playerEventsAdded") {
+    const QString id = params["playerId"].toString();
+    for (const QJsonValue& entry : params["events"].toArray()) {
+      const QString event =
+          QJsonDocument::fromJson(entry["value"].toString().toUtf8())
+              .object()["event"]
+              .toString();
+      if (event == "kPlay") {
+        players_.insert(id, true);
+      } else if (event == "kPause" || event == "kEnded" ||
+                 event == "kWebMediaPlayerDestroyed") {
+        players_.insert(id, false);
+      }
+    }
+  } else if (method == "WebAudio.contextCreated" ||
+             method == "WebAudio.contextChanged") {
+    const QJsonObject context = params["context"].toObject();
+    players_.insert(context["contextId"].toString(),
+                    context["contextState"] == "running");
+  } else if (method == "WebAudio.contextWillBeDestroyed") {
+    players_.remove(params["contextId"].toString());
+  }
+}
+
+namespace {
+
+void Tell(CefRefPtr<CefFrame> frame, const QString& kind,
+          const QString& value) {
+  if (!frame || !frame->IsValid()) return;
+  CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(kPageMessage);
+  message->GetArgumentList()->SetString(0, kind.toStdString());
+  message->GetArgumentList()->SetString(1, value.toStdString());
+  frame->SendProcessMessage(PID_RENDERER, message);
+}
+
+}  // namespace
+
+bool BrowserTab::OnProcessMessageReceived(
+    CefRefPtr<CefBrowser> browser,
+    CefRefPtr<CefFrame> frame,
+    CefProcessId source_process,
+    CefRefPtr<CefProcessMessage> message) {
+  if (message->GetName().ToString() != kPageMessage) return false;
+  CefRefPtr<CefListValue> arguments = message->GetArgumentList();
+  const QString kind = QString::fromStdString(arguments->GetString(0).ToString());
+  const QString value =
+      QString::fromStdString(arguments->GetString(1).ToString());
+  if (kind == "media") {
+    sound_frames_.insert(
+        QString::fromStdString(frame->GetIdentifier().ToString()),
+        value.toInt());
+  } else if (kind == "lang") {
+    if (!frame->IsMain()) return true;
+    language_ = value;
+    // The user goes on reading in the language they chose.
+    if (!translation_.state.isEmpty()) {
+      if (value == translation_.from) {
+        translate(translation_.from, translation_.to);
+      } else {
+        translation_ = Translation();
+      }
+    }
+    emit metaChanged();
+  } else if (kind == "texts") {
+    if (!translation_.state.isEmpty()) {
+      emit textsToTranslate(
+          QString::fromStdString(frame->GetIdentifier().ToString()), value);
+    }
+  } else {
+    // A frame that was loaded after the rest.
+    if (kind == "page" && !frame->IsMain() && !translation_.state.isEmpty()) {
+      Tell(frame, "translate", translation_.to);
+    }
+    onLoginMessage(frame, kind, value,
+                   QString::fromStdString(arguments->GetString(2).ToString()));
+  }
+  return true;
+}
+
+void BrowserTab::tellFrames(const QString& kind, const QString& value) {
+  if (!browser_) return;
+  std::vector<CefString> ids;
+  browser_->GetFrameIdentifiers(ids);
+  for (const CefString& id : ids) {
+    Tell(browser_->GetFrameByIdentifier(id), kind, value);
+  }
+}
+
+// ------------------------------------------------------------------- logins
+
+void BrowserTab::onLoginMessage(CefRefPtr<CefFrame> frame, const QString& kind,
+                                const QString& value,
+                                const QString& said_origin) {
+  // An agent's logins are not the user's, and nothing is kept about what
+  // happens in a private window.
+  if (agentDriven() || !browser_) return;
+  const QString origin =
+      OriginOf(QString::fromStdString(frame->GetURL().ToString()));
+  const QString page = OriginOf(
+      QString::fromStdString(browser_->GetMainFrame()->GetURL().ToString()));
+  // A sandboxed page has the address of its site, but is not part of it.
+  if (origin.isEmpty() || origin != said_origin) return;
+  if (kind == "page") {
+    if (!frame->IsMain() || !trying_login_) return;
+    // The next page after a login: the same form again means that it failed.
+    if (value.isEmpty()) {
+      loginWorked();
+    } else if (origin == trying_login_->origin) {
+      trying_login_.reset();
+    }
+    return;
+  }
+  // A page inside another one may be made to look like part of it.
+  if (origin != page || !Vault::accepts(origin)) return;
+  if (kind == "form") {
+    login_origin_ = origin;
+    login_frame_ = QString::fromStdString(frame->GetIdentifier().ToString());
+    emit loginShown();
+    return;
+  }
+  if (manager_->isPrivate() ||
+      !UserData::instance()->settings().save_passwords) {
+    return;
+  }
+  if (kind == "user") {
+    typed_user_ = value;
+    typed_user_origin_ = origin;
+  } else if (kind == "login") {
+    const QJsonObject login = QJsonDocument::fromJson(value.toUtf8()).object();
+    QString user = login["user"].toString().trimmed();
+    if (user.isEmpty() && typed_user_origin_ == origin) user = typed_user_;
+    trying_login_ = MadeLogin{origin, user, login["password"].toString()};
+    forget_login_.start();
+  } else if (kind == "login-gone") {
+    loginWorked();
+  }
+}
+
+void BrowserTab::loginWorked() {
+  if (!trying_login_) return;
+  made_login_ = std::exchange(trying_login_, std::nullopt);
+  typed_user_.clear();
+  emit loginMade();
+}
+
+void BrowserTab::forgetMadeLogin() {
+  if (!made_login_) return;
+  made_login_->password.fill(QChar(0));
+  made_login_.reset();
+  emit metaChanged();
+}
+
+void BrowserTab::fillLogin(const QString& user, const QString& password) {
+  // Whoever drives the page could read what is filled in.
+  if (!browser_ || login_origin_.isEmpty() || agent_ || driven_) return;
+  CefRefPtr<CefFrame> frame =
+      browser_->GetFrameByIdentifier(login_frame_.toStdString());
+  // The page may have moved on since the form was seen.
+  if (!frame || OriginOf(QString::fromStdString(frame->GetURL().ToString())) !=
+                    login_origin_) {
+    return;
+  }
+  // The frame may move on meanwhile, so the origin goes along.
+  CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(kPageMessage);
+  CefRefPtr<CefListValue> arguments = message->GetArgumentList();
+  arguments->SetString(0, "fill");
+  arguments->SetString(1, user.toStdString());
+  arguments->SetString(2, password.toStdString());
+  arguments->SetString(3, login_origin_.toStdString());
+  frame->SendProcessMessage(PID_RENDERER, message);
+}
+
+// -------------------------------------------------------------- translation
+
+void BrowserTab::translate(const QString& from, const QString& to) {
+  translation_ = {"on", from, to};
+  tellFrames("translate", to);
+  emit metaChanged();
+}
+
+void BrowserTab::showOriginal() {
+  translation_ = Translation();
+  tellFrames("original", QString());
+  emit metaChanged();
+}
+
+void BrowserTab::putTranslated(const QString& frame, const QString& json) {
+  if (!browser_ || translation_.state.isEmpty()) return;
+  Tell(browser_->GetFrameByIdentifier(frame.toStdString()), "translated", json);
+}
+
 bool BrowserTab::Release() const {
-  // Never deletes: BrowserTabs owns the object and frees it once it is both
-  // closed and unreferenced. May run on any thread.
-  BrowserTabs* manager = manager_;
+  // Never deletes: AllTabs frees the object once it is both closed and
+  // unreferenced. May run on any thread.
   BrowserTab* self = const_cast<BrowserTab*>(this);
   const bool closing = closing_.load();
   if (ref_count_.fetch_sub(1) == 1 && closing) {
+    AllTabs* all = AllTabs::instance();
     QMetaObject::invokeMethod(
-        manager, [manager, self]() { manager->reapTab(self); },
-        Qt::QueuedConnection);
+        all, [all, self]() { all->reapTab(self); }, Qt::QueuedConnection);
   }
   return false;
 }
@@ -452,15 +767,36 @@ void BrowserTab::closeForGood() {
   if (!browser_) emit closed();
 }
 
+void BrowserTab::windowGone() {
+  closing_ = true;
+  discardTimer_.stop();
+  dismissPrompts();
+  browser_view_ = nullptr;
+  if (!browser_ && !browser_creating_) emit closed();
+}
+
 void BrowserTab::destroyView() {
   if (!browser_view_) return;
   DestroyBrowserView(browser_view_);
   browser_view_ = nullptr;
 }
 
-void BrowserTab::setPinned(bool pinned) {
-  pinned_ = pinned;
-  if (pinned_) {
+void BrowserTab::setDriven() {
+  if (std::exchange(driven_, true)) return;
+  emit metaChanged();
+}
+
+bool BrowserTab::ofTheUser() const {
+  // |url_| is already the next address while the old page is still there.
+  return settings_coming_ || url_.startsWith(kSettingsUrl) ||
+         (browser_ && browser_->GetMainFrame() &&
+          browser_->GetMainFrame()->GetURL().ToString().rfind(kSettingsUrl,
+                                                              0) == 0);
+}
+
+void BrowserTab::setAttached(bool attached) {
+  attached_ = attached;
+  if (attached_) {
     discardTimer_.stop();
   } else if (!active_) {
     startDiscardTimer();
@@ -473,7 +809,7 @@ void BrowserTab::ensureBrowser() {
   }
   discardTimer_.stop();
   discarded_ = false;
-  createBrowser(parentHandle_, viewWidth_, viewHeight_, url_);
+  createBrowser(url_);
 }
 
 void BrowserTab::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
@@ -484,6 +820,7 @@ void BrowserTab::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
     browser_view_ = CefBrowserView::GetForBrowser(browser);
   }
   discarded_ = false;
+  if (muted_) browser->GetHost()->SetAudioMuted(true);
   if (!active_) {
     startDiscardTimer();
   }
@@ -522,9 +859,16 @@ bool BrowserTab::OnBeforeDownload(
     candidate = QDir(dir_path).filePath(
         suffix.isEmpty() ? numbered : numbered + "." + suffix);
   }
-  manager_->updateDownload(download_item->GetId(), QFileInfo(candidate).fileName(),
-                           candidate, "in_progress", 0, 0);
-  callback->Continue(candidate.toStdString(), false);
+  DownloadEntry entry;
+  entry.is_private = manager_->isPrivate();
+  entry.id = AllTabs::downloadId(download_item->GetId(), entry.is_private);
+  entry.name = QFileInfo(candidate).fileName();
+  entry.path = candidate;
+  entry.state = "in_progress";
+  AllTabs::instance()->updateDownload(entry, manager_);
+  callback->Continue(candidate.toStdString(),
+                     UserData::instance()->settings().ask_download &&
+                         !agentDriven());
   return true;
 }
 
@@ -535,12 +879,17 @@ void BrowserTab::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
   QString state = "in_progress";
   if (download_item->IsComplete()) state = "completed";
   else if (download_item->IsCanceled()) state = "canceled";
-  manager_->setDownloadCallback(download_item->GetId(),
-                                state == "in_progress" ? callback : nullptr);
-  const QString path = QString::fromStdString(download_item->GetFullPath().ToString());
-  manager_->updateDownload(download_item->GetId(), QString(), path, state,
-                           download_item->GetReceivedBytes(),
-                           download_item->GetTotalBytes());
+  AllTabs* all = AllTabs::instance();
+  DownloadEntry entry;
+  entry.is_private = manager_->isPrivate();
+  entry.id = AllTabs::downloadId(download_item->GetId(), entry.is_private);
+  entry.path = QString::fromStdString(download_item->GetFullPath().ToString());
+  entry.state = state;
+  entry.received = download_item->GetReceivedBytes();
+  entry.total = download_item->GetTotalBytes();
+  all->setDownloadCallback(entry.id,
+                           state == "in_progress" ? callback : nullptr);
+  all->updateDownload(entry, manager_);
 }
 
 void BrowserTab::OnFindResult(CefRefPtr<CefBrowser> browser,
@@ -603,6 +952,8 @@ void BrowserTab::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   browser_view_ = nullptr;
   browser_creating_ = false;
   busy_check_ = nullptr;
+  player_watch_ = nullptr;
+  sound_frames_.clear();
   if (closing_) {
     emit closed();
     return;
@@ -638,8 +989,15 @@ bool BrowserTab::OnBeforePopup(
     CefBrowserSettings& settings,
     CefRefPtr<CefDictionaryValue>& extra_info,
     bool* no_javascript_access) {
-  // An agent's scripts always run without a gesture.
-  if (!user_gesture && !agentDriven() && manager_->blockPopups()) return true;
+  // An agent's scripts always run without a gesture. For others it is up to
+  // what was set for the site, or for all of them.
+  const CefString page = browser->GetMainFrame()->GetURL();
+  if (!user_gesture && !agentDriven() &&
+      browser->GetHost()->GetRequestContext()->GetContentSetting(
+          page, page, CEF_CONTENT_SETTING_TYPE_POPUPS) !=
+          CEF_CONTENT_SETTING_VALUE_ALLOW) {
+    return true;
+  }
   // Let CEF create the browser so window.opener keeps working; the resulting
   // view becomes a regular tab in OnPopupBrowserViewCreated.
   PendingPopup popup;
@@ -693,12 +1051,47 @@ bool BrowserTab::OnPopupBrowserViewCreated(
   return false;
 }
 
+bool BrowserTab::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                                CefRefPtr<CefFrame> frame,
+                                CefRefPtr<CefRequest> request,
+                                bool user_gesture,
+                                bool is_redirect) {
+  const QString url = QString::fromStdString(request->GetURL().ToString());
+  if (!url.startsWith("thb:", Qt::CaseInsensitive)) return false;
+  // Our pages are for tabs to show, and only when the browser itself or the
+  // user sends them there: a web site can redirect to any address.
+  const QString page = url.section('?', 0, 0).section('#', 0, 0);
+  if (!frame->IsMain() || is_redirect ||
+      (page != "thb://chrome/newtab.html" && page != kSettingsUrl &&
+       page != "thb://chrome/error.html")) {
+    return true;
+  }
+  if (page != kSettingsUrl) return false;
+  if (!agent_ && !driven_) {
+    settings_coming_ = true;
+    return false;
+  }
+  // What drove this tab may still have a script in it. A new one is clean.
+  url_ = QString::fromStdString(frame->GetURL().ToString());
+  const bool for_user = !agentDriven();
+  QTimer::singleShot(0, this, [this, url, for_user]() {
+    emit metaChanged();
+    if (for_user && !closing_) manager_->createTab(url);
+  });
+  return true;
+}
+
 bool BrowserTab::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                                   CefRefPtr<CefFrame> frame,
                                   const CefString& target_url,
                                   cef_window_open_disposition_t target_disposition,
                                   bool user_gesture) {
   if (target_disposition == CEF_WOD_CURRENT_TAB) return false;
+  if (target_disposition == CEF_WOD_NEW_WINDOW && !agentDriven()) {
+    manager_->requestWindow(QString::fromStdString(target_url.ToString()),
+                            manager_->isPrivate());
+    return true;
+  }
   TabOptions options;
   options.activate = active_ && !agentDriven() &&
                      target_disposition != CEF_WOD_NEW_BACKGROUND_TAB;
@@ -733,11 +1126,11 @@ bool BrowserTab::GetAuthCredentials(CefRefPtr<CefBrowser> browser,
     }
   };
   const int tab_id = id_;
-  BrowserTabs* manager = manager_;
+  AllTabs* all = AllTabs::instance();
   QMetaObject::invokeMethod(
-      manager,
-      [manager, tab_id, prompt]() {
-        if (BrowserTab* tab = manager->tabById(tab_id)) {
+      all,
+      [all, tab_id, prompt]() {
+        if (BrowserTab* tab = all->tabById(tab_id)) {
           tab->addPrompt(prompt);
         } else {
           prompt.reply(false, QString(), QString());
@@ -755,12 +1148,12 @@ void BrowserTab::OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
   const QString failed = url_;
   if (closing_ || failed.startsWith("thb://chrome/error.html")) return;
   const int tab_id = id_;
-  BrowserTabs* manager = manager_;
+  AllTabs* all = AllTabs::instance();
   // Navigating from inside this callback would race the process teardown.
   QMetaObject::invokeMethod(
-      manager,
-      [manager, tab_id, failed]() {
-        if (BrowserTab* tab = manager->tabById(tab_id)) {
+      all,
+      [all, tab_id, failed]() {
+        if (BrowserTab* tab = all->tabById(tab_id)) {
           tab->refocus_ = true;
           tab->loadUrl("thb://chrome/error.html?kind=crash&url=" +
                        QString::fromLatin1(QUrl::toPercentEncoding(failed)));
@@ -800,6 +1193,32 @@ bool BrowserTab::OnRequestMediaAccessPermission(
     uint32_t requested_permissions,
     CefRefPtr<CefMediaAccessCallback> callback) {
   if (agentDriven()) return false;
+  // Unlike for other permissions, answers are not remembered by themselves.
+  CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext();
+  std::vector<cef_content_setting_types_t> kinds;
+  if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) {
+    kinds.push_back(CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA);
+  }
+  if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) {
+    kinds.push_back(CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC);
+  }
+  const bool screen =
+      requested_permissions & (CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE |
+                               CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE);
+  size_t allowed = 0;
+  for (cef_content_setting_types_t kind : kinds) {
+    const cef_content_setting_values_t value =
+        context->GetContentSetting(requesting_origin, requesting_origin, kind);
+    if (value == CEF_CONTENT_SETTING_VALUE_BLOCK) {
+      callback->Cancel();
+      return true;
+    }
+    if (value == CEF_CONTENT_SETTING_VALUE_ALLOW) ++allowed;
+  }
+  if (!screen && !kinds.empty() && allowed == kinds.size()) {
+    callback->Continue(requested_permissions);
+    return true;
+  }
   TabPrompt prompt;
   prompt.kind = "permission";
   prompt.origin = QString::fromStdString(requesting_origin.ToString());
@@ -813,8 +1232,14 @@ bool BrowserTab::OnRequestMediaAccessPermission(
                                CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE)) {
     prompt.items.append(QStringLiteral("화면 공유"));
   }
-  prompt.reply = [callback, requested_permissions](bool ok, const QString&,
-                                                   const QString&) {
+  prompt.dismiss = [callback]() { callback->Cancel(); };
+  prompt.reply = [callback, requested_permissions, requesting_origin, context,
+                  kinds](bool ok, const QString&, const QString&) {
+    for (cef_content_setting_types_t kind : kinds) {
+      context->SetContentSetting(requesting_origin, requesting_origin, kind,
+                                 ok ? CEF_CONTENT_SETTING_VALUE_ALLOW
+                                    : CEF_CONTENT_SETTING_VALUE_BLOCK);
+    }
     if (ok) {
       callback->Continue(requested_permissions);
     } else {
@@ -837,6 +1262,10 @@ bool BrowserTab::OnShowPermissionPrompt(
   prompt.origin = QString::fromStdString(requesting_origin.ToString());
   prompt.items = PermissionNames(requested_permissions);
   prompt.cef_id = prompt_id;
+  // Leaving the page is not an answer to remember.
+  prompt.dismiss = [callback]() {
+    callback->Continue(CEF_PERMISSION_RESULT_DISMISS);
+  };
   prompt.reply = [callback](bool ok, const QString&, const QString&) {
     callback->Continue(ok ? CEF_PERMISSION_RESULT_ACCEPT
                           : CEF_PERMISSION_RESULT_DENY);
@@ -872,13 +1301,22 @@ void BrowserTab::answerPrompt(int promptId, bool ok, const QString& user,
   }
 }
 
-void BrowserTab::dismissPrompts() {
-  if (prompts_.isEmpty()) return;
-  const QList<TabPrompt> pending = std::exchange(prompts_, {});
-  for (const TabPrompt& prompt : pending) {
-    prompt.reply(false, QString(), QString());
+void BrowserTab::dismissPrompt(int promptId) {
+  for (int i = 0; i < prompts_.size(); ++i) {
+    if (prompts_.at(i).id != promptId) continue;
+    const TabPrompt prompt = prompts_.takeAt(i);
+    if (prompt.dismiss) {
+      prompt.dismiss();
+    } else {
+      prompt.reply(false, QString(), QString());
+    }
+    emit promptsChanged();
+    return;
   }
-  emit promptsChanged();
+}
+
+void BrowserTab::dismissPrompts() {
+  while (!prompts_.isEmpty()) dismissPrompt(prompts_.first().id);
 }
 
 void BrowserTab::OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
@@ -895,7 +1333,15 @@ void BrowserTab::OnLoadStart(CefRefPtr<CefBrowser> browser,
                              TransitionType transition_type) {
   if (frame && frame->IsMain()) {
     url_ = frame->GetURL().ToString().c_str();
+    sound_frames_.clear();
+    players_.clear();
+    login_origin_.clear();
+    language_.clear();
     emit metaChanged();
+  }
+  if (frame && !manager_->isPrivate()) {
+    UserData::instance()->noteOrigin(
+        OriginOf(QString::fromStdString(frame->GetURL().ToString())));
   }
 }
 
@@ -917,6 +1363,7 @@ void BrowserTab::OnAddressChange(CefRefPtr<CefBrowser> browser,
                                  CefRefPtr<CefFrame> frame,
                                  const CefString& url) {
   if (!frame || !frame->IsMain()) return;
+  settings_coming_ = false;
   const QString next = QString::fromStdString(url.ToString());
   if (next == url_) return;
   url_ = next;
@@ -942,12 +1389,11 @@ void BrowserTab::OnFaviconURLChange(
   // the tab's own context and hand it over as data.
   class IconCallback : public CefDownloadImageCallback {
    public:
-    IconCallback(BrowserTabs* manager, int tab_id, int request)
-        : manager_(manager), tab_id_(tab_id), request_(request) {}
+    IconCallback(int tab_id, int request) : tab_id_(tab_id), request_(request) {}
     void OnDownloadImageFinished(const CefString& image_url,
                                  int http_status_code,
                                  CefRefPtr<CefImage> image) override {
-      BrowserTab* tab = manager_->tabById(tab_id_);
+      BrowserTab* tab = AllTabs::instance()->tabById(tab_id_);
       if (!tab || tab->favicon_request_ != request_) return;
       QString data;
       int width = 0;
@@ -967,7 +1413,6 @@ void BrowserTab::OnFaviconURLChange(
     }
 
    private:
-    BrowserTabs* manager_;
     int tab_id_;
     int request_;
     IMPLEMENT_REFCOUNTING(IconCallback);
@@ -979,7 +1424,7 @@ void BrowserTab::OnFaviconURLChange(
     if (url.empty()) continue;
     favicon_source_ = QString::fromStdString(url.ToString());
     browser->GetHost()->DownloadImage(
-        url, true, 32, false, new IconCallback(manager_, id_, favicon_request_));
+        url, true, 32, false, new IconCallback(id_, favicon_request_));
     return;
   }
   if (!favicon_url_.isEmpty()) {
