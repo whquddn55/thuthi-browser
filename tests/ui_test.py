@@ -6,7 +6,8 @@ neither sees nor disturbs a browser that is already running.
 
   tests/ui_test.py [--binary PATH] [--jobs N] [name ...]
 
-Needs: Xvfb, xdotool, xfwm4, xwininfo, dbus-run-session, node.
+Needs: Xvfb, xdotool, xfwm4, xwininfo, dbus-run-session, node,
+DejaVu Sans and Noto Sans CJK (clicks go to fixed places, and other fonts move the buttons).
 """
 import argparse
 import base64

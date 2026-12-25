@@ -123,7 +123,7 @@ tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 ```
 
 실제 마우스와 키보드 입력으로 브라우저를 조작한다. 시험마다 별도의 Xvfb 화면, 프로필, 소켓을 쓰므로
-사용 중인 브라우저에 영향을 주지 않는다. `xvfb xdotool xfwm4 x11-utils dbus`가 필요하다.
+사용 중인 브라우저에 영향을 주지 않는다. `xvfb xdotool xfwm4 x11-utils dbus`와 글꼴 DejaVu Sans, Noto Sans CJK가 필요하다.
 
 ## 폴더
 

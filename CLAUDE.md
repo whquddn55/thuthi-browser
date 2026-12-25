@@ -148,7 +148,7 @@ scripts/strip-runtime.sh
 
 ```bash
 # UI 회귀 시험. 시험마다 별도 Xvfb·프로필·소켓을 쓰므로 실행 중인 브라우저를 건드리지 않는다.
-# 필요: xvfb xdotool xfwm4 x11-utils dbus
+# 필요: xvfb xdotool xfwm4 x11-utils dbus, 글꼴 DejaVu Sans와 Noto Sans CJK(없으면 버튼 위치가 달라져 클릭이 빗나간다)
 tests/ui_test.py [--binary 경로] [--jobs N] [--shots 폴더] [이름 ...]
 
 # 직접 띄워 볼 때도 소켓과 프로필을 나눈다
