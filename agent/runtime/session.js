@@ -221,9 +221,9 @@ export class Session extends EventEmitter {
     return this.call('session.owner', { owner: pid });
   }
 
-  // Removed (0.21.0): it took a session out of the watch for good, and those tabs were never closed
-  //. A session already stays open for as long as its agent runs. Left as a
-  // no-op so a script written from an older Skill does not die on it.
+  // Removed (0.21.0): it took a session out of the watch for good, and those tabs were never closed.
+  // A session already stays open for as long as its agent runs. Left as a no-op so a script
+  // written from an older Skill does not die on it.
   keepOpen = () => { console.error('note: keepOpen() was removed and does nothing. A session stays open while the agent that opened it is running and closes within seconds of it exiting.'); return Promise.resolve({ owner: null }); };
 
   async close() {
