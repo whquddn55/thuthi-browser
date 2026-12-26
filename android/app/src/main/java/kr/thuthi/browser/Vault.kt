@@ -6,13 +6,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.AtomicFile
 import android.util.Base64
-import com.goterl.lazysodium.LazySodiumAndroid
-import com.goterl.lazysodium.SodiumAndroid
 import com.sun.jna.NativeLong
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -30,7 +27,7 @@ class Vault(context: Context, private val changed: () -> Unit) {
     class Login(val origin: String, val user: String, var used: Long, var sealed: ByteArray)
 
     private val path = File(context.filesDir, "thuthi-vault.json")
-    private val sodium: SodiumAndroid by lazy { LazySodiumAndroid(SodiumAndroid()).sodium }
+    private val sodium get() = Crypto.sodium
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
 
@@ -96,36 +93,10 @@ class Vault(context: Context, private val changed: () -> Unit) {
 
     // ---- encryption
 
-    private fun random(size: Int) = ByteArray(size).also { SecureRandom().nextBytes(it) }
-
-    /** nonce + mac + ciphertext. */
-    private fun seal(key: ByteArray, plain: ByteArray, about: ByteArray): ByteArray {
-        val nonce = random(NONCE)
-        val cipher = ByteArray(plain.size)
-        val mac = ByteArray(MAC)
-        val ok = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt_detached(cipher, mac, null, plain,
-            plain.size.toLong(), about, about.size.toLong(), null, nonce, key)
-        check(ok == 0)
-        return nonce + mac + cipher
-    }
-
-    private fun open(key: ByteArray, sealed: ByteArray, about: ByteArray): ByteArray? {
-        val size = sealed.size - NONCE - MAC
-        if (size < 0) return null
-        val plain = ByteArray(size)
-        val ok = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt_detached(plain, null,
-            sealed.copyOfRange(NONCE + MAC, sealed.size), size.toLong(),
-            sealed.copyOfRange(NONCE, NONCE + MAC), about, about.size.toLong(),
-            sealed.copyOfRange(0, NONCE), key)
-        return if (ok == 0) plain else null
-    }
-
-    private fun subKey(key: ByteArray, use: String): ByteArray {
-        val out = ByteArray(KEY)
-        val text = use.toByteArray()
-        check(sodium.crypto_generichash(out, KEY, text, text.size.toLong(), key, KEY) == 0)
-        return out
-    }
+    private fun random(size: Int) = Crypto.random(size)
+    private fun seal(key: ByteArray, plain: ByteArray, about: ByteArray) = Crypto.seal(key, plain, about)
+    private fun open(key: ByteArray, sealed: ByteArray, about: ByteArray) = Crypto.open(key, sealed, about)
+    private fun subKey(key: ByteArray, use: String) = Crypto.hash(use.toByteArray(), KEY, key)
 
     private inline fun <T> withKey(use: String, from: ByteArray = key!!, work: (ByteArray) -> T): T {
         val sub = subKey(from, use)
@@ -293,6 +264,8 @@ class Vault(context: Context, private val changed: () -> Unit) {
         return true
     }
 
+    fun isVault(text: String) = parse(text) != null
+
     // ---- content
 
     private fun readContent(from: JSONObject, with: ByteArray): Boolean {
@@ -381,8 +354,6 @@ class Vault(context: Context, private val changed: () -> Unit) {
 
     companion object {
         private const val KEY = 32
-        private const val NONCE = 24
-        private const val MAC = 16
         private const val SALT = 16
         private const val ARGON2ID = 2
         private const val LOGINS = "login passwords"

@@ -15,6 +15,7 @@
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
 #include "pb_bridge.h"
+#include "phone_link.h"
 #include "vault.h"
 #include "views_window.h"
 
@@ -157,6 +158,7 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
 
   Vault::instance()->shutdown();
   PbBridge::instance()->shutdown();
+  PhoneLink::instance()->shutdown();
   cdp_server.shutdown();
   if (!cef_loop) {
     pump_timer.stop();

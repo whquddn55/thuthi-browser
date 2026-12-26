@@ -20,8 +20,14 @@
   <a id="again">다시 불러오기</a>
   <p id="url"></p>
   <script>
-    const url = new URLSearchParams(location.search).get('url') || '';
-    document.getElementById('url').textContent = url;
+    // Filled in where a page could not be loaded; without it one has crashed.
+    const about = {/*DATA*/};
+    const url = about.url || new URLSearchParams(location.search).get('url') || '';
+    if (about.title) {
+      document.title = document.querySelector('h1').textContent = about.title;
+      document.querySelector('p').textContent = about.text;
+    }
+    document.getElementById('url').textContent = url + (about.code ? ` (${about.code})` : '');
     if (/^https?:/.test(url)) document.getElementById('again').href = url;
   </script>
 </body>

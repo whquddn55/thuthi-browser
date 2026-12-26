@@ -27,6 +27,10 @@ object Images {
         return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    /** The icons of the panels, by name. */
+    fun icons(js: String): Map<String, String> =
+        Regex("(\\w+): '(M[^']+)'").findAll(js.substringAfter("const PATHS = {").substringBefore("};")).associate { it.groupValues[1] to "18|" + it.groupValues[2] }
+
     /** From tokens.css, so that the bars and the pages cannot differ. */
     fun tokens(css: String, dark: Boolean): Map<String, Int> =
         Regex("--([\\w-]+): light-dark\\((#[0-9a-f]{6}), (#[0-9a-f]{6})\\)").findAll(css).associate {
@@ -34,9 +38,10 @@ object Images {
         }
 }
 
-/** A line icon, drawn on 20 by 20 like the ones of the desktop toolbar. */
+/** A line icon, drawn on 20 by 20 like the ones of the desktop toolbar; "18|" in front is for those of the panels. */
 class Icon(context: Context, data: String, color: Int) : Drawable() {
-    private val path: Path = PathParser.createPathFromPathData(data)
+    private val path: Path = PathParser.createPathFromPathData(data.removePrefix("18|"))
+    private val grid = if (data.startsWith("18|")) 18f else 20f
     private val scaled = Path()
     private val size = (22 * context.resources.displayMetrics.density).toInt()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -47,13 +52,19 @@ class Icon(context: Context, data: String, color: Int) : Drawable() {
     }
 
     override fun draw(canvas: Canvas) {
-        val scale = bounds.width() / 20f
-        paint.strokeWidth = 1.5f * scale
+        val scale = bounds.width() / grid
+        paint.strokeWidth = 1.5f * bounds.width() / 20f
         path.transform(Matrix().apply {
             setScale(scale, scale)
             postTranslate(bounds.left.toFloat(), bounds.top.toFloat())
         }, scaled)
         canvas.drawPath(scaled, paint)
+    }
+
+    fun tint(color: Int) {
+        if (paint.color == color) return
+        paint.color = color
+        invalidateSelf()
     }
 
     override fun getIntrinsicWidth() = size
@@ -64,10 +75,6 @@ class Icon(context: Context, data: String, color: Int) : Drawable() {
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 
     companion object {
-        const val BACK = "M12 4.5L6.5 10l5.5 5.5"
-        const val FORWARD = "M8 4.5l5.5 5.5L8 15.5"
-        const val PLUS = "M10 4v12M4 10h12"
-        const val MENU = "M4 5.5h12M4 10h12M4 14.5h12"
         const val RELOAD = "M15.8 10a5.8 5.8 0 1 1-1.7-4.1M14.4 2.8v3.4h-3.4"
         const val STOP = "M5 5l10 10M15 5L5 15"
         const val LOCK = "M6 9V6.8a4 4 0 0 1 8 0V9M5 9h10v7.5H5z"

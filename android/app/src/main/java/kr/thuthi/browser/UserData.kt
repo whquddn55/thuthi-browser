@@ -75,7 +75,8 @@ class UserData(context: Context) {
 
     private fun valid(key: String, value: Any): Boolean {
         val choices = CHOICES[key]
-        return if (choices != null) value.toString() in choices
+        return if (key == "toolbar") value is String && Toolbar.valid(value)
+        else if (choices != null) value.toString() in choices
         else settings.has(key) && settings.get(key) is Boolean && value is Boolean
     }
 
@@ -162,6 +163,12 @@ class UserData(context: Context) {
         return added
     }
 
+    fun replaceFavorites(items: List<Favorite>) {
+        favorites.clear()
+        favorites += items
+        save()
+    }
+
     // ---- history
 
     fun visit(url: String, title: String) {
@@ -229,8 +236,12 @@ class UserData(context: Context) {
         handler.postDelayed(saveNow, 800)
     }
 
+    /** Called after something was saved. */
+    var saved: () -> Unit = {}
+
     fun flush() {
         handler.removeCallbacks(saveNow)
+        saved()
         val o = JSONObject().put("settings", settings)
         o.put("favorites", favoritesJson())
         o.put("workspaces", workspacesJson())
@@ -258,6 +269,8 @@ class UserData(context: Context) {
         }
     }
 
+    fun erase(name: String) = writer.execute { AtomicFile(File(dir, name)).delete() }
+
     fun favoritesJson() = JSONArray(favorites.map {
         JSONObject().put("id", it.id).put("parent", it.parent).put("folder", it.folder)
             .put("title", it.title).put("url", it.url).put("icon", it.icon)
@@ -272,7 +285,7 @@ class UserData(context: Context) {
 
     companion object {
         private const val DEFAULTS = """{"searchEngine":"bing","theme":"system","restoreTabs":true,
-            "addressBottom":false,"textSize":100,"desktopSites":false,"blockPopups":false,
+            "addressBottom":false,"fixToolbar":true,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"desktopSites":false,"blockPopups":false,
             "askDownload":false,"savePasswords":true,"lockVault":15,"translateTo":"ko",
             "offerTranslation":true,"remote":false}"""
         private val CHOICES = mapOf(

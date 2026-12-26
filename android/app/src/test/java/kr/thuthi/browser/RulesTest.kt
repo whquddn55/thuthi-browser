@@ -63,4 +63,42 @@ class RulesTest {
         assertNotNull(Vault.weakness("abcdefghijkl"))
         assertNull(Vault.weakness("correct horse"))
     }
+
+    @Test fun linkCodes() {
+        // The computer made this one; the last byte of it is a sum over the others.
+        val code = "THB1-GBU2-VSEE-EILA-UJNK-XSLQ-6O4M-XDHA"
+        val sum = { _: ByteArray -> 206.toByte() }
+        val (secret, relay) = Link.parse(code, sum)!!
+        assertEquals("3069aac88422160a25aabc970f3b8cb8", secret.joinToString("") { "%02x".format(it) })
+        assertEquals("https://ntfy.sh", relay)
+        assertEquals("http://10.0.2.2:80", Link.parse(" thb1 gbu2 vsee eila ujnk xslq 604m xdha HTTP://10.0.2.2:80/ ", sum)!!.second)
+        assertNull(Link.parse(code) { 0 })
+        assertNull(Link.parse(code.dropLast(1), sum))
+        assertNull(Link.parse("https://example.com", sum))
+        assertNull(Link.parse("$code javascript://x", sum))
+    }
+
+    @Test fun sharedFavorites() {
+        val mine = listOf(Favorite(5, 0, true, "News"), Favorite(3, 5, false, "BBC", "https://bbc.com/", "icon"),
+            Favorite(4, 0, false, "", "https://b.com/"), Favorite(9, 5, false, "again", "https://bbc.com/"))
+        val shared = SharedFavorites.of(mine)
+        assertEquals(listOf("News", "BBC", "https://b.com/"), shared.map { it.title })
+        assertEquals(shared, SharedFavorites.fromWire(SharedFavorites.toWire(shared)))
+        assertEquals("\nNews\n\nNews\u001f\nBBC\nhttps://bbc.com/\n\nhttps://b.com/\nhttps://b.com/\n", SharedFavorites.text(shared))
+        // The computer put a folder in front, renamed a page and took one away.
+        val theirs = SharedFavorites.fromWire(org.json.JSONArray("""[{"t":"New"},{"t":"C","u":"https://c.com/","p":1},{"t":"News"},{"t":"B B C","u":"https://bbc.com/","p":3},{"t":"bad","u":"javascript:1"}]"""))
+        val now = SharedFavorites.adopt(theirs, mine)
+        assertEquals(listOf("New", "C", "News", "B B C"), now.map { it.title })
+        assertEquals(listOf(5, 3), now.drop(2).map { it.id })
+        assertEquals("icon", now[3].icon)
+        assertEquals(5, now[3].parent)
+        assertEquals(now[0].id, now[1].parent)
+        assertEquals(theirs, SharedFavorites.of(now))
+    }
+
+    @Test fun toolbars() {
+        assertTrue(Toolbar.valid("back,forward,newTab,tabs,menu"))
+        assertTrue(Toolbar.valid("menu"))
+        for (bad in listOf("", "back,tabs", "menu,menu", "menu,nothing", "menu,back,forward,newTab,tabs,home,star,find")) assertFalse(Toolbar.valid(bad))
+    }
 }

@@ -23,6 +23,7 @@ class Tab(val id: Int, val private: Boolean) {
     var web: WebView? = null
     var state: Bundle? = null
     var progress = 100
+    var problem = "" // why the page could not be loaded
     var muted = false
     var desktop = false
     var secure = false

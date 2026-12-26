@@ -15,6 +15,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -129,6 +130,20 @@ class Pages(private val app: MainActivity) {
     }
 
     // ---- the browser's own pages
+
+    private fun failurePage(url: String, problem: String): String {
+        val host = Urls.host(url)
+        val (title, text) = when {
+            "INTERNET_DISCONNECTED" in problem || "NETWORK_CHANGED" in problem -> "인터넷에 연결되어 있지 않습니다" to "와이파이나 모바일 데이터를 확인하세요."
+            "NAME_NOT_RESOLVED" in problem -> "사이트를 찾을 수 없습니다" to "$host 주소가 맞는지 확인하세요."
+            "TIMED_OUT" in problem -> "사이트가 응답하지 않습니다" to "$host 에서 답이 오지 않습니다. 잠시 뒤 다시 해 보세요."
+            "REFUSED" in problem || "RESET" in problem || "CLOSED" in problem -> "사이트에 연결할 수 없습니다" to "$host 이(가) 연결을 받지 않았습니다."
+            else -> "페이지를 열 수 없습니다" to "잠시 뒤 다시 해 보세요."
+        }
+        val about = JSONObject().put("title", title).put("text", text).put("url", url).put("code", problem.removePrefix("net::"))
+        return asset("failed.html").replace("{/*DATA*/}", about.toString().replace("<", "\\u003c"))
+            .replace(Regex("<link rel=\"stylesheet\" href=\"(\\w+\\.css)\">")) { "<style>" + asset(it.groupValues[1]) + "</style>" }
+    }
 
     private fun ownPage(tab: Tab, url: Uri): WebResourceResponse {
         val body = when (url.path) {
@@ -266,17 +281,26 @@ class Pages(private val app: MainActivity) {
                 tab.secure = false
             }
             tab.url = url
+            tab.problem = ""
             tab.progress = 5
             app.changed()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             tab.url = url
-            if (!tab.private && !tab.agent && !isReload) app.data.visit(url, view.title.orEmpty())
+            if (!tab.private && !tab.agent && !isReload && tab.problem.isEmpty()) app.data.visit(url, view.title.orEmpty())
             app.changed()
         }
 
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame && Urls.isWeb(request.url.toString())) tab.problem = error.description.toString()
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+            // Written into the page that stands there already, so that going back
+            // does not lead to the one that failed.
+            if (tab.problem.isNotEmpty()) view.evaluateJavascript(
+                "document.open();document.write(${JSONObject.quote(failurePage(url, tab.problem))});document.close()", null)
             tab.progress = 100
             tab.title = view.title.orEmpty()
             tab.secure = url.startsWith("https://") && view.certificate != null && Urls.host(url) !in trusted

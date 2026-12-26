@@ -38,6 +38,7 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   // The windows of the last run, or a new one, and |urls| in the last of them.
   static void start(const QStringList& urls, bool is_private);
   static void open(const WindowOptions& options);
+  static void showFromPhone(const QString& url, const QString& title);
   // The browser was started again while running.
   static void relaunch(const QStringList& urls, bool new_window,
                        bool is_private);

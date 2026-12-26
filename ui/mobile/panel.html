@@ -28,6 +28,25 @@
   .btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
   .btn.danger { color: var(--danger); }
   .btn:active { opacity: .7; }
+  .btn, .tool, .icon, .tab { transition: transform var(--fast); }
+  .btn:active, .tool:active, .icon:not(.grip):active { transform: scale(.94); }
+  .btn.quiet { border: 0; color: var(--accent); padding: 0 var(--s2); }
+
+  .status { display: flex; align-items: center; gap: var(--s2); margin: 0 var(--s2) var(--s2); color: var(--muted); font-size: var(--f2); }
+  .status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .status.bad::before { background: var(--danger); }
+  .steps { margin: var(--s3) var(--s2); padding-left: 20px; line-height: 1.8; }
+  .spinner { width: 28px; height: 28px; margin: 0 auto var(--s4); border: 3px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: turn 900ms linear infinite; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+
+  /* The toolbar as it will be, and its buttons in order. */
+  .sample { display: flex; height: var(--h4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r4); }
+  .sample span { flex: 1; display: flex; align-items: center; justify-content: center; }
+  .sample b { width: 22px; height: 22px; border: 1.5px solid; border-radius: var(--r2); font-size: var(--f1); line-height: 19px; text-align: center; }
+  #order { position: relative; }
+  .grip { touch-action: none; color: var(--muted); }
+  .line { transition: transform var(--fast); }
+  .line.dragged { position: relative; z-index: 1; transition: none; background: var(--raised); box-shadow: var(--shadow); border-radius: var(--r3); }
   .actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
   .actions .btn { flex: 1; }
 

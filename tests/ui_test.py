@@ -30,6 +30,8 @@ import threading
 import time
 import traceback
 
+import phone
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "build/host/poc/Release/thuthi_browser_views"
 
@@ -1563,6 +1565,135 @@ def test_vault_file_survives(b):
     b.type(f"{VAULT}\t{VAULT}\n")
     kept = lambda: [p.read_text() for p in b.profile.glob("thuthi-vault.json.old-*")]
     b.expect("the damaged file is kept", kept, [old_file[:200]], 10)
+
+
+def link_phone(b):
+    """Pairs a stand-in for the phone, the way a user would without a camera."""
+    relay = phone.serve()
+    b.key("ctrl+t")
+    time.sleep(.5)
+    b.type("thb://chrome/settings.html#phone\n")
+    b.expect("the settings", lambda: b.active()["title"], "설정")
+    time.sleep(1)
+    b.click(1100, 295)  # another server
+    time.sleep(.5)
+    b.type(f"http://127.0.0.1:{relay.server_port}")
+    b.click(1095, 223)
+    time.sleep(1)
+    for _ in range(3):
+        b.run("xdotool", "mousemove", "800", "343", "click", "1")
+    b.key("ctrl+c", "ctrl+1")
+    b.click(400, 158)
+    time.sleep(.5)
+    b.key("ctrl+a", "ctrl+v")
+    b.wait(lambda: b.active()["title"].startswith("v:THB1"), "the code")
+    other = phone.Phone(b.active()["title"][2:])
+    other.server = relay
+    other.send({"k": "hello", "name": "Phone 1"})
+    assert other.expect("hello")[1]["name"]
+    return other
+
+
+@test("type.html", "a.html")
+def test_phone(b):
+    other = link_phone(b)
+    b.key("ctrl+2")
+    titles = lambda: [f["title"] for f in b.data().get("favorites", [])]
+    b.click(1236, 117)
+    other.expect("askTabs")
+    other.send({"k": "tabs", "tabs": [{"t": "bad", "u": "javascript:alert(1)"},
+                                      {"t": "from the phone", "u": b.url("b.html")}]})
+    time.sleep(.6)
+    b.click(1000, 209)  # send this page
+    sent, page = other.expect("page")
+    assert page["url"] == b.url("a.html"), page
+    b.click(1000, 255)  # open the phone's tab
+    b.expect("the phone's tab", b.names, "type a settings#phone *b")
+
+    # What others write, and what was here before, does nothing.
+    body = {"k": "page", "url": b.url("guide.html"), "title": "guide"}
+    first = other.send(body)
+    other.expect("ack")
+    b.expect("a page behind this one", b.names, "type a settings#phone *b guide")
+    other.send(body, first)
+    other.send(body, at=1)
+    other.send({**body, "url": "file:///etc/passwd"})
+    other.expect("ack")
+    other.post(b"nonsense")
+    secret, other.secret = other.secret, bytes(16)  # to the right place with a wrong key
+    sealed = base64.b64encode(phone.seal(other.sub("key to computer"), b"12345678\0\1" + b"x"))
+    other.secret = secret
+    other.post(sealed)
+    other.send({"k": "askTabs"})
+    tabs = [t["u"].split("/")[-1] for t in other.expect("tabs")[1]["tabs"]]
+    assert tabs == ["type.html", "a.html", "b.html", "guide.html"], tabs
+
+    # Favorites come together, and then follow what either side does.
+    b.key("ctrl+d")
+    time.sleep(.5)
+    b.key("Escape")
+    wire = [{"t": "News"}, {"t": "one", "u": "https://one.example/", "p": 1},
+            {"t": "two", "u": "https://two.example/"}]
+    start = phone.favorites_hash(wire)
+    other.send({"k": "favorites", "from": [], "items": wire})
+    merged = other.expect("favorites")[1]
+    assert merged["from"][0] == start, merged
+    assert sorted(i["t"] for i in merged["items"]) == ["News", "b", "one", "two"], merged
+    b.expect("them here", lambda: sorted(titles()), ["News", "b", "one", "two"])
+    now = phone.favorites_hash(merged["items"])
+    # At the same time one is renamed there and another added here.
+    wire = [dict(i, t="uno") if i["t"] == "one" else i for i in merged["items"]]
+    b.key("ctrl+2", "ctrl+d")
+    other.send({"k": "favorites", "from": [now], "items": wire})
+    b.expect("both changes", lambda: sorted(titles()), ["News", "a", "b", "two", "uno"], 6)
+    b.key("Escape")
+    renamed = phone.favorites_hash(wire)
+    wire = [i for i in wire if i["t"] != "two"]
+    other.send({"k": "favorites", "from": [renamed], "items": wire})
+    b.expect("two is gone", lambda: sorted(titles()), ["News", "a", "b", "uno"], 6)
+    time.sleep(1)
+    other.receive()
+    other.got.clear()
+    # A phone that lost everything takes nothing away.
+    other.send({"k": "favorites", "from": [phone.favorites_hash(wire)], "items": []})
+    assert len(other.expect("favorites")[1]["items"]) == 4
+    assert len(titles()) == 4
+
+    # It stays linked over a restart, and hears what came meanwhile.
+    b.quit()
+    other.send({**body, "url": b.url("welcome.html")})
+    b.start()
+    b.expect("the page sent meanwhile", lambda: "welcome" in b.names(), True, 8)
+    other.server.refuse = 429
+    b.click(1236, 117)
+    b.expect("the panel asked for the tabs", lambda: other.server.refused > 0, True)
+    time.sleep(1)
+    b.click(1000, 209)
+    time.sleep(1)
+    other.server.refuse = 0
+    other.got.clear()
+    other.expect("page", 20)
+    other.send({"k": "bye"})
+    b.expect("the end", lambda: (b.profile / "thuthi-link.json").exists(), False)
+
+
+@test("type.html")
+def test_vault_to_the_phone(b):
+    make_vault(b)
+    b.key("ctrl+l")
+    b.type(b.url("type.html") + "\n")
+    time.sleep(1)
+    other = link_phone(b)
+    assert not [m for _, m in other.got if m["k"] == "vault"]
+    b.key("ctrl+2")
+    time.sleep(.6)
+    b.click(1100, 350)
+    _, message = other.expect("vault")
+    mine = json.loads((b.profile / "thuthi-vault.json").read_text())
+    assert json.loads(message["file"]) == mine and set(mine) >= {"kdf", "key", "data"}
+    b.click(1093, 224)  # unlink
+    other.expect("bye")
+    b.expect("the key is gone", lambda: (b.profile / "thuthi-link.json").exists(), False)
 
 
 @test("english.html", ONLINE=True)

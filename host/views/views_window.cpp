@@ -33,6 +33,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "favorites_import.h"
 #include "pb_bridge.h"
+#include "phone_link.h"
 #include "site_data.h"
 #include "suggestions.h"
 #include "url_util.h"
@@ -310,6 +311,9 @@ void ViewsWindow::start(const QStringList& urls, bool is_private) {
     return UserData::instance()->savedGeometry();
   });
   AllTabs::instance()->setWindowMaker([]() { open(WindowOptions()); });
+  connect(PhoneLink::instance(), &PhoneLink::pageReceived,
+          AllTabs::instance(), &ViewsWindow::showFromPhone);
+  PhoneLink::instance()->start();
 
   WindowOptions options;
   options.is_private = is_private;
@@ -323,6 +327,24 @@ void ViewsWindow::start(const QStringList& urls, bool is_private) {
   if (!saved.isEmpty()) options.session = saved.last().toObject();
   options.urls = urls;
   open(options);
+}
+
+// Behind what the user is looking at, and says so.
+void ViewsWindow::showFromPhone(const QString& url, const QString& title) {
+  BrowserTabs* tabs = AllTabs::instance()->forScripts();
+  if (g_quitting || !tabs) return;
+  TabOptions options;
+  options.activate = false;
+  const BrowserTab* tab = tabs->openTab(url, options);
+  for (ViewsWindow* window : std::as_const(g_windows)) {
+    if (window->tabs_ != tabs || !tab) continue;
+    if (window->overlay_type_.isEmpty() || window->overlay_passive_) {
+      window->showOverlay("phonepage",
+                          QJsonObject{{"tabId", tab->id()},
+                                      {"title", title.isEmpty() ? url : title}},
+                          true);
+    }
+  }
 }
 
 void ViewsWindow::open(const WindowOptions& options) {
@@ -511,6 +533,8 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   connect(tabs, &BrowserTabs::loginShown, this, &ViewsWindow::offerToFill);
   connect(tabs, &BrowserTabs::loginMade, this, &ViewsWindow::offerToSave);
   connect(Vault::instance(), &Vault::changed, this, &ViewsWindow::notifyUi);
+  connect(PhoneLink::instance(), &PhoneLink::changed, this,
+          &ViewsWindow::notifyUi);
   connect(tabs, &BrowserTabs::textsToTranslate, this,
           [this](int id, const QString& frame, const QString& json) {
             BrowserTab* tab = tabs_->tabById(id);
@@ -2047,6 +2071,7 @@ void ViewsWindow::placeOverlay(int height) {
     const int shown_for = type == "fullscreen"  ? 3000
                           : type == "savelogin" ? 20000
                           : type == "logins"    ? 12000
+                          : type == "phonepage" ? 10000
                                                 : 5000;
     QTimer::singleShot(shown_for, this,
                        [this, type]() {
@@ -2244,6 +2269,9 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
     state["historySize"] = static_cast<int>(data->history().size());
     state["workspaces"] = data->workspacesJson();
   }
+  QJsonObject phone = PhoneLink::instance()->json();
+  if (!full) phone.remove("tabs");
+  state["phone"] = phone;
   state["downloads"] = dl_array;
   state["settings"] = settings;
   state["favoritesRevision"] = data->favoritesRevision();
@@ -2699,6 +2727,27 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     const QString error = data->setSetting(paramString(params, "key"),
                                            paramString(params, "value"));
     if (!error.isEmpty()) return errorReply(error);
+  } else if (op == "linkPair") {
+    const QString code = PhoneLink::instance()->pair(paramString(params, "relay"));
+    if (code.isEmpty()) return errorReply(QStringLiteral("서버 주소가 아닙니다"));
+    reply["code"] = code;
+  } else if (op == "linkEnd") {
+    PhoneLink::instance()->unlink();
+  } else if (op == "linkFavorites") {
+    PhoneLink::instance()->setSyncFavorites(paramBool(params, "on"));
+  } else if (op == "linkTabs") {
+    PhoneLink::instance()->askForTabs();
+  } else if (op == "linkVault") {
+    if (!PhoneLink::instance()->sendVault()) {
+      return errorReply(QStringLiteral("보낼 금고가 없습니다"));
+    }
+  } else if (op == "linkSend") {
+    BrowserTab* tab = params.contains("id") ? tabs->tabById(paramInt(params, "id"))
+                                            : tabs->activeTab();
+    if (!tab || tabs->isPrivate() ||
+        !PhoneLink::instance()->sendPage(tab->url(), tab->title())) {
+      return errorReply(QStringLiteral("이 페이지는 보낼 수 없습니다"));
+    }
   } else if (op == "zoomIn" || op == "zoomOut" || op == "zoomReset") {
     BrowserTab* tab = tabs->activeTab();
     if (tab && tab->browser()) {
@@ -2778,7 +2827,10 @@ QJsonObject ViewsWindow::handleChromeApi(const QString& path,
       return state;
     }
     QJsonObject state = stateJson(paramBool(params, "full") && !limited);
-    if (limited) state["vault"] = QJsonObject{{"state", "hidden"}};
+    if (limited) {
+      state["vault"] = QJsonObject{{"state", "hidden"}};
+      state["phone"] = QJsonObject{{"state", "hidden"}};
+    }
     return state;
   }
   if (path == "/api/action") {

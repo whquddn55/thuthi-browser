@@ -10,6 +10,8 @@
 #include <QTimer>
 #include <functional>
 
+#include "favorites_merge.h"
+
 struct Favorite {
   int id = 0;
   int parent = 0;  // the folder it is in; 0 is the favorites bar itself
@@ -85,6 +87,10 @@ class UserData : public QObject {
   // Adds |items|, whose ids and parents refer to each other, below |parent|.
   // Returns how many pages were new.
   int importFavorites(const QList<Favorite>& items, int parent);
+  // What the phone gets to see of them, and back. Those that only mean something
+  // here (pages of ours, files) are left out and stay as they are.
+  SharedFavorites sharedFavorites() const;
+  void adoptFavorites(const SharedFavorites& shared);
 
   const QList<Visit>& history() const { return history_; }  // newest first
   QJsonArray historyJson(const QString& search, int limit) const;

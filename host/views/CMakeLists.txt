@@ -57,8 +57,12 @@ set(VIEWS_SRCS
   page_script.h
   favorites_import.cpp
   favorites_import.h
+  favorites_merge.cpp
+  favorites_merge.h
   pb_bridge.cpp
   pb_bridge.h
+  phone_link.cpp
+  phone_link.h
   site_data.cpp
   site_data.h
   suggestions.cpp

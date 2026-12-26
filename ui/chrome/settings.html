@@ -21,7 +21,7 @@
   section:first-of-type h2 { padding-top: 0; }
   .card { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r3); }
   .row { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); min-height: 60px; }
-  .row + .row, .list + .row, .row + .list, #vault > :first-child, #sources:not(:empty) + .row { border-top: 1px solid var(--line); }
+  .row + .row, .pair + .row, .list + .row, .row + .list, #vault > :first-child, #sources:not(:empty) + .row { border-top: 1px solid var(--line); }
   .info { flex: 1; min-width: 0; }
   .desc { color: var(--muted); font-size: var(--f2); }
   .path { word-break: break-all; user-select: text; }
@@ -59,6 +59,11 @@
   .bad { color: var(--danger); }
   form.row { flex-wrap: wrap; }
   .form { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; flex: none; }
+  .pair { display: flex; gap: var(--s5); padding: var(--s4); align-items: center; }
+  .pair svg { width: 220px; height: 220px; flex: none; border-radius: var(--r2); background: #fff; }
+  .pair ol { margin: 0 0 var(--s3); padding-left: 20px; }
+  .code { font-family: ui-monospace, monospace; user-select: text; overflow-wrap: anywhere; }
+  @media (max-width: 620px) { .pair { flex-direction: column; } }
   .ua { font-size: var(--f2); color: var(--muted); word-break: break-all; user-select: text; }
 </style>
 </head>
@@ -171,6 +176,11 @@
     </div>
     </section>
 
+    <section id="phone" data-name="휴대폰 연결">
+    <h2>휴대폰 연결</h2>
+    <div class="card" id="link"></div>
+    </section>
+
     <section id="privacy" data-name="개인 정보와 사이트">
     <h2>개인 정보와 사이트</h2>
     <div class="card">
@@ -256,7 +266,7 @@
           const value = box.id === 'layout' ? s.layout : box.id === 'newTab' ? (settings.newTabBlank ? '1' : '0') : settings[box.dataset.setting];
           for (const b of box.children) b.setAttribute('aria-pressed', String(b.dataset.value === value));
         }
-        for (const el of document.querySelectorAll('.switch')) el.setAttribute('aria-checked', String(!!settings[el.dataset.key]));
+        for (const el of document.querySelectorAll('.switch[data-key]')) el.setAttribute('aria-checked', String(!!settings[el.dataset.key]));
         for (const el of document.querySelectorAll('select[data-setting]')) {
           if (document.activeElement !== el) el.value = String(settings[el.dataset.setting]);
         }
@@ -271,10 +281,16 @@
         $('sandbox').dataset.tone = settings.sandbox ? 'good' : 'bad';
         $('sandbox').textContent = settings.sandbox ? '페이지를 샌드박스 안에서 실행하는 중' : '이 시스템에서는 샌드박스를 쓸 수 없어 페이지를 격리하지 못합니다';
         renderVault(s.vault);
+        renderLink(s.phone || {}, s.vault.state);
       }
+      let pressed = false;
+      window.addEventListener('mousedown', () => { pressed = true; }, true);
+      for (const end of ['mouseup', 'dragend', 'blur']) window.addEventListener(end, () => setTimeout(() => { pressed = false; }), true);
       async function refresh() {
         const res = await fetch('/api/state', { cache: 'no-store' });
-        if (res.ok) render(await res.json());
+        const next = res.ok && await res.json();
+        // Not under a button that is being pressed: the click would be lost.
+        if (next && !pressed) render(next);
       }
       async function act(op, params) {
         const reply = await call(op, params);
@@ -292,7 +308,7 @@
       document.addEventListener('change', (ev) => {
         if (ev.target.matches('select[data-setting]')) set(ev.target.dataset.setting, ev.target.value);
       });
-      for (const el of document.querySelectorAll('.switch')) {
+      for (const el of document.querySelectorAll('.switch[data-key]')) {
         el.addEventListener('click', () => set(el.dataset.key, settings[el.dataset.key] ? '0' : '1'));
       }
 
@@ -461,6 +477,118 @@
         await refresh();
         redraw();
         if (next) { await reveal(...next); if (next[0] === 'copy') copied(next[1]); }
+      });
+
+      // ---------- phone ----------
+      let code = '';
+      let ownServer = false;
+      let linkMessage = '';
+      let linkKey = '';
+      let vaultSent = false;
+      // A QR code (bytes, level M, up to version 6) as the squares of an SVG.
+      function qr(text) {
+        const data = [...new TextEncoder().encode(text)];
+        const SIZES = [[10, 1, 16], [16, 1, 28], [26, 1, 44], [18, 2, 32], [24, 2, 43], [16, 4, 27]];
+        const version = SIZES.findIndex(([, blocks, size]) => data.length + 2 <= blocks * size) + 1;
+        if (!version) return '';
+        const [checks, blocks, size] = SIZES[version - 1];
+        const bits = [];
+        const put = (value, count) => { while (count--) bits.push(value >> count & 1); };
+        put(4, 4); put(data.length, 8); data.forEach((b) => put(b, 8)); put(0, 4);
+        const words = [];
+        for (let i = 0; i < bits.length; i += 8) words.push(parseInt(bits.slice(i, i + 8).join('').padEnd(8, '0'), 2));
+        for (let pad = 0xec; words.length < blocks * size; pad ^= 0xec ^ 0x11) words.push(pad);
+        // Reed-Solomon over GF(256).
+        const mul = (a, b) => { let r = 0; for (; b; b >>= 1, a = a << 1 ^ (a > 127 ? 0x11d : 0)) if (b & 1) r ^= a; return r; };
+        let poly = [1];
+        for (let i = 0, root = 1; i < checks; ++i, root = mul(root, 2)) {
+          const next = [...poly, 0];
+          poly.forEach((c, k) => { next[k + 1] ^= mul(c, root); });
+          poly = next;
+        }
+        const parts = Array.from({ length: blocks }, (_, i) => words.slice(i * size, (i + 1) * size));
+        const ends = parts.map((part) => {
+          const rest = [...part, ...Array(checks).fill(0)];
+          for (let i = 0; i < size; ++i) { const lead = rest[i]; poly.forEach((c, k) => { rest[i + k] ^= mul(c, lead); }); }
+          return rest.slice(size);
+        });
+        const stream = [];
+        for (const [from, count] of [[parts, size], [ends, checks]]) for (let i = 0; i < count; ++i) for (const part of from) for (let b = 7; b >= 0; --b) stream.push(part[i] >> b & 1);
+
+        const n = 17 + 4 * version;
+        const grid = Array.from({ length: n }, () => Array(n).fill(null));
+        const set = (y, x, on) => { if (y >= 0 && x >= 0 && y < n && x < n) grid[y][x] = on ? 1 : 0; };
+        const square = (cy, cx, reach, light) => { for (let y = -reach; y <= reach; ++y) for (let x = -reach; x <= reach; ++x) set(cy + y, cx + x, !light.includes(Math.max(Math.abs(y), Math.abs(x)))); };
+        square(3, 3, 4, [2, 4]); square(3, n - 4, 4, [2, 4]); square(n - 4, 3, 4, [2, 4]);
+        if (version > 1) square(n - 7, n - 7, 2, [1]);
+        for (let i = 8; i < n - 8; ++i) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+        const MASK = 3;
+        let rest = MASK << 10;
+        for (let b = 14; b >= 10; --b) if (rest >> b & 1) rest ^= 0x537 << (b - 10);
+        const format = (MASK << 10 | rest) ^ 0x5412;
+        for (let i = 0; i < 15; ++i) {
+          const on = format >> i & 1;
+          set(i < 6 ? i : i < 8 ? i + 1 : n - 15 + i, 8, on);
+          set(8, i < 8 ? n - 1 - i : i < 9 ? 7 : 14 - i, on);
+        }
+        set(n - 8, 8, 1);
+        let at = 0;
+        for (let right = n - 1, up = true; right > 0; right -= 2, up = !up) {
+          if (right === 6) --right;
+          for (let i = 0; i < n; ++i) for (const x of [right, right - 1]) {
+            const y = up ? n - 1 - i : i;
+            if (grid[y][x] === null) grid[y][x] = (stream[at++] || 0) ^ ((y + x) % 3 === 0 ? 1 : 0);
+          }
+        }
+        const path = grid.flatMap((line, y) => line.map((on, x) => on ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('');
+        return `<svg viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="연결용 QR 코드" shape-rendering="crispEdges"><path d="${path}" fill="#000"/></svg>`;
+      }
+      function renderLink(phone, vaultState) {
+        if (phone.state !== 'pairing') code = '';
+        const key = JSON.stringify([phone, vaultState, code, ownServer, linkMessage, vaultSent]);
+        if (key === linkKey) return;
+        linkKey = key;
+        const typed = $('relay') ? $('relay').value : '';
+        const bad = linkMessage ? `<div class="desc bad" role="alert">${esc(linkMessage)}</div>` : '';
+        let html = '';
+        if (phone.state === 'hidden') {
+          html = `<div class="row"><div class="info"><div>휴대폰 연결</div><div class="desc">다른 프로그램이 조작한 적이 있는 탭에서는 다루지 않습니다. 설정을 새 탭에서 여세요.</div></div></div>`;
+        } else if (phone.state === 'pairing') {
+          html = `<div class="pair">${code ? qr(code) : ''}<div class="info">
+            ${code ? `<ol><li>휴대폰에서 thuthi-browser를 엽니다.</li><li>메뉴 → PC 연결 → QR 코드 찍기를 누릅니다.</li><li>이 코드를 비춥니다.</li></ol>
+            <div class="desc">찍을 수 없으면 이 글자를 넣으세요. 10분 동안 한 번만 쓸 수 있습니다.</div><div class="code">${esc(code)}</div>` : '<div>휴대폰을 기다리는 중입니다.</div>'}
+            <div class="status" data-tone="${phone.problem ? 'bad' : 'wait'}">${phone.problem ? '서버에 연결하지 못했습니다. 다시 시도하는 중입니다' : '휴대폰을 기다리는 중'}</div></div></div>
+            <div class="row"><div class="info"></div><button class="btn" data-link="end">취소</button></div>`;
+        } else if (phone.state === 'linked') {
+          const [tone, text] = phone.problem === 'limit' ? ['wait', '서버가 하루에 받는 양을 넘었습니다. 나중에 이어서 보냅니다']
+            : phone.problem ? ['bad', '서버에 연결하지 못했습니다. 다시 시도하는 중입니다'] : ['good', `연결됨${phone.waiting ? `. 휴대폰이 받기를 기다리는 것 ${phone.waiting}개` : ''}`];
+          html = `<div class="row"><div class="info"><div>${esc(phone.name)}</div><div class="status" data-tone="${tone}">${text}</div></div><button class="btn danger" data-link="end">연결 끊기</button></div>
+            <div class="row"><div class="info"><div id="linkFavLabel">즐겨찾기 함께 쓰기</div><div class="desc">한쪽에서 추가하거나 지우면 다른 쪽에도 반영됩니다.</div></div>
+              <button class="switch" role="switch" data-link="favorites" aria-checked="${!!phone.favorites}" aria-labelledby="linkFavLabel"></button></div>
+            <div class="row"><div class="info"><div>비밀번호 금고 보내기</div><div class="desc">${vaultState === 'none' ? '아직 금고가 없습니다.' : '암호화된 금고 파일을 그대로 보냅니다. 휴대폰에서도 같은 금고 비밀번호로 엽니다. 누를 때 한 번만 보내고, 그 뒤에 바뀐 것은 따로 보내야 합니다.'}</div>${bad}</div>
+              <button class="btn" data-link="vault" ${vaultState === 'none' || vaultSent ? 'disabled' : ''}>${vaultSent ? '보냄' : '보내기'}</button></div>`;
+        } else {
+          html = `<div class="row"><div class="info"><div>안드로이드용 thuthi-browser와 연결</div><div class="desc">보던 페이지를 서로 보내고, 서로의 열린 탭을 보고, 즐겨찾기를 함께 씁니다. 같은 와이파이가 아니어도 됩니다.</div>${bad}</div>
+              <button class="btn primary" data-link="pair">연결하기</button></div>
+            <div class="row"><div class="info"><div>중계 서버</div><div class="desc">두 기기는 인터넷의 중계 서버에서 만납니다. 내용은 암호화되어 서버도 읽지 못하고, 언제 얼마나 보냈는지만 알 수 있습니다.</div></div>
+              ${ownServer ? '<input class="input" id="relay" placeholder="https://ntfy.sh" aria-label="중계 서버 주소" spellcheck="false" maxlength="60">' : '<div class="buttons"><span class="desc" style="align-self:center">ntfy.sh</span><button class="btn" data-link="server">바꾸기</button></div>'}</div>`;
+        }
+        $('link').innerHTML = html;
+        if ($('relay')) $('relay').value = typed;
+      }
+      $('link').addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-link]');
+        if (!b) return;
+        const what = b.dataset.link;
+        linkMessage = '';
+        if (what === 'server') { ownServer = true; await refresh(); $('relay').focus(); return; }
+        if (what === 'pair') {
+          const reply = await call('linkPair', { relay: $('relay') ? $('relay').value : '' });
+          if (reply.ok) code = reply.code; else linkMessage = reply.error;
+        } else if (what === 'end') { vaultSent = false; await call('linkEnd'); }
+        else if (what === 'favorites') await call('linkFavorites', { on: b.getAttribute('aria-checked') === 'true' ? '0' : '1' });
+        else if (what === 'vault') { const reply = await call('linkVault'); vaultSent = reply.ok; linkMessage = reply.ok ? '' : reply.error; }
+        refresh();
       });
 
       // ---------- permissions ----------

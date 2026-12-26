@@ -9,6 +9,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <algorithm>
+#include <functional>
 
 #include "all_tabs.h"
 #include "app.h"
@@ -381,6 +382,79 @@ int UserData::importFavorites(const QList<Favorite>& items, int parent) {
   }
   favoritesChanged();
   return added;
+}
+
+namespace {
+
+bool CanBeShared(const Favorite& item) {
+  return item.folder || item.url.startsWith("https://") ||
+         item.url.startsWith("http://");
+}
+
+SharedFavorite Shared(const Favorite& item, const QString& path) {
+  QString title = CleanFavoriteText(item.title);
+  if (title.isEmpty()) title = item.folder ? QStringLiteral("폴더") : item.url;
+  return {path, item.folder, title,
+          item.folder ? QString() : CleanFavoriteText(item.url)};
+}
+
+}  // namespace
+
+SharedFavorites UserData::sharedFavorites() const {
+  SharedFavorites shared;
+  const std::function<void(int, const QString&)> walk =
+      [&](int parent, const QString& path) {
+        for (const Favorite& item : favorites_) {
+          if (item.parent != parent || !CanBeShared(item)) continue;
+          shared.append(Shared(item, path));
+          if (item.folder) walk(item.id, shared.last().inside());
+        }
+      };
+  walk(0, QString());
+  return TidyFavorites(shared);
+}
+
+void UserData::adoptFavorites(const SharedFavorites& shared) {
+  QHash<QString, Favorite> ours;
+  QHash<QString, QString> icons;
+  QList<Favorite> only_here;
+  const std::function<void(int, const QString&)> walk =
+      [&](int parent, const QString& path) {
+        for (const Favorite& item : favorites_) {
+          if (item.parent != parent) continue;
+          if (!CanBeShared(item)) {
+            only_here.append(item);
+            continue;
+          }
+          const SharedFavorite as = Shared(item, path);
+          if (!ours.contains(as.key())) ours.insert(as.key(), item);
+          if (!item.favicon.isEmpty()) icons.insert(as.url, item.favicon);
+          if (item.folder) walk(item.id, as.inside());
+        }
+      };
+  walk(0, QString());
+
+  QList<Favorite> next;
+  QHash<QString, int> folders;
+  for (const SharedFavorite& theirs : shared) {
+    Favorite item;
+    const auto had = ours.constFind(theirs.key());
+    item.id = had != ours.constEnd() ? had->id : next_favorite_id_++;
+    item.parent = folders.value(theirs.path);
+    item.folder = theirs.folder;
+    item.title = theirs.title;
+    item.url = theirs.url;
+    if (!item.folder) item.favicon = icons.value(theirs.url);
+    if (item.folder) folders.insert(theirs.inside(), item.id);
+    next.append(item);
+  }
+  const QList<int> kept = folders.values();
+  for (Favorite& item : only_here) {
+    if (!kept.contains(item.parent)) item.parent = 0;
+    next.append(item);
+  }
+  favorites_ = next;
+  favoritesChanged();
 }
 
 // ------------------------------------------------------------------ history

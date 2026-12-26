@@ -138,6 +138,7 @@
     reload: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7.4A5.2 5.2 0 1 0 14.2 10"/><path d="M14 4v3.6h-3.5"/></svg>',
     star: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M9 2.8l1.9 3.9 4.3.6-3.1 3 .7 4.2L9 12.6l-3.8 2 .7-4.2-3.1-3 4.3-.6L9 2.8z"/></svg>',
     clock: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><circle cx="9" cy="9" r="6.3"/><path d="M9 5.2V9l2.5 1.6"/></svg>',
+    phone: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2.5" width="8" height="13" rx="1.8"/><path d="M8.2 13.2h1.6"/></svg>',
     people: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.2" cy="6.4" r="2.2"/><path d="M3.2 14c.4-2 2-3.2 4-3.2s3.6 1.2 4 3.2"/><circle cx="12.5" cy="7.2" r="1.6"/><path d="M12.2 10.7c1.5.2 2.7 1.2 3 2.7"/></svg>',
     download: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v8.2M5.8 8.4L9 11.6l3.2-3.2"/><path d="M3.5 14h11"/></svg>',
     puzzle: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M7 3.2a1.4 1.4 0 0 1 2.8 0c0 .6-.3.9-.3 1.3 0 .4.3.7.7.7h2.3v2.3c0 .4-.3.7-.7.7-.4 0-.7-.3-1.3-.3a1.4 1.4 0 0 0 0 2.8c.6 0 .9-.3 1.3-.3.4 0 .7.3.7.7v2.4H5.3v-2.4c0-.4.3-.7.7-.7.4 0 .7.3 1.3.3a1.4 1.4 0 0 0 0-2.8c-.6 0-.9.3-1.3.3-.4 0-.7-.3-.7-.7V5.2H7.6c.4 0 .7-.3.7-.7 0-.4-.3-.7-.3-1.3z"/></svg>',
@@ -248,6 +249,7 @@
       ${itemHtml('openOverlay', I.clock, '기록', 'Ctrl+H', 'data-sub="history"')}
       ${itemHtml('openOverlay', I.people, '작업 공간', '', 'data-sub="workspaces"')}
       ${itemHtml('openOverlay', I.download, '다운로드', 'Ctrl+J', 'data-sub="downloads"')}
+      ${s.private ? '' : itemHtml('openOverlay', I.phone, '휴대폰', '', 'data-sub="phone"')}
       ${itemHtml('openOverlay', I.puzzle, '확장 프로그램', '', 'data-sub="extensions"')}
       <div class="divider"></div>
       ${itemHtml('openFind', I.search, '페이지에서 찾기', 'Ctrl+F')}
@@ -277,6 +279,7 @@
       ${itemHtml('newTab', I.copy, '탭 복제', '', `data-url="${esc(tab.url)}"`)}
       ${itemHtml('pinTab', I.pin, tab.pinned ? '탭 고정 해제' : '탭 고정', '', `data-id="${tab.id}" data-pinned="${tab.pinned ? '0' : '1'}"`)}
       ${itemHtml('muteTab', tab.muted ? I.sound : I.muted, tab.muted ? '탭 음소거 해제' : '탭 음소거', 'Ctrl+M', `data-id="${tab.id}" data-muted="${tab.muted ? '0' : '1'}"`)}
+      ${linkedPhone(s) && isWeb(tab.url) ? itemHtml('linkSend', I.phone, '휴대폰으로 보내기', '', `data-id="${tab.id}"`) : ''}
       ${s.tabs.length > 1 ? itemHtml('tabToWindow', I.window, '새 창으로 옮기기', '', `data-id="${tab.id}"`) : ''}
       ${itemHtml('close', I.close, '탭 닫기', 'Ctrl+W', `data-id="${tab.id}"`)}
       <div class="divider"></div>`;
@@ -490,6 +493,31 @@
     }).join('');
     return panelHeader('다운로드', `${items.length}개`) + `<div class="list">${rows}</div>` +
       `<div class="footer"><button class="btn" data-op="clearDownloads">${I.trash}<span>완료된 항목 지우기</span></button></div>`;
+  }
+
+  const isWeb = (url) => /^https?:/.test(url || '');
+  const linkedPhone = (s) => !s.private && s.phone && s.phone.state === 'linked';
+  let SENT = false;
+  function renderPhone(s) {
+    const phone = s.phone || {};
+    if (!linkedPhone(s)) {
+      return panelHeader('휴대폰') + `<div class="empty">안드로이드용 thuthi-browser와 연결하면<br>보던 페이지를 서로 보내고 즐겨찾기를 함께 씁니다.</div>
+        <div class="footer"><span class="grow"></span><button class="btn primary" data-op="openSettings" data-section="phone">연결하기</button></div>`;
+    }
+    const tab = (s.tabs || []).find((t) => t.active);
+    const note = phone.problem === 'offline' ? '서버에 연결하지 못해 다시 시도하는 중입니다'
+      : phone.problem === 'limit' ? '서버가 하루에 받는 양을 넘어 나중에 보냅니다'
+      : phone.waiting ? `휴대폰이 받기를 기다리는 것 ${phone.waiting}개` : '';
+    const tabs = phone.tabs || [];
+    return panelHeader('휴대폰', phone.name) +
+      `<div class="list">
+        <button class="item" data-op="linkSend" ${tab && isWeb(tab.url) && !SENT ? '' : 'disabled'}><span class="ico">${SENT ? I.check : I.phone}</span><span class="label">${SENT ? '보냈습니다. 휴대폰에서 앱을 열면 나옵니다' : '이 페이지를 휴대폰으로 보내기'}</span></button>
+        <div class="divider"></div>
+        ${tabs.map((t) => `<div class="row clickable" data-op="newTab" data-url="${esc(t.url)}" title="${esc(t.url)}"><span class="fav">${I.globe}</span>
+          <span class="body"><span class="name">${esc(t.title)}</span><span class="url">${esc(t.url.replace(/^https?:\/\//, ''))}</span></span></div>`).join('')
+          || `<div class="empty">${phone.tabs ? '휴대폰에 열린 탭이 없습니다.' : '휴대폰에서 앱을 열면 열린 탭이 여기에 나옵니다.'}</div>`}
+      </div>
+      <div class="footer"><span class="note grow">${esc(note || `휴대폰에 열린 탭 ${tabs.length}개`)}</span><button class="btn" data-op="openSettings" data-section="phone">${I.gear}<span>연결 설정</span></button></div>`;
   }
 
   function renderExtensions(s) {
@@ -729,11 +757,25 @@
     suggest: renderSuggest, favfolder: renderFavFolder, favmenu: renderFavMenu, favedit: renderFavEdit,
     cleardata: renderClearData, savelogin: renderSaveLogin, logins: renderLogins, translate: renderTranslate,
     extensions: renderExtensions, pageinfo: renderPageInfo, print: renderPrint, prompt: renderPrompt,
+    phone: renderPhone,
+    phonepage: () => itemHtml('activate', I.phone, `휴대폰에서 보냄: ${OPENED.title}`, '열기', `data-id="${OPENED.tabId}"`),
     fullscreen: () => '<div class="toast">전체 화면입니다. <b>Esc</b>를 누르면 끝납니다.</div>'
   };
 
+  // What is under a pressed button must stay the same until it is let go, or
+  // the click is lost.
+  let pressed = false;
+  let drawLater = false;
+  document.addEventListener('mousedown', () => { pressed = true; }, true);
+  for (const end of ['mouseup', 'dragend', 'blur']) {
+    window.addEventListener(end, () => setTimeout(() => {
+      pressed = false;
+      if (drawLater) { drawLater = false; render(); }
+    }), true);
+  }
   function render(force) {
     if (!state || !state.ok || !RENDER[TYPE]) return;
+    if (pressed && !force && lastRenderKey) { drawLater = true; return; }
     const html = RENDER[TYPE](state);
     if (html === lastRenderKey) return;
     // Do not clobber a text field that is being edited.
@@ -809,7 +851,10 @@
     if (line && !line.classList.contains('current')) select(null);
   });
 
+  let OPENED = {};
   window.thbOpen = (o) => {
+    OPENED = o;
+    SENT = false;
     OFFERS = o.items || [];
     OFFER_AT = 0;
     if (o.type === 'suggest' && TYPE === 'suggest') {  // typing on
@@ -841,6 +886,7 @@
     state = o.state;
     render();
     if (TYPE === 'pageinfo') loadSite();
+    if (TYPE === 'phone' && linkedPhone(state)) act('linkTabs');
     const field = app.querySelector('[data-focus]');
     if (field && state.overlay) field.focus();
   };
@@ -978,6 +1024,12 @@
       case 'newWindow': run(op, { private: d.private || '0', ...(d.url ? { url: d.url } : {}) }); break;
       case 'pinTab': run(op, { id: d.id, pinned: d.pinned }); break;
       case 'muteTab': run(op, { id: d.id, muted: d.muted }); break;
+      case 'linkSend':
+        if (TYPE !== 'phone') { run(op, { id: d.id }); break; }
+        SENT = !!(await act(op) || {}).ok;
+        render();
+        break;
+      case 'activate': run(op, { id: d.id }); break;
       case 'tabToWindow': run(op, { id: d.id }); break;
       case 'reload': case 'close': case 'openWorkspace': run(op, { id: d.id }); break;
       case 'navigate': run('navigate', { url: d.url }); break;

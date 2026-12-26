@@ -24,6 +24,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_helpers.h"
 #include "page_script.h"
+#include "phone_link.h"
 #include "site_data.h"
 #include "url_util.h"
 #include "user_data.h"
@@ -195,6 +196,8 @@ enum ContextCommand {
   kCopyImageUrl,
   kSearchSelection,
   kPrintPage,
+  kSendLinkToPhone,
+  kSendPageToPhone,
   kInspect,
 };
 
@@ -211,6 +214,7 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
       model->AddSeparator();
     }
   };
+  const bool to_phone = PhoneLink::instance()->linked() && !manager_->isPrivate();
   const int type = params->GetTypeFlags();
   const int edit = params->GetEditStateFlags();
   const QString selection =
@@ -224,6 +228,7 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
     }
     model->AddItem(kSaveLink, "다른 이름으로 링크 저장");
     model->AddItem(kCopyLink, "링크 주소 복사");
+    if (to_phone) model->AddItem(kSendLinkToPhone, "휴대폰으로 링크 보내기");
   }
   if ((type & CM_TYPEFLAG_MEDIA) &&
       params->GetMediaType() == CM_MEDIATYPE_IMAGE) {
@@ -265,6 +270,7 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
     model->SetEnabled(MENU_ID_FORWARD, browser->CanGoForward());
     model->AddItem(MENU_ID_RELOAD, "새로 고침");
     model->AddSeparator();
+    if (to_phone) model->AddItem(kSendPageToPhone, "휴대폰으로 보내기");
     model->AddItem(kPrintPage, "인쇄");
     model->AddItem(MENU_ID_VIEW_SOURCE, "페이지 소스 보기");
   }
@@ -296,6 +302,12 @@ bool BrowserTab::OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
       return true;
     case kCopyLink:
       manager_->requestCopy(link);
+      return true;
+    case kSendLinkToPhone:
+      PhoneLink::instance()->sendPage(link, QString());
+      return true;
+    case kSendPageToPhone:
+      PhoneLink::instance()->sendPage(url_, title_);
       return true;
     case kSaveLink:
       browser->GetHost()->StartDownload(params->GetLinkUrl());

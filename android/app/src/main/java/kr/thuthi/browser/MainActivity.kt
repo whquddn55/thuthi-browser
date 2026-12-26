@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
     lateinit var pages: Pages
     lateinit var panel: Panel
     lateinit var downloads: Downloads
+    lateinit var link: Link
     val translator = Translator()
 
     /** What WebViews are made with: its theme is the colour scheme pages see. */
@@ -99,9 +100,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var findText: EditText
     private lateinit var findCount: TextView
     private lateinit var buttons: LinearLayout
-    private lateinit var back: ImageButton
-    private lateinit var forward: ImageButton
     private lateinit var tabCount: TextView
+    private val toolbar = HashMap<String, View>() // by the name of the button
+    private lateinit var icons: Map<String, String>
     private var insets: WindowInsetsCompat? = null
     private var ready = false
 
@@ -122,6 +123,9 @@ class MainActivity : ComponentActivity() {
         pages = Pages(this)
         tabs = Tabs(this)
         downloads = Downloads(this)
+        icons = Images.icons(pages.asset("panel.js"))
+        link = Link(this)
+        data.saved = { link.dataSaved() }
         forgetPrivate()
         applyRemote()
         build()
@@ -173,6 +177,16 @@ class MainActivity : ComponentActivity() {
         if (ready) changed()
     }
 
+    override fun onStart() {
+        super.onStart()
+        link.setFront(true)
+    }
+
+    override fun onStop() {
+        link.setFront(false)
+        super.onStop()
+    }
+
     override fun onPause() {
         super.onPause()
         android.webkit.CookieManager.getInstance().flush()
@@ -207,6 +221,7 @@ class MainActivity : ComponentActivity() {
         setPadding(dp(11), dp(11), dp(11), dp(11))
         scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         setOnClickListener(tap)
+        Motion.press(this)
     }
 
     private fun build() {
@@ -264,7 +279,7 @@ class MainActivity : ComponentActivity() {
             isFocusableInTouchMode = true
             addView(addressBox, LinearLayout.LayoutParams(-1, dp(44)))
         }
-        progress = View(this).apply { pivotX = 0f }
+        progress = View(this).apply { pivotX = 0f; alpha = 0f }
 
         noticeText = TextView(this).apply {
             textSize = 14f
@@ -310,30 +325,13 @@ class MainActivity : ComponentActivity() {
             addView(button(Icon.STOP, "찾기 닫기") { closeFind() }, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
 
-        back = button(Icon.BACK, "뒤로") { tabs.active?.web?.goBack() }
-        forward = button(Icon.FORWARD, "앞으로") { tabs.active?.web?.goForward() }
         tabCount = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 12f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
-        val tabsButton = FrameLayout(this).apply {
-            contentDescription = "탭"
-            tag = ""
-            isClickable = true
-            isFocusable = true
-            addView(tabCount, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
-            setOnClickListener { showTabs() }
-            setOnLongClickListener { select(newTab(Urls.NEW_TAB, tabs.active?.private == true)); true }
-        }
-        buttons = LinearLayout(this).apply {
-            val cell = { LinearLayout.LayoutParams(0, dp(48), 1f) }
-            addView(back, cell())
-            addView(forward, cell())
-            addView(button(Icon.PLUS, "새 탭") { select(newTab(Urls.NEW_TAB, tabs.active?.private == true)) }, cell())
-            addView(tabsButton, cell())
-            addView(button(Icon.MENU, "메뉴") { hideKeyboard(); panel.show("menu") }, cell())
-        }
+        buttons = LinearLayout(this)
+        fillToolbar()
         arrange()
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, given ->
@@ -343,7 +341,132 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- the toolbar
+
+    private fun fillToolbar() {
+        (tabCount.parent as? ViewGroup)?.removeView(tabCount)
+        buttons.removeAllViews()
+        toolbar.clear()
+        for (id in data.text("toolbar").split(',')) {
+            val about = Toolbar.BUTTONS[id] ?: continue
+            val view = if (id == "tabs") FrameLayout(this).apply {
+                contentDescription = about.label
+                tag = ""
+                isClickable = true
+                isFocusable = true
+                addView(tabCount, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                setOnClickListener { press(id) }
+                Motion.press(this)
+            } else button(icons[about.icon].orEmpty(), about.label) { press(id) }
+            if (id == "tabs") view.setOnLongClickListener { press("newTab"); true }
+            if (id == "menu") view.setOnLongClickListener { panel.show("toolbar"); true }
+            toolbar[id] = view
+            buttons.addView(view, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+    }
+
+    private fun press(id: String) {
+        val tab = tabs.active ?: return
+        val web = Urls.isWeb(tab.url)
+        hideKeyboard()
+        when (id) {
+            "back" -> tab.web?.goBack()
+            "forward" -> tab.web?.goForward()
+            "newTab" -> select(newTab(Urls.NEW_TAB, tab.private))
+            "tabs" -> showTabs()
+            "menu" -> panel.show("menu")
+            "home" -> navigate(tab, Urls.NEW_TAB)
+            "reload" -> if (tab.progress < 100) tab.web?.stopLoading() else reload(tab)
+            "star" -> if (web) toggleFavorite(tab)
+            "favorites", "history", "downloads", "passwords", "pc" -> panel.show(id)
+            "share" -> if (web) share(tab.url, tab.title)
+            "find" -> openFind()
+            "translate" -> if (web) panel.show("translate")
+            "desktop" -> if (web) toggleDesktop(tab)
+            "private" -> if (canBePrivate) select(newTab(Urls.NEW_TAB, true)) else notice("이 폰에서는 시크릿 탭을 쓸 수 없습니다")
+            "top" -> toTop(tab)
+        }
+    }
+
+    fun toggleFavorite(tab: Tab) {
+        val had = data.favoriteOf(tab.url)
+        if (had != null) data.removeFavorite(had.id) else data.addFavorite(tab.url, tab.title, tab.icon)
+        toolbar["star"]?.let(::pop)
+        changed()
+    }
+
+    fun toggleDesktop(tab: Tab) {
+        tab.desktop = !tab.desktop
+        tab.web?.let { pages.applySettings(tab, it); it.reload() }
+        changed()
+    }
+
+    private fun toTop(tab: Tab) {
+        val web = tab.web ?: return
+        android.animation.ObjectAnimator.ofInt(web, "scrollY", web.scrollY, 0).setDuration(300).apply { interpolator = Motion.ease }.start()
+    }
+
+    /** Something in the bar is new: it is there, and settles. */
+    private fun pop(view: View) {
+        view.animate().cancel()
+        view.scaleX = 1.3f
+        view.scaleY = 1.3f
+        Motion.of(view).scaleX(1f).scaleY(1f).setDuration(240)
+    }
+
+    private var toolbarAway = false
+    private var scrolled = 0
+    private var movedAt = 0L
+
+    /** Bars at the bottom, from the page down: all of them make way when the toolbar does. */
+    private fun belowPage() = (column.indexOfChild(content) + 1 until column.childCount).map { column.getChildAt(it) }
+
+    /**
+     * While reading down the toolbar gives its room to the page: the column is
+     * then longer than the screen by its height. The page is only resized once,
+     * before or after the movement, and not on the way.
+     */
+    private fun moveToolbar(away: Boolean, animated: Boolean = true) {
+        if (toolbarAway == away) return
+        toolbarAway = away
+        movedAt = android.os.SystemClock.uptimeMillis()
+        scrolled = 0
+        val height = dp(48)
+        val views = belowPage()
+        fun room(more: Int, shift: Float) {
+            val at = column.layoutParams as FrameLayout.LayoutParams
+            if (at.bottomMargin == -more) return
+            at.bottomMargin = -more
+            column.layoutParams = at
+            for (view in views) view.translationY = shift
+        }
+        for (view in views) view.animate().cancel()
+        if (away) room(height, -height.toFloat())
+        else if (!animated) room(0, 0f)
+        if (animated) for (view in views) {
+            val move = Motion.of(view).translationY(if (away) 0f else -height.toFloat()).setDuration(200)
+            if (!away && view === buttons) move.withEndAction { if (!toolbarAway) room(0, 0f) }
+        }
+        buttons.importantForAccessibility = if (away) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
+    fun showToolbar(animated: Boolean = true) = moveToolbar(false, animated)
+
+    private fun pageScrolled(tab: Tab, web: WebView, by: Int) {
+        if (data.flag("fixToolbar") || tab !== tabs.active || buttons.visibility != View.VISIBLE) return
+        // Resizing the page moves it too, which is not the user's doing.
+        if (android.os.SystemClock.uptimeMillis() - movedAt < 350) return
+        scrolled = if (by > 0 == scrolled > 0) scrolled + by else by
+        val long = web.contentHeight * web.scale - web.height > dp(160)
+        when {
+            web.scrollY <= dp(4) -> moveToolbar(false)
+            scrolled > dp(32) && long && findBar.visibility != View.VISIBLE -> moveToolbar(true)
+            scrolled < -dp(24) -> moveToolbar(false)
+        }
+    }
+
     private fun arrange() {
+        moveToolbar(false, false)
         column.removeAllViews()
         val bars = listOf(addressBar to dp(56), progress to dp(2), noticeBar to -2)
         val page = { column.addView(content, LinearLayout.LayoutParams(-1, 0, 1f)) }
@@ -364,6 +487,7 @@ class MainActivity : ComponentActivity() {
         val keyboard = given.getInsets(WindowInsetsCompat.Type.ime()).bottom
         root.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
         // While typing the page needs the room more.
+        if (keyboard > 0) moveToolbar(false, false)
         buttons.visibility = if (keyboard > 0) View.GONE else View.VISIBLE
         panel.placeSuggestions()
     }
@@ -409,18 +533,19 @@ class MainActivity : ComponentActivity() {
             setStroke(dp(2) * 3 / 4, color("text"))
             cornerRadius = dp(6).toFloat()
         }
-        fun icons(view: View) {
-            val icon = view.tag as? String
-            if (view is ImageButton && icon != null) view.setImageDrawable(Icon(this, icon, color("text")))
-            if (icon != null) view.background = RippleDrawable(ColorStateList.valueOf(color("text") and 0x22ffffff), null, null)
-            if (view is ViewGroup && view !== content) for (i in 0 until view.childCount) icons(view.getChildAt(i))
-        }
-        icons(column)
+        paintIcons(column)
         WindowCompat.getInsetsController(window, root).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
         }
         refresh()
+    }
+
+    private fun paintIcons(view: View) {
+        val icon = view.tag as? String
+        if (view is ImageButton && icon != null) view.setImageDrawable(Icon(this, icon, color("text")))
+        if (icon != null) view.background = RippleDrawable(ColorStateList.valueOf(color("text") and 0x22ffffff), null, null)
+        if (view is ViewGroup && view !== content) for (i in 0 until view.childCount) paintIcons(view.getChildAt(i))
     }
 
     private val refreshSoon = Runnable {
@@ -455,11 +580,25 @@ class MainActivity : ComponentActivity() {
         icon(siteButton, site)
         icon(reload, if (address.hasFocus() || tab.progress < 100) Icon.STOP else Icon.RELOAD)
         reload.contentDescription = if (address.hasFocus()) "지우기" else if (tab.progress < 100) "멈추기" else "새로 고침"
-        for ((view, on) in listOf(back to (tab.web?.canGoBack() == true), forward to (tab.web?.canGoForward() == true))) {
+        val isWeb = Urls.isWeb(tab.url)
+        for ((id, view) in toolbar) {
+            val on = when (id) {
+                "back" -> tab.web?.canGoBack() == true
+                "forward" -> tab.web?.canGoForward() == true
+                "star", "share", "find", "translate", "desktop" -> isWeb
+                else -> true
+            }
             view.isEnabled = on
             view.alpha = if (on) 1f else .35f
         }
-        tabCount.text = tabs.all.count { it.private == tab.private }.let { if (it > 99) "99" else "$it" }
+        (toolbar["reload"] as? ImageButton)?.let { icon(it, if (tab.progress < 100) Icon.STOP else icons["reload"].orEmpty()) }
+        (toolbar["star"] as? ImageButton)?.let { lit(it, data.favoriteOf(tab.url) != null) }
+        (toolbar["desktop"] as? ImageButton)?.let { lit(it, tab.desktop) }
+        val count = tabs.all.count { it.private == tab.private }.let { if (it > 99) "99" else "$it" }
+        if (tabCount.text != count) {
+            if (tabCount.text.isNotEmpty()) pop(tabCount)
+            tabCount.text = count
+        }
         drawProgress(tab)
     }
 
@@ -469,13 +608,29 @@ class MainActivity : ComponentActivity() {
         view.setImageDrawable(Icon(this, name, color("text")))
     }
 
+    /** What is switched on has the colour for that. */
+    private fun lit(view: ImageButton, on: Boolean) = (view.drawable as? Icon)?.tint(color(if (on) "accent" else "text"))
+
+    private var progressOf: Tab? = null
+
     private fun drawProgress(tab: Tab) {
-        progress.scaleX = tab.progress / 100f
-        progress.visibility = if (tab.progress in 1..99) View.VISIBLE else View.INVISIBLE
+        val now = tab.progress / 100f
+        val loading = tab.progress in 1..99
+        if (progressOf !== tab || loading && now < progress.scaleX) {
+            progress.animate().cancel()
+            progress.scaleX = if (loading) now else 1f
+            progress.alpha = if (loading) 1f else 0f
+            progressOf = tab
+        } else if (loading || progress.alpha > 0f) {
+            if (loading) progress.alpha = 1f
+            val move = Motion.of(progress).scaleX(if (loading) now else 1f).setDuration(200)
+            if (!loading) move.withEndAction { Motion.of(progress).alpha(0f) }
+        }
     }
 
     fun showProgress(tab: Tab) {
         if (tab !== tabs.active) return
+        if (tab.progress < 30) showToolbar()
         drawProgress(tab)
         // The button is for stopping or reloading. refresh() must not come here: it would never rest.
         if (tab.progress == 100 || reload.tag == Icon.RELOAD) changed()
@@ -591,19 +746,40 @@ class MainActivity : ComponentActivity() {
         tab.used = System.currentTimeMillis()
         // In the window from the start, else the page has no size.
         it.visibility = if (tab.agent) View.VISIBLE else View.INVISIBLE
+        it.setOnScrollChangeListener { view, _, y, _, before -> pageScrolled(tab, view as WebView, y - before) }
         content.addView(it, 0, FrameLayout.LayoutParams(-1, -1))
         tabs.sleep(Tabs.AWAKE)
     }
 
+    /** The page of a tab comes from the side where its tab is; a new one from below. */
+    private fun bringIn(tab: Tab, web: WebView, before: Tab) {
+        val from = tabs.all.indexOf(before)
+        val to = tabs.all.indexOf(tab)
+        val isNew = web.url == null || tab.opener == before.id && to == from + 1 && tab.used == 0L
+        web.animate().cancel()
+        web.alpha = 0f
+        if (isNew) web.translationY = dp(40).toFloat() else web.translationX = dp(if (to > from) 40 else -40).toFloat()
+        Motion.of(web).alpha(1f).translationX(0f).translationY(0f).setDuration(200).withEndAction { putAway(before) }
+    }
+
+    private fun putAway(tab: Tab) {
+        if (tab === tabs.active) return
+        tab.web?.takeIf { !tab.agent && it.visibility == View.VISIBLE }?.let {
+            it.visibility = View.INVISIBLE
+            if (!tab.isPlaying) it.onPause()
+        }
+    }
+
     fun select(tab: Tab) {
         val before = tabs.active
+        // Behind a panel nobody sees it move.
+        val animated = before != null && before !== tab && before.web != null && ready && !panel.covers
         if (before !== tab) {
             closeFind()
             closeNotice()
-            before?.web?.takeIf { !before.agent }?.let {
-                it.visibility = View.INVISIBLE
-                if (!before.isPlaying) it.onPause()
-            }
+            showToolbar()
+            // One that is still on its way must not stay in between.
+            for (other in tabs.all) if (other !== tab) putAway(other)
         }
         tabs.active = tab
         tab.used = System.currentTimeMillis()
@@ -614,9 +790,14 @@ class MainActivity : ComponentActivity() {
             tab.state = null
             if (state == null || web.restoreState(state) == null) web.loadUrl(tab.url)
         }
+        web.animate().cancel()
+        web.alpha = 1f
+        web.translationX = 0f
+        web.translationY = 0f
         web.visibility = View.VISIBLE
         web.bringToFront()
         web.onResume()
+        if (animated) bringIn(tab, web, before!!) else if (before != null && before !== tab) putAway(before)
         hideKeyboard()
         if (tab.isNew) addressBar.requestFocus() else web.requestFocus()
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!tab.private)
@@ -717,12 +898,14 @@ class MainActivity : ComponentActivity() {
     // ---- messages below the address
 
     private var noticeAbout: Any? = null
+    private var noticeShown = false
     private val hideNotice = Runnable { closeNotice() }
 
     fun closeNotice() {
         handler.removeCallbacks(hideNotice)
         noticeAbout = null
-        noticeBar.visibility = View.GONE
+        noticeShown = false
+        Motion.vanish(noticeBar, -dp(12).toFloat())
     }
 
     /** What was offered about a page goes with it, but not what comes after it. */
@@ -759,13 +942,15 @@ class MainActivity : ComponentActivity() {
             setImageDrawable(Icon(this@MainActivity, Icon.STOP, color("muted")))
             background = null
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        noticeBar.visibility = View.VISIBLE
+        noticeShown = true
+        if (data.flag("addressBottom")) showToolbar(false)
+        Motion.appear(noticeBar, -dp(12).toFloat())
         if (about == null) handler.postDelayed(hideNotice, 6000)
     }
 
     fun offerTranslation(tab: Tab) {
         val to = data.text("translateTo")
-        if (tab !== tabs.active || !Urls.isWeb(tab.url) || !data.flag("offerTranslation") || tab.translated.isNotEmpty() || noticeBar.visibility == View.VISIBLE) return
+        if (tab !== tabs.active || !Urls.isWeb(tab.url) || !data.flag("offerTranslation") || tab.translated.isNotEmpty() || tab.problem.isNotEmpty() || noticeShown) return
         if (tab.language == to || tab.language.startsWith(to) || !translator.knows(tab.language)) return
         offer("language" to tab.id, "이 페이지를 번역할까요?", listOf("번역" to { translate(tab, tab.language, to) }))
     }
@@ -920,6 +1105,7 @@ class MainActivity : ComponentActivity() {
             if (canBePrivate && !tab.private) items += "시크릿 탭에서 열기" to { select(newTab(link, true)) }
             items += "링크 복사" to { copy(link) }
             items += "링크 공유" to { share(link, title.trim()) }
+            if (this.link.linked && !tab.private) items += "PC로 보내기" to { sendToComputer(link, title.trim()) }
         }
         if (image != null) {
             if (Urls.isWeb(image)) items += "이미지를 새 탭에서 열기" to { newTab(image, tab.private, tab); Unit }
@@ -927,6 +1113,57 @@ class MainActivity : ComponentActivity() {
         }
         if (items.isEmpty()) return
         dialog().setTitle((link ?: image)!!.take(120)).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+    }
+
+    // ---- the computer (Link)
+
+    fun sendToComputer(url: String, title: String) =
+        notice(if (link.sendPage(url, title)) "PC로 보냈습니다" else "이 페이지는 보낼 수 없습니다")
+
+    private var arrived = mutableListOf<Tab>()
+
+    /** Pages wait behind the one the user is on. */
+    fun openFromComputer(url: String, title: String) {
+        if (noticeAbout != ARRIVED) arrived.clear()
+        arrived += newTab(url, false).also { it.title = title }
+        offer(ARRIVED, if (arrived.size == 1) "PC에서 보냄: ${title.ifBlank { Urls.host(url) }}" else "PC에서 페이지 ${arrived.size}개를 보냈습니다",
+            listOf("보기" to { arrived.lastOrNull { it in tabs.all }?.let(::select) }))
+        handler.postDelayed(hideNotice, 10_000)
+    }
+
+    /** The user decides, and an own vault is not lost by a slip of the finger. */
+    fun replaceVault(text: String, done: () -> Unit) {
+        if (data.flag("remote")) {
+            panel.close()
+            return notice("컴퓨터에서 조종하는 동안에는 쓸 수 없습니다")
+        }
+        if (!vault.isVault(text)) return done()
+        val take = {
+            if (vault.state != "none") vault.destroy()
+            val fine = vault.adopt(text)
+            if (fine) {
+                done()
+                panel.show("passwords") // to open it
+            } else {
+                panel.close()
+                notice("금고를 가져오지 못했습니다")
+            }
+        }
+        if (vault.state == "none") take()
+        else ask("금고를 바꿀까요?", "이 폰에 이미 금고가 있습니다. PC의 금고로 바꾸면 이 폰에만 저장한 비밀번호는 사라집니다.", "취소", "바꾸기", {}, take)
+    }
+
+    /** The camera belongs to Google's scanner; the app only gets the text. */
+    fun scanCode(typed: () -> Unit, then: (String) -> Unit) {
+        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+        try {
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, options).startScan()
+                .addOnSuccessListener { code -> code.rawValue?.let(then) }
+                .addOnFailureListener { typed() }
+        } catch (_: Exception) {
+            typed()
+        }
     }
 
     // ---- what the phone does for us
@@ -1056,7 +1293,8 @@ class MainActivity : ComponentActivity() {
     // ---- finding on the page
 
     fun openFind() {
-        findBar.visibility = View.VISIBLE
+        showToolbar(false)
+        Motion.appear(findBar, dp(12).toFloat())
         findText.requestFocus()
         findText.selectAll()
         handler.postDelayed({ getSystemService(InputMethodManager::class.java).showSoftInput(findText, 0) }, 100)
@@ -1069,7 +1307,7 @@ class MainActivity : ComponentActivity() {
     private fun closeFind() {
         if (findBar.visibility != View.VISIBLE) return
         hideKeyboard()
-        findBar.visibility = View.GONE
+        Motion.vanish(findBar, dp(12).toFloat())
         findText.setText("")
         tabs.active?.web?.apply { clearMatches(); requestFocus() }
     }
@@ -1081,6 +1319,11 @@ class MainActivity : ComponentActivity() {
             "theme" -> applyTheme()
             "textSize" -> tabs.all.forEach { tab -> tab.web?.let { pages.applySettings(tab, it) } }
             "addressBottom" -> arrange()
+            "fixToolbar" -> showToolbar()
+            "toolbar" -> {
+                fillToolbar()
+                paintIcons(buttons)
+            }
             "lockVault" -> vault.lockAfter = data.number(key)
             "remote" -> applyRemote()
         }
@@ -1170,5 +1413,9 @@ class MainActivity : ComponentActivity() {
             else -> return false
         }
         return true
+    }
+
+    companion object {
+        private const val ARRIVED = "pages from the computer"
     }
 }

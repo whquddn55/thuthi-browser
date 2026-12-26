@@ -91,6 +91,11 @@ scripts/strip-runtime.sh
     stdin 파이프가 닫히면 브리지가 스스로 끝난다. stdout의 `[pb-bridge] status {json}` 줄을 읽어 설정 화면에 보여 준다.
   - `agent_files.*`: 그 파일들을 풀고, Node를 찾고, `~/.local/bin/parallel-browser` 명령과 Claude Code용 사용법을 설치·삭제한다.
     `installed-by: thuthi-browser`가 없는 파일은 우리 것이 아니므로 덮어쓰거나 지우지 않는다.
+  - `phone_link.*`: 휴대폰 연결. ntfy 중계 서버로 나가는 연결만 쓴다(포트를 열지 않는다). 규약은 `phone_link.h`에 있고
+    폰의 `Link.kt`와 같아야 한다. 한쪽을 바꾸면 다른 쪽과 `tests/phone.py`도 바꾼다.
+    - 열쇠는 `thuthi-link.json`(0600)에만 둔다. 상태 JSON·URL·로그에 넣지 않는다. 에이전트가 다루는 탭에는 연결 상태도 숨긴다.
+    - 중계 서버는 아무나 쓸 수 있다. 풀리지 않거나 이미 본 것, 하루 지난 것은 버린다.
+  - `favorites_merge.*`: 즐겨찾기 합치기. PC에서만 하고 폰은 결과를 받는다. 정리·해시는 폰의 `SharedFavorites.kt`와 같아야 한다.
   - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
   - `tokens.css`: 색·간격·모서리·높이·글자 크기. 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
@@ -113,12 +118,16 @@ scripts/strip-runtime.sh
   - 앱을 부르는 다리(`thbApp.call`)는 패널 WebView에만 있고 그 WebView는 우리 페이지 말고는 아무것도 열지 않는다. 웹 페이지가 뜨는 WebView에 다리를 달지 않는다.
   - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다.
   - `Vault.kt`는 `host/views/vault.*`와 파일 형식이 같다. 한쪽을 바꾸면 다른 쪽도 바꾼다. 안드로이드 키 저장소를 쓰지 않는다.
+  - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveToolbar`).
+  - 움직임은 `Motion`(네이티브)과 `panel.js`의 `move()`로만 한다. 애니메이션을 끈 폰에서는 멈춘다. 끝나면 아무것도 그리지 않아야 한다.
+  - 누르고 있는 동안 패널을 다시 그리면 탭이 사라진다. `render()`가 손을 뗄 때까지 미룬다(PC의 `popup.html`, `settings.html`도 같다).
   - `ui/mobile/inject.js`가 `ui/page/page.js`를 감싼다. `page.js`를 바꾸면 PC와 폰 둘 다 확인한다.
   - 원격 조종은 `remote` 설정을 켰을 때만 되고, 그동안 금고는 잠긴다. `scripts/android-agents.mjs`가 adb로 WebView의 디버깅 소켓을
     받아 `agent/`가 아는 두 소켓(제어, CDP)으로 바꿔 준다. `agent/`는 폰을 모른다. 디버그 빌드는 WebView 디버깅이 늘 켜져 있다.
   - `android/signing.*`은 git에 넣지 않는다. 공개 저장소다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
+- `tests/phone.py` — 시험용 중계 서버와 폰. `python3 tests/phone.py 포트`로 서버만 띄울 수도 있다.
 - `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).
 - `.github/workflows/build.yml` — Linux/Windows/macOS(x64·arm64) 빌드·패키징, 리눅스에서 UI 시험.
 

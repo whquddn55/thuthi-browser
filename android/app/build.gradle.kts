@@ -23,7 +23,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.currentTimeMillis() / 1000L).toInt()
-        versionName = "0.1.0"
+        versionName = "0.2.0"
     }
 
     if (signing.isNotEmpty()) {
@@ -69,6 +69,9 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     // Translates on the phone; the Translator of Chromium is not in WebView.
     implementation("com.google.mlkit:translate:17.0.3")
+    // Reads the QR code that links the phone to the desktop browser. The camera is
+    // Google Play services' then; the app does not ask for it.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250107")
 }

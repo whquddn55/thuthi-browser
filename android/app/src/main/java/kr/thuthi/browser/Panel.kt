@@ -2,6 +2,7 @@ package kr.thuthi.browser
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -21,7 +22,18 @@ import java.util.concurrent.TimeUnit
  * is why it alone may call the app.
  */
 class Panel(private val app: MainActivity) {
-    val view: WebView = WebView(app.pageContext)
+    /** Moves out of the way for a moment after it was closed, and is in nobody's way by then. */
+    private var leaving = false
+    val view: WebView = object : WebView(app.pageContext) {
+        override fun dispatchTouchEvent(event: MotionEvent) = !leaving && super.dispatchTouchEvent(event)
+    }
+    /** Nothing behind it can be seen, or nearly. */
+    val covers get() = isOpen || leaving
+    private val gone = Runnable {
+        leaving = false
+        view.visibility = View.INVISIBLE
+        app.hideFromScreenshots(false)
+    }
     var isOpen = false
         private set
     private var suggesting = false
@@ -83,6 +95,7 @@ class Panel(private val app: MainActivity) {
     // ---- showing it
 
     fun show(what: String, argument: String = "") {
+        stay()
         suggesting = false
         isOpen = true
         place(0, 0)
@@ -94,7 +107,14 @@ class Panel(private val app: MainActivity) {
         run("thbShow(${JSONObject.quote(what)}, ${JSONObject.quote(argument)})")
     }
 
+    private fun stay() {
+        if (!leaving) return
+        view.removeCallbacks(gone)
+        gone.run()
+    }
+
     fun suggest(typed: String) {
+        stay()
         suggesting = true
         isOpen = false
         placeSuggestions()
@@ -122,10 +142,11 @@ class Panel(private val app: MainActivity) {
     fun close() {
         if (!isOpen && !suggesting) return
         val had = view.hasFocus()
+        val moves = isOpen && android.animation.ValueAnimator.areAnimatorsEnabled()
         isOpen = false
         suggesting = false
-        view.visibility = View.INVISIBLE
-        app.hideFromScreenshots(false)
+        leaving = true
+        if (moves) view.postDelayed(gone, LEAVING) else gone.run()
         app.coverWindow(false)
         run("thbHide()")
         if (had) app.tabs.active?.web?.requestFocus()
@@ -185,6 +206,9 @@ class Panel(private val app: MainActivity) {
             .put("downloads", app.downloads.json())
             .put("workspaces", app.data.workspacesJson())
             .put("canBePrivate", app.canBePrivate)
+            .put("link", app.link.json())
+            .put("mostButtons", Toolbar.MOST)
+            .put("buttons", JSONObject().apply { for ((id, b) in Toolbar.BUTTONS) put(id, JSONObject().put("icon", b.icon).put("label", b.label)) })
             .put("isDefault", app.isDefault)
             .put("version", BuildConfig.VERSION_NAME)
             .put("engine", app.engine())
@@ -248,10 +272,7 @@ class Panel(private val app: MainActivity) {
             "ungroup" -> { tabs.all.filter { it.group == id }.forEach { it.group = 0 }; tabs.tidyGroups(); tabs.save() }
             "groupClose" -> tabs.all.filter { it.group == id }.let { all -> all.filter { it !== tab }.forEach(app::closeTab); all.find { it === tab }?.let(app::closeTab) }
 
-            "favorite" -> tab?.takeIf { Urls.isWeb(it.url) }?.let {
-                val had = data.favoriteOf(it.url)
-                if (had != null) data.removeFavorite(had.id) else data.addFavorite(it.url, it.title, it.icon)
-            }
+            "favorite" -> tab?.takeIf { Urls.isWeb(it.url) }?.let(app::toggleFavorite)
             "favorites" -> return JSONObject().put("items", data.favoritesJson())
             "updateFavorite" -> data.updateFavorite(id, a.optString("title"), a.optString("url"), a.optInt("parent"))
             "addFolder" -> data.addFolder(a.optString("title"), a.optInt("parent"))
@@ -286,11 +307,7 @@ class Panel(private val app: MainActivity) {
             "copyUrl" -> tab?.let { close(); app.copy(it.url) }
             "print" -> tab?.let { close(); app.print(it) }
             "addToHome" -> tab?.let { close(); app.addToHome(it) }
-            "desktop" -> tab?.let {
-                it.desktop = !it.desktop
-                it.web?.let { web -> app.pages.applySettings(it, web); web.reload() }
-                close()
-            }
+            "desktop" -> tab?.let { close(); app.toggleDesktop(it) }
             "translate" -> tab?.let { close(); app.translate(it, a.getString("from"), a.getString("to")) }
             "original" -> tab?.let { close(); app.showOriginal(it) }
 
@@ -310,6 +327,15 @@ class Panel(private val app: MainActivity) {
             }
             "removeWorkspace" -> data.removeWorkspace(id)
 
+            "linkScan" -> app.scanCode({ run("thbTyped()") }) { code -> pair(code) }
+            "linkPair" -> return JSONObject().put("wrong", app.link.pair(a.getString("code")).orEmpty())
+            "linkEnd" -> app.link.end(true)
+            "linkAsk" -> app.link.askForTabs()
+            "linkFavorites" -> app.link.setSyncFavorites(!app.link.syncFavorites)
+            "linkSend" -> tab?.takeIf { !it.private }?.let { close(); app.sendToComputer(it.url, it.title) }
+            "linkVault" -> app.link.takeVault()
+            "linkDropVault" -> app.link.dropVault()
+
             // For scripts/android-agents.mjs, which gets here over the debugging socket.
             "agentTab", "agentTabs", "agentClose" -> return agent(op, a)
 
@@ -318,6 +344,8 @@ class Panel(private val app: MainActivity) {
         app.changed()
         return null
     }
+
+    private fun pair(code: String) = app.link.pair(code)?.let { app.notice(it); close() }
 
     private fun agent(op: String, a: JSONObject): Any? {
         if (!app.data.flag("remote")) return JSONObject().put("off", true)
@@ -409,5 +437,9 @@ class Panel(private val app: MainActivity) {
             false
         }
         app.notice(if (fine) "파일로 저장했습니다" else "파일을 저장하지 못했습니다")
+    }
+
+    private companion object {
+        const val LEAVING = 170L // as long as it takes in panel.html
     }
 }

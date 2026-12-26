@@ -19,6 +19,9 @@ const PATHS = {
   undo: 'M4 8h7a3.5 3.5 0 0 1 0 7H7M7 5L4 8l3 3', copy: 'M6 6h8.5v8.5H6zM4 11.5H3V3h8.5v1', sound: 'M3 7v4h2.4L9 14V4L5.4 7zM11.6 6.8a3 3 0 0 1 0 4.4M13.6 4.8a6 6 0 0 1 0 8.4',
   mute: 'M3 7v4h2.4L9 14V4L5.4 7zM12 7l4 4M16 7l-4 4', trash: 'M3.5 5h11M7 5V3.4h4V5M5 5l.6 9.6h6.8L13 5M7.7 7.6v4.2M10.3 7.6v4.2',
   edit: 'M3.5 14.5l.7-3 7.8-7.8 2.3 2.3-7.8 7.8z', tab: 'M2.8 4h12.4v10H2.8zM2.8 7.2h12.4', up: 'M4.5 11L9 6.5l4.5 4.5', down: 'M4.5 7L9 11.5 13.5 7', fill: 'M4 14L13 5M7 5h6v6',
+  forward: 'M7 4l5 5-5 5', menu: 'M3.5 5h11M3.5 9h11M3.5 13h11', reload: 'M14.2 9a5.2 5.2 0 1 1-1.5-3.7M13 2.5v3.1H9.9', grip: 'M4 7h10M4 11h10',
+  favorites: 'M7.5 2.8l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6L2.3 6.6l3.6-.5zM12.5 11.5h3M12.5 14.5h3', top: 'M9 15V6M5 9.5L9 5.5l4 4M4 3h10',
+  computer: 'M4 3.8h10v7.4H4zM2 14.2h14', scan: 'M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5M3 9h12',
 };
 const icon = (name) => `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 const button = (name, label, op, data = '') => `<button class="icon" aria-label="${label}" data-op="${op}" ${data}>${icon(name)}</button>`;
@@ -34,15 +37,17 @@ let stack = [];           // [{ view, ...what it is about }]
 let suggestions = null;
 let message = '';         // what went wrong, below the form
 let number = 0;
+let way = '';             // where the next drawing comes from: in, back, up
 const waiting = new Map();
 const top_ = () => stack[stack.length - 1];
 
-function go(view, about = {}) { message = ''; stack.push({ view, ...about }); render(true); }
+function go(view, about = {}) { message = ''; way = stack.length ? 'in' : 'up'; stack.push({ view, ...about }); render(true); }
 function back() {
   if (top_()?.revealed) top_().revealed = null;
   message = '';
   stack.pop();
   if (!stack.length) { call('close'); return false; }
+  way = 'back';
   render(true);
   return true;
 }
@@ -81,6 +86,8 @@ const VIEWS = {
         ${tool('undo', '닫은 탭 열기', 'reopen', S.closed ? '' : 'disabled')}
         ${tool('spaces', '작업 공간', 'view', 'data-view="workspaces"')}
         ${tool('settings', '설정', 'view', 'data-view="settings"')}
+        ${tool('computer', S.link.state === 'linked' ? 'PC' : 'PC 연결', 'view', 'data-view="pc"')}
+        ${S.link.state === 'linked' && !p.private ? tool('share', 'PC로 보내기', 'linkSend', off) : ''}
       </div>` };
   },
 
@@ -88,7 +95,7 @@ const VIEWS = {
     v.private ??= S.page.private;
     v.thumbnails ??= call('thumbnails');
     const mine = S.tabs.filter((t) => t.private === v.private);
-    const card = (t) => `<div class="tab ${t.active ? 'active' : ''}">
+    const card = (t) => `<div class="tab ${t.active ? 'active' : ''}" data-move="tab${t.id}">
       <div class="head">${t.icon ? `<img src="${esc(t.icon)}" alt="">` : ''}${t.muted ? icon('mute') : t.playing ? icon('sound') : ''}<span class="name">${esc(titleOf(t))}</span>${button('close', '탭 닫기', 'closeTab', `data-id="${t.id}"`)}</div>
       <button class="open" data-op="select" data-id="${t.id}" aria-label="${esc(titleOf(t))}">${v.thumbnails[t.id] ? `<img src="${v.thumbnails[t.id]}" alt="">` : ''}</button>
       ${button('more', '탭 메뉴', 'view', `data-view="tab" data-id="${t.id}"`).replace('"icon"', '"icon more"')}
@@ -246,7 +253,11 @@ const VIEWS = {
       <h2>모양</h2><div class="card">
         ${pick('theme', '테마', [['system', '시스템'], ['light', '밝게'], ['dark', '어둡게']])}
         ${pick('textSize', '페이지 글자 크기', [[85, '85%'], [100, '100%'], [115, '115%'], [130, '130%'], [150, '150%']])}
-        ${flag('addressBottom', '주소 표시줄을 아래에')}</div>
+        ${flag('addressBottom', '주소 표시줄을 아래에')}
+        ${flag('fixToolbar', '하단 도구 모음 고정', '끄면 아래로 읽는 동안 숨고, 위로 올리면 다시 나옵니다')}
+        ${row('view', 'data-view="toolbar"', '', '하단 도구 모음 편집', '버튼을 고르고 순서를 바꿉니다')}</div>
+      <h2>PC</h2><div class="card">
+        ${row('view', 'data-view="pc"', '', S.link.state === 'linked' ? S.link.name : 'PC 연결', S.link.state === 'linked' ? '연결됨' : 'PC용 thuthi-browser와 페이지·즐겨찾기를 주고받습니다')}</div>
       <h2>번역</h2><div class="card">
         ${flag('offerTranslation', '다른 언어 페이지에서 번역 묻기')}
         ${pick('translateTo', '번역할 언어', Object.entries(LANGUAGES))}</div>
@@ -261,6 +272,46 @@ const VIEWS = {
         ${flag('remote', 'USB로 연결한 컴퓨터에서 조종', '켜 둔 동안 그 컴퓨터가 이 브라우저의 모든 페이지를 볼 수 있습니다. 그래서 금고는 잠기고 시크릿 탭은 닫힙니다.')}</div>
       <h2>정보</h2><div class="card"><div class="row wide"><span class="text"><span class="name">thuthi-browser ${esc(S.version)}</span><span class="desc">엔진: ${esc(S.engine)}</span></span></div></div>` };
   },
+
+  toolbar() {
+    const now = S.settings.toolbar.split(',');
+    const line = (id, more) => `<div class="line" data-move="tool${id}" ${now.includes(id) ? `data-tool="${id}"` : ''}>${more(id)}</div>`;
+    const lead = (id) => `<span class="site">${icon(S.buttons[id].icon)}</span><span class="text"><span class="name">${S.buttons[id].label}</span></span>`;
+    const full = now.length >= S.mostButtons;
+    return { title: '하단 도구 모음', right: `<button class="btn quiet" data-op="toolReset" ${S.settings.toolbar === 'back,forward,newTab,tabs,menu' ? 'disabled' : ''}>처음대로</button>`, html: `
+      <div class="sample" aria-hidden="true">${now.map((id) => `<span data-move="sample${id}">${id === 'tabs' ? '<b>1</b>' : icon(S.buttons[id].icon)}</span>`).join('')}</div>
+      <h2>지금 있는 버튼</h2><div class="card" id="order">
+        ${now.map((id) => line(id, () => `<span class="row">${lead(id)}</span>${id === 'menu' ? '' : button('close', `${S.buttons[id].label} 빼기`, 'toolRemove', `data-id="${id}"`)}<span class="icon grip" data-grip aria-label="${S.buttons[id].label} 옮기기">${icon('grip')}</span>`)).join('')}</div>
+      <div class="note">오른쪽 손잡이를 끌면 순서가 바뀝니다. 메뉴 버튼은 뺄 수 없습니다.</div>
+      <h2>넣을 수 있는 버튼 ${full ? `(${S.mostButtons}개까지입니다. 먼저 하나를 빼세요)` : ''}</h2><div class="card">
+        ${Object.keys(S.buttons).filter((id) => !now.includes(id)).map((id) => line(id, () => `<button class="row" data-op="toolAdd" data-id="${id}" ${full ? 'disabled' : ''}>${lead(id)}${icon('plus')}</button>`)).join('')}</div>` };
+  },
+
+  pc(v) {
+    const l = S.link;
+    const wrong = message ? `<div class="note wrong">${esc(message)}</div>` : '';
+    if (l.state === 'none') return { title: 'PC 연결', html: `
+      <div class="note" style="margin-top:0">PC용 thuthi-browser와 연결하면 보던 페이지를 서로 보내고, PC에 열린 탭을 보고, 즐겨찾기를 함께 씁니다. 같은 와이파이가 아니어도 됩니다.</div>
+      <ol class="steps"><li>PC에서 thuthi-browser의 설정 → 휴대폰 연결을 엽니다.</li><li>연결하기를 누르면 QR 코드가 나옵니다.</li><li>아래 버튼을 누르고 그 코드를 비춥니다.</li></ol>
+      <div class="actions"><button class="btn primary" data-op="linkScan">QR 코드 찍기</button></div>
+      <h2>찍을 수 없을 때</h2>
+      <label class="field">PC에 나온 글자<input class="input" id="code" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="THB1-…" data-last></label>${wrong}
+      <div class="actions"><button class="btn" data-op="linkPair" data-enter>연결</button></div>
+      <div class="note">두 기기는 인터넷의 중계 서버(ntfy.sh)에서 만납니다. 내용은 PC 화면의 코드로만 풀 수 있게 암호화하므로 서버는 읽지 못합니다.</div>` };
+    if (l.state === 'pairing') return { title: 'PC 연결', html: `<div class="empty"><div class="spinner"></div>${l.problem === 'offline' ? '서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.' : l.late ? 'PC가 아직 답하지 않습니다. PC에 코드가 그대로 떠 있는지 확인하고, 아니면 새 코드로 다시 하세요.' : 'PC를 기다리는 중입니다.'}</div>
+      <div class="actions"><button class="btn" data-op="linkEnd">취소</button></div>` };
+    if (!v.asked) { v.asked = true; setTimeout(() => call('linkAsk')); }
+    const note = { offline: '서버에 연결하지 못해 다시 시도하는 중입니다', limit: '서버가 하루에 받는 양을 넘어 나중에 보냅니다' }[l.problem] || (l.waiting ? `PC가 받기를 기다리는 것 ${l.waiting}개` : '연결됨');
+    return { title: l.name, right: button('more', '연결 설정', 'view', 'data-view="pcMenu"'), html: `
+      <div class="status ${l.problem ? 'bad' : ''}">${note}</div>
+      ${l.vault ? `<div class="card">${row('linkVault', '', icon('key'), 'PC가 보낸 비밀번호 금고 가져오기', 'PC에서 쓰는 금고 비밀번호로 엽니다')}</div>` : ''}
+      <div class="actions"><button class="btn primary" data-op="linkSend" ${S.page.web && !S.page.private ? '' : 'disabled'}>보고 있는 페이지를 PC로 보내기</button></div>
+      <h2>PC에 열린 탭</h2>
+      ${l.tabs.map((t) => row('openNew', `data-url="${esc(t.url)}"`, site('', t.title), t.title, host(t.url))).join('') || `<div class="note">${l.tabsKnown ? '열린 탭이 없습니다.' : 'PC에서 브라우저가 켜져 있으면 곧 나옵니다.'}</div>`}` };
+  },
+  pcMenu: () => S.link.state === 'linked' ? { sheet: true, title: S.link.name, html: `
+      <button class="row wide" role="switch" aria-checked="${S.link.favorites}" data-op="linkFavorites"><span class="text"><span class="name">즐겨찾기 함께 쓰기</span><span class="desc">한쪽에서 추가하거나 지우면 다른 쪽에도 반영됩니다</span></span><span class="switch"></span></button>
+      <div class="actions"><button class="btn danger" data-op="linkEnd">연결 끊기</button></div>` } : null,
 
   passwords(v) {
     call('secret');
@@ -305,10 +356,25 @@ const VIEWS = {
 
 // ---- drawing
 
+// What is under a finger stays the same until it is lifted, or the tap is lost.
+let touched = false;
+let drawLater = false;
+document.addEventListener('pointerdown', () => { touched = true; }, true);
+for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => setTimeout(() => {
+  touched = false;
+  if (drawLater) { drawLater = false; render(); }
+}, 60), true);
+
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const ease = { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' };
+function move(el, from) { if (el && !still.matches) el.animate([from, {}], ease); }
+const places = () => new Map([...$('panel').querySelectorAll('[data-move]')].map((el) => [el.dataset.move, el.getBoundingClientRect()]));
+
 let drawn = '';
 function render(fresh = false) {
   const v = top_();
   if (!S || !v) return;
+  if (touched && !fresh && drawn) { drawLater = true; return; }
   const what = VIEWS[v.view](v);
   if (!what) { back(); return; }  // what it was about is gone
   const head = what.head || (what.sheet && !what.title ? '' :
@@ -320,10 +386,28 @@ function render(fresh = false) {
   // What was typed and how far it was scrolled stay when only the state changed.
   const kept = fresh ? null : { scroll: panel.querySelector('main')?.scrollTop, focus: document.activeElement?.id,
     values: [...panel.querySelectorAll('input[id], select[id]')].map((e) => [e.id, e.value, e.selectionStart]) };
+  const before = fresh && way ? null : places();
+  const scrim = $('scrim').hidden;
+  const wasSheet = !panel.hidden && panel.classList.contains('sheet');
   panel.className = what.sheet ? 'sheet' : '';
   panel.innerHTML = html;
   panel.hidden = false;
   $('scrim').hidden = !what.sheet;
+  if (before) {
+    // What moved goes there, and what is new comes up.
+    for (const [name, at] of places()) {
+      const was = before.get(name);
+      const el = panel.querySelector(`[data-move="${name}"]`);
+      if (!was) move(el, { opacity: 0, transform: 'scale(.9)' });
+      else if (was.x !== at.x || was.y !== at.y) move(el, { transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` });
+    }
+  } else {
+    if (what.sheet && scrim) move($('scrim'), { opacity: 0 });
+    if (what.sheet) move(panel, wasSheet ? { transform: 'translateY(24px)', opacity: .4 } : { transform: 'translateY(100%)' });
+    else if (way === 'up') move(panel, { transform: 'translateY(32px)', opacity: 0 });
+    else move(panel.querySelector('main'), { transform: `translateX(${way === 'back' ? -28 : 28}px)`, opacity: 0 });
+  }
+  way = '';
   if (kept) {
     for (const [id, value] of kept.values) if ($(id)) $(id).value = value;
     panel.querySelector('main').scrollTop = kept.scroll;
@@ -338,6 +422,7 @@ function drawSuggestions() {
   const html = `<main>${typed.trim() ? row('open', `data-url="${esc(typed)}"`, `<span class="site">${icon('search')}</span>`, typed.trim(), '') : ''}
     ${items.map((i) => `<div class="line">${row(i.kind === 'tab' ? 'select' : 'open', `data-url="${esc(i.url)}" data-id="${i.id}"`, `<span class="site">${i.icon ? `<img src="${esc(i.icon)}" alt="">` : icon(kinds[i.kind])}</span>`, i.title || host(i.url), (i.kind === 'tab' ? '열린 탭 · ' : '') + i.url.replace(/^https?:\/\//, ''))}
       ${button('fill', '주소창에 넣기', 'edit', `data-text="${esc(i.url)}"`)}</div>`).join('')}</main>`;
+  if ($('panel').hidden) move($('panel'), { opacity: 0 });
   $('scrim').hidden = true;
   $('panel').className = '';
   $('panel').hidden = false;
@@ -356,6 +441,17 @@ function newPassword(then) {
 }
 const answered = (then) => (ok, text) => { message = ok ? '' : text; if (ok) then(); else { render(); $('password')?.focus(); } };
 
+function leave(el, then) {
+  if (!el || still.matches) { then(); return; }
+  if (el.dataset.leaving) return;
+  el.dataset.leaving = '1';
+  el.animate([{}, { opacity: 0, transform: 'scale(.85)' }], { duration: 130, easing: 'ease-in', fill: 'forwards' }).onfinish = then;
+}
+function setTools(ids) {
+  S.settings.toolbar = ids.join(',');
+  call('set', { key: 'toolbar', value: S.settings.toolbar });
+  render();
+}
 const TAPS = {
   back: () => back(),
   view(d) {
@@ -370,7 +466,17 @@ const TAPS = {
   open: (d) => call('open', { url: d.url }),
   edit: (d) => call('edit', { text: d.text }),
   select: (d) => call('select', { id: Number(d.id) }),
-  closeTab: (d) => call('closeTab', { id: Number(d.id) }),
+  closeTab: (d, el) => leave(el.closest('.tab'), () => call('closeTab', { id: Number(d.id) })),
+  openNew: (d) => call('openNew', { url: d.url }),
+  toolAdd: (d) => setTools([...S.settings.toolbar.split(','), d.id]),
+  toolRemove: (d) => setTools(S.settings.toolbar.split(',').filter((id) => id !== d.id)),
+  toolReset: () => setTools(['back', 'forward', 'newTab', 'tabs', 'menu']),
+  linkPair() {
+    message = call('linkPair', { code: value('code') }).wrong || '';
+    render();
+    if (message) $('code')?.select();
+  },
+  linkEnd: () => { call('linkEnd'); if (top_()?.view === 'pcMenu') back(); },
   kind: (d) => { top_().private = !!d.private; render(true); },
   newTab: () => call('newTab', { private: top_().private }),
   newPrivate: () => call('newTab', { private: true }),
@@ -447,7 +553,7 @@ document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-op]');
   if (!el || el.disabled) return;
   const { op, ...d } = el.dataset;
-  if (TAPS[op]) TAPS[op](d); else call(op, d.id ? { id: Number(d.id) } : {});
+  if (TAPS[op]) TAPS[op](d, el); else call(op, d.id ? { id: Number(d.id) } : {});
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || ev.isComposing || !(ev.target instanceof HTMLInputElement) || ev.target.type === 'search') return;
@@ -468,6 +574,37 @@ document.addEventListener('change', (ev) => {
   if (el.dataset.permission) call('permission', { origin: S.page.origin, what: el.dataset.permission, allowed: el.value === '' ? null : el.value === 'true' });
 });
 
+// Dragging a button of the toolbar to another place: the others make room.
+let drag = null;
+document.addEventListener('pointerdown', (ev) => {
+  const grip = ev.target.closest('[data-grip]');
+  if (!grip) return;
+  const line = grip.closest('[data-tool]');
+  grip.setPointerCapture(ev.pointerId);
+  const lines = [...line.parentNode.children];
+  drag = { line, lines, from: lines.indexOf(line), to: lines.indexOf(line), y: ev.clientY, height: line.offsetHeight };
+  line.classList.add('dragged');
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  const { line, lines, from, height } = drag;
+  const by = Math.max(-from * height, Math.min((lines.length - 1 - from) * height, ev.clientY - drag.y));
+  drag.to = from + Math.round(by / height);
+  line.style.transform = `translateY(${by}px)`;
+  lines.forEach((other, i) => {
+    if (other !== line) other.style.transform = i > from && i <= drag.to ? `translateY(${-height}px)` : i < from && i >= drag.to ? `translateY(${height}px)` : '';
+  });
+});
+for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => {
+  if (!drag) return;
+  const { lines, from, to } = drag;
+  drag = null;
+  const ids = lines.map((l) => l.dataset.tool);
+  ids.splice(to, 0, ...ids.splice(from, 1));
+  touched = false;
+  if (end === 'pointercancel' || to === from) { drawn = ''; render(); } else setTools(ids);
+});
+
 // ---- called by the app
 
 window.thbState = (state) => {
@@ -475,9 +612,27 @@ window.thbState = (state) => {
   document.documentElement.dataset.theme = S.dark || S.page.private ? 'dark' : 'light';
   if (stack.length && !suggestions) render();
 };
-window.thbShow = (view, argument) => { suggestions = null; stack = []; drawn = ''; go(view, argument ? { why: argument } : {}); };
-window.thbSuggest = (what) => { suggestions = what; stack = []; drawSuggestions(); };
+window.thbShow = (view, argument) => { settle(); suggestions = null; stack = []; drawn = ''; go(view, argument ? { why: argument } : {}); };
+window.thbSuggest = (what) => { settle(); suggestions = what; stack = []; drawSuggestions(); };
 window.thbResult = (n, ok, text) => { const then = waiting.get(n); waiting.delete(n); if (then) then(ok, text); };
 window.thbBack = () => { if (suggestions || stack.length < 2) return false; return back(); };
-window.thbHide = () => { suggestions = null; stack = []; drawn = ''; message = ''; $('panel').hidden = true; $('scrim').hidden = true; $('panel').innerHTML = ''; };
+// The app takes the panel away when this is over (LEAVING in Panel.kt).
+let leaving = 0;
+function settle() { if (leaving) { clearTimeout(leaving); clear(); } }
+function clear() {
+  leaving = 0;
+  for (const el of [$('panel'), $('scrim')]) { el.getAnimations().forEach((a) => a.cancel()); el.hidden = true; }
+  $('panel').innerHTML = '';
+}
+window.thbHide = () => {
+  const plain = suggestions || $('panel').hidden || still.matches;
+  suggestions = null; stack = []; drawn = ''; message = ''; way = ''; touched = drawLater = false;
+  if (plain) { clear(); return; }
+  const out = { duration: 150, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' };
+  $('panel').animate([{}, $('panel').classList.contains('sheet') ? { transform: 'translateY(100%)' } : { transform: 'translateY(24px)', opacity: 0 }], out);
+  $('scrim').animate([{}, { opacity: 0 }], out);
+  leaving = setTimeout(clear, 160);
+};
+// There is no scanner on this phone: the code has to be typed.
+window.thbTyped = () => { message = '이 폰에서는 찍을 수 없습니다. PC에 나온 글자를 넣으세요.'; render(); $('code')?.focus(); };
 window.thbRefresh = () => { refresh(); if (stack.length) render(); };
