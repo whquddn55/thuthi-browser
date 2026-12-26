@@ -108,6 +108,15 @@ scripts/strip-runtime.sh
   - `runtime/ffmpeg.js`: `recorder.js`가 ffmpeg에 주는 인자를 버전에 맞춘다. ffmpeg 7은 프레임을 읽은 시각을 무시해 움직임이 느리게 찍힌다.
   - 세션 = 에이전트 창 안의 탭 그룹. `tabId`는 숫자여야 한다(데몬이 `Number(tabId)`로 녹화 키를 만든다).
   - 플러그인도 설치된 PC에서는 `bridge.mjs`가 플러그인의 릴레이(`ws://127.0.0.1:9333/ext`, `PB_RELAY_URL`)에도 클라이언트로 붙는다. 다른 브라우저의 확장이 쓰고 있으면 양보한다. 내장 명령은 그와 상관없이 동작한다.
+- `android/` — Android 앱 (`kr.thuthi.browser`, Kotlin, 시스템 WebView). `scripts/build-android.sh [release|debug|test]`로 Docker에서 빌드한다.
+  - 탭·주소창 막대는 네이티브 View(`MainActivity`), 메뉴·패널은 `Panel`의 WebView 하나가 `ui/mobile/panel.html`로 그린다. 색과 간격은 `ui/chrome/tokens.css`.
+  - 앱을 부르는 다리(`thbApp.call`)는 패널 WebView에만 있고 그 WebView는 우리 페이지 말고는 아무것도 열지 않는다. 웹 페이지가 뜨는 WebView에 다리를 달지 않는다.
+  - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다.
+  - `Vault.kt`는 `host/views/vault.*`와 파일 형식이 같다. 한쪽을 바꾸면 다른 쪽도 바꾼다. 안드로이드 키 저장소를 쓰지 않는다.
+  - `ui/mobile/inject.js`가 `ui/page/page.js`를 감싼다. `page.js`를 바꾸면 PC와 폰 둘 다 확인한다.
+  - 원격 조종은 `remote` 설정을 켰을 때만 되고, 그동안 금고는 잠긴다. `scripts/android-agents.mjs`가 adb로 WebView의 디버깅 소켓을
+    받아 `agent/`가 아는 두 소켓(제어, CDP)으로 바꿔 준다. `agent/`는 폰을 모른다. 디버그 빌드는 WebView 디버깅이 늘 켜져 있다.
+  - `android/signing.*`은 git에 넣지 않는다. 공개 저장소다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
 - `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).

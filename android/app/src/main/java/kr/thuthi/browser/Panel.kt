@@ -1,0 +1,413 @@
+package kr.thuthi.browser
+
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+
+/**
+ * Menu, tabs, favorites, settings and passwords: one page of ours
+ * (ui/mobile/panel.html) over the window. It never loads anything else, which
+ * is why it alone may call the app.
+ */
+class Panel(private val app: MainActivity) {
+    val view: WebView = WebView(app.pageContext)
+    var isOpen = false
+        private set
+    private var suggesting = false
+    private var loaded = false
+    private var waiting: String? = null
+
+    init {
+        setUp()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+    private fun setUp() {
+        view.settings.javaScriptEnabled = true
+        view.settings.allowFileAccess = false
+        view.settings.allowContentAccess = false
+        view.settings.textZoom = 100
+        view.setBackgroundColor(0)
+        view.overScrollMode = View.OVER_SCROLL_NEVER
+        // The password of the vault is not for the password manager of the phone.
+        view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        view.visibility = View.INVISIBLE
+        view.setOnLongClickListener { true }
+        view.isHapticFeedbackEnabled = false
+        view.addJavascriptInterface(Calls(), "thbApp")
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                val name = request.url.path.orEmpty().removePrefix("/")
+                val type = mapOf("panel.html" to "text/html", "tokens.css" to "text/css", "mobile.css" to "text/css", "panel.js" to "text/javascript")[name]
+                if (type == null || request.url.host != Uri.parse(Urls.OWN).host) {
+                    return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                }
+                return WebResourceResponse(type, "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store",
+                    "Content-Security-Policy" to "default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'"),
+                    ByteArrayInputStream(app.pages.asset(name).toByteArray()))
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun onPageFinished(view: WebView, url: String) {
+                loaded = true
+                push()
+                waiting?.let { run(it) }
+                waiting = null
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                // Pages and panels may share a process; the tabs look after themselves.
+                app.replacePanel()
+                return true
+            }
+        }
+        view.loadUrl(Urls.OWN + "panel.html")
+    }
+
+    private fun run(script: String) {
+        if (loaded) view.evaluateJavascript(script, null) else waiting = script
+    }
+
+    // ---- showing it
+
+    fun show(what: String, argument: String = "") {
+        suggesting = false
+        isOpen = true
+        place(0, 0)
+        app.hideKeyboard()
+        view.visibility = View.VISIBLE
+        view.requestFocus()
+        app.coverWindow(true)
+        push(true)
+        run("thbShow(${JSONObject.quote(what)}, ${JSONObject.quote(argument)})")
+    }
+
+    fun suggest(typed: String) {
+        suggesting = true
+        isOpen = false
+        placeSuggestions()
+        view.visibility = View.VISIBLE
+        val o = JSONObject().put("typed", typed).put("items", suggestions(typed.trim()))
+        run("thbSuggest(${o.toString()})")
+    }
+
+    fun placeSuggestions() {
+        if (suggesting) app.content.post { if (suggesting) app.contentArea().let { place(it.top, it.bottom) } }
+    }
+
+    private fun place(top: Int, bottom: Int) {
+        val at = view.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (at.topMargin == top && at.bottomMargin == bottom) return
+        at.topMargin = top
+        at.bottomMargin = bottom
+        view.layoutParams = at
+    }
+
+    fun endSuggestions() {
+        if (suggesting) close()
+    }
+
+    fun close() {
+        if (!isOpen && !suggesting) return
+        val had = view.hasFocus()
+        isOpen = false
+        suggesting = false
+        view.visibility = View.INVISIBLE
+        app.hideFromScreenshots(false)
+        app.coverWindow(false)
+        run("thbHide()")
+        if (had) app.tabs.active?.web?.requestFocus()
+    }
+
+    fun back() = view.evaluateJavascript("thbBack()") { if (it != "true") close() }
+
+    fun push(always: Boolean = false) {
+        if (isOpen || always) run("thbState(${state()})")
+    }
+
+    private fun suggestions(typed: String): JSONArray {
+        val out = JSONArray()
+        val seen = mutableSetOf<String>()
+        fun add(kind: String, title: String, url: String, icon: String = "", id: Int = 0) {
+            if (seen.add("$kind".takeIf { it == "tab" }.orEmpty() + url)) {
+                out.put(JSONObject().put("kind", kind).put("title", title).put("url", url).put("icon", icon).put("id", id))
+            }
+        }
+        if (typed.isEmpty()) {
+            app.data.history.asSequence().distinctBy { it.url }.take(8).forEach { add("history", it.title, it.url) }
+            return out
+        }
+        val words = typed.lowercase().split(' ').filter { it.isNotEmpty() }
+        fun fits(title: String, url: String): Boolean {
+            val text = "$title $url".lowercase()
+            return words.all { it in text }
+        }
+        val private = app.tabs.active?.private == true
+        app.tabs.all.filter { it.private == private && it !== app.tabs.active && Urls.isWeb(it.url) && fits(it.title, it.url) }
+            .take(3).forEach { add("tab", it.title, it.url, it.icon, it.id) }
+        app.data.favorites.filter { !it.folder && fits(it.title, it.url) }.take(4).forEach { add("favorite", it.title, it.url, it.icon) }
+        app.data.history.asSequence().filter { fits(it.title, it.url) }.distinctBy { it.url }.take(8).forEach { add("history", it.title, it.url) }
+        return out
+    }
+
+    private fun state(): JSONObject {
+        val tabs = app.tabs
+        val tab = tabs.active
+        val origin = Urls.origin(tab?.url)
+        return JSONObject()
+            .put("dark", app.dark)
+            .put("settings", app.data.settings)
+            .put("tabs", JSONArray(tabs.all.map {
+                JSONObject().put("id", it.id).put("title", it.title).put("url", it.url).put("icon", it.icon).put("group", it.group)
+                    .put("private", it.private).put("active", it === tab).put("muted", it.muted).put("playing", it.isPlaying)
+            }))
+            .put("groups", JSONArray(tabs.groups.map { JSONObject().put("id", it.id).put("name", it.name).put("color", it.color) }))
+            .put("page", JSONObject().put("url", tab?.url.orEmpty()).put("title", tab?.title.orEmpty()).put("web", Urls.isWeb(tab?.url))
+                .put("origin", origin).put("secure", tab?.secure == true).put("private", tab?.private == true)
+                .put("desktop", tab?.desktop == true).put("muted", tab?.muted == true)
+                .put("language", tab?.language.orEmpty()).put("translated", tab?.translated.orEmpty())
+                .put("favorite", tab?.let { app.data.favoriteOf(it.url)?.id } ?: 0)
+                .put("permissions", app.data.permissions[origin] ?: JSONObject()))
+            .put("logins", JSONArray(tab?.let { t -> app.vault.loginsFor(t.loginOrigin).map { it.user } } ?: emptyList<String>()))
+            .put("vault", JSONObject().put("state", app.vault.state).put("busy", app.vault.busy).put("damaged", app.vault.damaged))
+            .put("downloads", app.downloads.json())
+            .put("workspaces", app.data.workspacesJson())
+            .put("canBePrivate", app.canBePrivate)
+            .put("isDefault", app.isDefault)
+            .put("version", BuildConfig.VERSION_NAME)
+            .put("engine", app.engine())
+            .put("closed", tabs.closed.size)
+    }
+
+    // ---- what the page asks for
+
+    private inner class Calls {
+        /** Runs on a thread of the WebView; the work belongs on the main one. */
+        @JavascriptInterface
+        fun call(op: String, argument: String): String {
+            val task = FutureTask { perform(op, JSONObject(argument)) }
+            app.runOnUiThread(task)
+            return try {
+                (task.get(10, TimeUnit.SECONDS) ?: JSONObject()).toString()
+            } catch (_: Exception) {
+                "{}"
+            }
+        }
+    }
+
+    private fun result(number: Int, ok: Boolean, message: String = "") {
+        push(true) // what comes next depends on it
+        run("thbResult($number, $ok, ${JSONObject.quote(message)})")
+    }
+
+    private fun perform(op: String, a: JSONObject): Any? {
+        val tabs = app.tabs
+        val tab = tabs.active
+        val data = app.data
+        val id = a.optInt("id")
+        fun chosen() = tabs.all.find { it.id == id }
+        when (op) {
+            "close" -> close()
+            "open" -> tab?.let { app.openTyped(it, a.getString("url")) }
+            "openNew" -> { close(); app.select(app.newTab(a.getString("url"), a.optBoolean("private"))) }
+            "edit" -> return JSONObject().put("done", app.editAddress(a.getString("text")))
+
+            "thumbnails" -> return JSONObject().apply { tabs.all.forEach { put("${it.id}", it.thumbnail) } }
+            "select" -> chosen()?.let { close(); app.select(it) }
+            "closeTab" -> chosen()?.let { app.closeTab(it) }
+            "closeAll" -> tabs.all.filter { it.private == a.optBoolean("private") }.let { all ->
+                all.filter { it !== tab }.forEach(app::closeTab)
+                all.find { it === tab }?.let(app::closeTab)
+            }
+            "closeOthers" -> chosen()?.let { kept -> tabs.all.filter { it !== kept && it.private == kept.private }.forEach(app::closeTab); app.select(kept) }
+            "newTab" -> { close(); app.select(app.newTab(Urls.NEW_TAB, a.optBoolean("private") && app.canBePrivate)) }
+            "reopen" -> { close(); app.reopen() }
+            "duplicate" -> chosen()?.let { close(); app.select(app.newTab(it.url, it.private, it)) }
+            "mute" -> chosen()?.let { it.muted = !it.muted; it.web?.let { web -> app.pages.applySettings(chosen()!!, web) } }
+            "group" -> chosen()?.let {
+                it.group = when (val to = a.optInt("group")) {
+                    -1 -> tabs.group(a.optString("name").take(40), a.optString("color")).id
+                    else -> to
+                }
+                tabs.tidyGroups()
+                tabs.save()
+            }
+            "groupUpdate" -> tabs.groups.find { it.id == id }?.let { it.name = a.optString("name").take(40); it.color = a.optString("color"); tabs.save() }
+            "ungroup" -> { tabs.all.filter { it.group == id }.forEach { it.group = 0 }; tabs.tidyGroups(); tabs.save() }
+            "groupClose" -> tabs.all.filter { it.group == id }.let { all -> all.filter { it !== tab }.forEach(app::closeTab); all.find { it === tab }?.let(app::closeTab) }
+
+            "favorite" -> tab?.takeIf { Urls.isWeb(it.url) }?.let {
+                val had = data.favoriteOf(it.url)
+                if (had != null) data.removeFavorite(had.id) else data.addFavorite(it.url, it.title, it.icon)
+            }
+            "favorites" -> return JSONObject().put("items", data.favoritesJson())
+            "updateFavorite" -> data.updateFavorite(id, a.optString("title"), a.optString("url"), a.optInt("parent"))
+            "addFolder" -> data.addFolder(a.optString("title"), a.optInt("parent"))
+            "moveFavorite" -> data.moveFavorite(id, a.optBoolean("down"))
+            "removeFavorite" -> data.removeFavorite(id)
+            "importFavorites" -> app.chooseFile { uri ->
+                val text = read(uri, 64 shl 20)
+                val items = text?.let(Bookmarks::read).orEmpty()
+                app.notice(if (items.isEmpty()) "즐겨찾기가 들어 있는 파일이 아닙니다" else "즐겨찾기 ${data.importFavorites(items)}개를 가져왔습니다")
+                refresh()
+            }
+            "exportFavorites" -> app.chooseWhere("favorites.html", "text/html") { write(it, Bookmarks.write(data.favorites)) }
+
+            "history" -> {
+                val words = a.optString("search").lowercase().split(' ').filter { it.isNotEmpty() }
+                return JSONObject().put("items", JSONArray(data.history.asSequence()
+                    .filter { v -> words.all { it in "${v.title} ${v.url}".lowercase() } }.take(300).map(data::visitJson).toList()))
+            }
+            "forget" -> data.forget(a.getString("url"), a.getLong("time"))
+            "clearData" -> {
+                val what = a.getJSONArray("what")
+                app.clearData((0 until what.length()).map { what.getString(it) }.toSet(), a.optLong("since"))
+            }
+
+            "downloads" -> return JSONObject().put("running", app.downloads.refresh()).put("items", app.downloads.json())
+            "openDownload" -> app.downloads.open(id)
+            "cancelDownload" -> app.downloads.cancel(id)
+            "clearDownloads" -> app.downloads.clear()
+
+            "find" -> { close(); app.openFind() }
+            "share" -> tab?.let { close(); app.share(it.url, it.title) }
+            "copyUrl" -> tab?.let { close(); app.copy(it.url) }
+            "print" -> tab?.let { close(); app.print(it) }
+            "addToHome" -> tab?.let { close(); app.addToHome(it) }
+            "desktop" -> tab?.let {
+                it.desktop = !it.desktop
+                it.web?.let { web -> app.pages.applySettings(it, web); web.reload() }
+                close()
+            }
+            "translate" -> tab?.let { close(); app.translate(it, a.getString("from"), a.getString("to")) }
+            "original" -> tab?.let { close(); app.showOriginal(it) }
+
+            "permission" -> {
+                data.setPermission(a.getString("origin"), a.getString("what"), if (a.isNull("allowed")) null else a.getBoolean("allowed"))
+            }
+            "clearSite" -> { close(); app.clearSite(a.getString("origin")) }
+
+            "set" -> if (data.set(a.getString("key"), a.get("value"))) app.applySetting(a.getString("key"))
+            "becomeDefault" -> app.becomeDefault()
+
+            "saveWorkspace" -> data.addWorkspace(a.optString("name"), tabs.all.filter { !it.private && Urls.isWeb(it.url) }.map { it.url })
+            "openWorkspace" -> data.workspaces.find { it.id == id }?.let { w ->
+                close()
+                val opened = w.urls.map { url -> tabs.add(false, null).also { it.url = url; it.title = Urls.display(url) } }
+                opened.firstOrNull()?.let(app::select)
+            }
+            "removeWorkspace" -> data.removeWorkspace(id)
+
+            // For scripts/android-agents.mjs, which gets here over the debugging socket.
+            "agentTab", "agentTabs", "agentClose" -> return agent(op, a)
+
+            else -> return vault(op, a, tab)
+        }
+        app.changed()
+        return null
+    }
+
+    private fun agent(op: String, a: JSONObject): Any? {
+        if (!app.data.flag("remote")) return JSONObject().put("off", true)
+        val tabs = app.tabs
+        when (op) {
+            "agentTab" -> {
+                val group = tabs.groups.find { it.id == a.optInt("group") }
+                    ?: tabs.group(a.optString("name").take(40), a.optString("color"))
+                return JSONObject().put("id", app.agentTab(a.getString("url"), group.id).id).put("group", group.id)
+            }
+            "agentClose" -> tabs.all.find { it.id == a.optInt("id") && it.agent }?.let(app::closeTab)
+        }
+        return JSONObject().put("tabs", JSONArray(tabs.all.filter { it.agent }.map {
+            JSONObject().put("id", it.id).put("url", it.web?.url ?: it.url).put("title", it.title).put("opener", it.opener)
+                .put("group", it.group).put("active", it === tabs.active)
+        }))
+    }
+
+    // The file and its passwords. Nothing of it goes into the state or a log.
+    private fun vault(op: String, a: JSONObject, tab: Tab?): Any? {
+        val vault = app.vault
+        val number = a.optInt("number")
+        if (app.data.flag("remote")) {
+            if (number > 0) result(number, false, "컴퓨터에서 조종하는 동안에는 쓸 수 없습니다")
+            return null
+        }
+        when (op) {
+            // The page may still be drawing when the panel is closed already.
+            "secret" -> if (isOpen) app.hideFromScreenshots(true)
+            "vaultCreate" -> {
+                val weak = Vault.weakness(a.getString("password"))
+                if (weak != null) result(number, false, weak)
+                else vault.create(a.getString("password")) { result(number, it, if (it) "" else "금고를 만들지 못했습니다") }
+            }
+            "vaultUnlock" -> vault.unlock(a.getString("password")) { result(number, it, if (it) "" else "비밀번호가 맞지 않습니다") }
+            "vaultChange" -> {
+                val weak = Vault.weakness(a.getString("new"))
+                if (weak != null) result(number, false, weak)
+                else vault.changePassword(a.getString("password"), a.getString("new")) { result(number, it, if (it) "" else "비밀번호가 맞지 않습니다") }
+            }
+            "vaultLock" -> vault.lock()
+            "vaultDestroy" -> vault.destroy()
+            "vaultLogins" -> return JSONObject().put("logins", JSONArray(if (!vault.isOpen) emptyList() else vault.logins.sortedBy { Urls.host(it.origin) }.map {
+                JSONObject().put("origin", it.origin).put("user", it.user)
+            })).put("never", JSONArray(vault.never))
+            // Looking at one takes the password of the vault again.
+            "vaultPassword" -> return JSONObject().put("password", if (vault.justVerified) vault.password(a.getString("origin"), a.getString("user")) else null)
+            "vaultCopy" -> {
+                val password = if (vault.justVerified) vault.password(a.getString("origin"), a.getString("user")) else null
+                if (password != null) app.copy(password, true)
+                return JSONObject().put("done", password != null)
+            }
+            "vaultRemove" -> vault.remove(a.getString("origin"), a.getString("user"))
+            "vaultAskAgain" -> vault.setNever(a.getString("origin"), false)
+            "vaultExport" -> vault.exported()?.let { text -> app.chooseWhere("thuthi-vault.json", "application/json") { write(it, text) } }
+            "vaultImport" -> app.chooseFile { uri ->
+                val fine = read(uri, 16 shl 20)?.let(vault::adopt) == true
+                app.notice(if (fine) "금고를 가져왔습니다. 만들 때 쓴 비밀번호로 여세요" else "금고 파일이 아니거나 이미 금고가 있습니다")
+            }
+            "vaultFill" -> tab?.let { close(); app.fill(it, a.getString("user")) }
+            "vaultSave" -> tab?.let { close(); app.saveLogin(it) }
+        }
+        return null
+    }
+
+    private fun refresh() = run("thbRefresh()")
+
+    private fun read(uri: Uri, most: Int): String? = try {
+        app.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                if (out.size() > most) return null
+            }
+            out.toByteArray().decodeToString()
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun write(uri: Uri, text: String) {
+        val fine = try {
+            app.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+            true
+        } catch (_: Exception) {
+            false
+        }
+        app.notice(if (fine) "파일로 저장했습니다" else "파일을 저장하지 못했습니다")
+    }
+}

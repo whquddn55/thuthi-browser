@@ -1,0 +1,1174 @@
+package kr.thuthi.browser
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.role.RoleManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.PersistableBundle
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.provider.MediaStore
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.view.ContextThemeWrapper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.PixelCopy
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.File
+
+/** The window: address bar, page, buttons, and the panels over them. */
+class MainActivity : ComponentActivity() {
+    lateinit var data: UserData
+    lateinit var vault: Vault
+    lateinit var tabs: Tabs
+    lateinit var pages: Pages
+    lateinit var panel: Panel
+    lateinit var downloads: Downloads
+    val translator = Translator()
+
+    /** What WebViews are made with: its theme is the colour scheme pages see. */
+    lateinit var pageContext: ContextThemeWrapper
+    var dark = false
+        private set
+    private var colors = emptyMap<String, Int>()
+    private val handler = Handler(Looper.getMainLooper())
+
+    private lateinit var root: FrameLayout
+    private lateinit var column: LinearLayout
+    private lateinit var addressBar: LinearLayout
+    private lateinit var addressBox: LinearLayout
+    private lateinit var siteButton: ImageButton
+    private lateinit var address: EditText
+    private lateinit var reload: ImageButton
+    private lateinit var progress: View
+    private lateinit var noticeBar: LinearLayout
+    private lateinit var noticeText: TextView
+    private lateinit var noticeButtons: LinearLayout
+    lateinit var content: FrameLayout
+        private set
+    private lateinit var findBar: LinearLayout
+    private lateinit var findText: EditText
+    private lateinit var findCount: TextView
+    private lateinit var buttons: LinearLayout
+    private lateinit var back: ImageButton
+    private lateinit var forward: ImageButton
+    private lateinit var tabCount: TextView
+    private var insets: WindowInsetsCompat? = null
+    private var ready = false
+
+    val passwordsUsable get() = data.flag("savePasswords") && !data.flag("remote")
+
+    fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    private fun color(name: String) = colors[name] ?: 0xff888888.toInt()
+
+    // ---- starting
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        data = UserData(this)
+        vault = Vault(this) { changed() }
+        vault.lockAfter = data.number("lockVault")
+        pageContext = ContextThemeWrapper(this, R.style.Light)
+        pages = Pages(this)
+        tabs = Tabs(this)
+        downloads = Downloads(this)
+        forgetPrivate()
+        applyRemote()
+        build()
+        panel = Panel(this)
+        root.addView(panel.view, FrameLayout.LayoutParams(-1, -1))
+        applyTheme()
+        tabs.load(data.flag("restoreTabs"))
+        ready = true
+        val opened = savedInstanceState == null && open(intent)
+        if (!opened) select(tabs.active ?: newTab(Urls.NEW_TAB, false))
+        onBackPressedDispatcher.addCallback(this) { goBack() }
+    }
+
+    fun replacePanel() {
+        root.removeView(panel.view)
+        panel.view.destroy()
+        hideFromScreenshots(false)
+        coverWindow(false)
+        panel = Panel(this)
+        root.addView(panel.view, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        open(intent)
+    }
+
+    /** What another app, or the home screen, wants to see. */
+    private fun open(intent: Intent): Boolean {
+        val typed = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString?.takeIf { Urls.isWeb(it) }
+            Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
+                Regex("https?://\\S+").find(text)?.value ?: text
+            }
+            else -> null
+        }
+        if (typed.isNullOrBlank()) return false
+        panel.close()
+        val url = Urls.resolve(typed.take(4000), data.text("searchEngine"))
+        if (!Urls.isWeb(url)) return false
+        select(newTab(url, false).also { it.fromApp = intent.action == Intent.ACTION_VIEW })
+        return true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tabs.active?.web?.onResume()
+        if (ready) changed()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        android.webkit.CookieManager.getInstance().flush()
+        if (tabs.active?.isPlaying == false) tabs.active?.web?.onPause()
+        tabs.save()
+        data.flush()
+    }
+
+    override fun onDestroy() {
+        tabs.all.forEach { it.web?.destroy() }
+        panel.view.destroy()
+        vault.lock()
+        super.onDestroy()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) tabs.sleep(1)
+    }
+
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        applyTheme()
+    }
+
+    // ---- the window
+
+    private fun button(icon: String, label: String, tap: (View) -> Unit) = ImageButton(this).apply {
+        tag = icon
+        contentDescription = label
+        tooltipText = label
+        setPadding(dp(11), dp(11), dp(11), dp(11))
+        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        setOnClickListener(tap)
+    }
+
+    private fun build() {
+        root = FrameLayout(this)
+        column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(column, FrameLayout.LayoutParams(-1, -1))
+
+        siteButton = button(Icon.SEARCH, "사이트 정보") { if (tabs.active?.isNew == false) panel.show("site") else address.requestFocus() }
+        address = EditText(this).apply {
+            background = null
+            setSingleLine()
+            textSize = 15f
+            hint = "검색 또는 주소 입력"
+            contentDescription = "주소 표시줄"
+            setPadding(0, 0, 0, 0)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setSelectAllOnFocus(true)
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        address.setOnFocusChangeListener { _, focused -> editing(focused) }
+        address.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(s: Editable) {
+                if (address.hasFocus()) panel.suggest(s.toString())
+            }
+        })
+        address.setOnEditorActionListener { _, _, event ->
+            if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+                val typed = address.text.toString()
+                if (typed.isNotBlank()) tabs.active?.let { openTyped(it, typed) }
+            }
+            true
+        }
+        reload = button(Icon.RELOAD, "새로 고침") {
+            val tab = tabs.active
+            when {
+                address.hasFocus() -> address.setText("")
+                tab == null -> Unit
+                tab.progress < 100 -> tab.web?.stopLoading()
+                else -> reload(tab)
+            }
+        }
+        addressBox = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(siteButton, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(address, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(reload, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+        addressBar = LinearLayout(this).apply {
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            // Takes the focus from the address, so that nothing else gets it.
+            isFocusableInTouchMode = true
+            addView(addressBox, LinearLayout.LayoutParams(-1, dp(44)))
+        }
+        progress = View(this).apply { pivotX = 0f }
+
+        noticeText = TextView(this).apply {
+            textSize = 14f
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        noticeButtons = LinearLayout(this)
+        noticeBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            setPadding(dp(16), dp(4), dp(4), dp(4))
+            visibility = View.GONE
+            addView(noticeText, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(noticeButtons)
+        }
+        content = FrameLayout(this)
+
+        findText = EditText(this).apply {
+            background = null
+            setSingleLine()
+            textSize = 15f
+            hint = "페이지에서 찾기"
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, _, _ -> tabs.active?.web?.findNext(true); true }
+        }
+        findText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(s: Editable) {
+                if (s.isEmpty()) findCount.text = ""
+                tabs.active?.web?.findAllAsync(s.toString())
+            }
+        })
+        findCount = TextView(this).apply { textSize = 13f }
+        findBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(4), 0)
+            visibility = View.GONE
+            addView(findText, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(findCount)
+            addView(button(Icon.UP, "이전") { tabs.active?.web?.findNext(false) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(button(Icon.DOWN, "다음") { tabs.active?.web?.findNext(true) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(button(Icon.STOP, "찾기 닫기") { closeFind() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+
+        back = button(Icon.BACK, "뒤로") { tabs.active?.web?.goBack() }
+        forward = button(Icon.FORWARD, "앞으로") { tabs.active?.web?.goForward() }
+        tabCount = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val tabsButton = FrameLayout(this).apply {
+            contentDescription = "탭"
+            tag = ""
+            isClickable = true
+            isFocusable = true
+            addView(tabCount, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            setOnClickListener { showTabs() }
+            setOnLongClickListener { select(newTab(Urls.NEW_TAB, tabs.active?.private == true)); true }
+        }
+        buttons = LinearLayout(this).apply {
+            val cell = { LinearLayout.LayoutParams(0, dp(48), 1f) }
+            addView(back, cell())
+            addView(forward, cell())
+            addView(button(Icon.PLUS, "새 탭") { select(newTab(Urls.NEW_TAB, tabs.active?.private == true)) }, cell())
+            addView(tabsButton, cell())
+            addView(button(Icon.MENU, "메뉴") { hideKeyboard(); panel.show("menu") }, cell())
+        }
+        arrange()
+        setContentView(root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, given ->
+            insets = given
+            applyInsets()
+            WindowInsetsCompat.CONSUMED
+        }
+    }
+
+    private fun arrange() {
+        column.removeAllViews()
+        val bars = listOf(addressBar to dp(56), progress to dp(2), noticeBar to -2)
+        val page = { column.addView(content, LinearLayout.LayoutParams(-1, 0, 1f)) }
+        if (data.flag("addressBottom")) {
+            page()
+            bars.reversed().forEach { (view, height) -> column.addView(view, LinearLayout.LayoutParams(-1, height)) }
+        } else {
+            bars.forEach { (view, height) -> column.addView(view, LinearLayout.LayoutParams(-1, height)) }
+            page()
+        }
+        column.addView(findBar, LinearLayout.LayoutParams(-1, -2))
+        column.addView(buttons, LinearLayout.LayoutParams(-1, dp(48)))
+    }
+
+    private fun applyInsets() {
+        val given = insets ?: return
+        val bars = given.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val keyboard = given.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        root.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
+        // While typing the page needs the room more.
+        buttons.visibility = if (keyboard > 0) View.GONE else View.VISIBLE
+        panel.placeSuggestions()
+    }
+
+    /** Where the page is, in the window's column. Suggestions go there. */
+    fun contentArea() = Rect(0, content.top, 0, column.height - content.bottom)
+
+    fun applyTheme() {
+        val system = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        dark = when (data.text("theme")) {
+            "dark" -> true
+            "light" -> false
+            else -> system
+        }
+        pageContext.theme.applyStyle(if (dark) R.style.Dark else R.style.Light, true)
+        val config = resources.configuration
+        tabs.all.forEach { it.web?.dispatchConfigurationChanged(config) }
+        panel.view.dispatchConfigurationChanged(config)
+        paint()
+    }
+
+    private fun paint() {
+        // Private tabs are dark whatever the theme.
+        val dark = dark || tabs.active?.private == true
+        colors = Images.tokens(pages.asset("tokens.css"), dark)
+        root.setBackgroundColor(color("surface"))
+        content.setBackgroundColor(color("surface"))
+        for (bar in listOf(addressBar, buttons, findBar, noticeBar)) bar.setBackgroundColor(color("surface"))
+        addressBox.background = GradientDrawable().apply {
+            setColor(color("raised"))
+            setStroke(dp(1), color("line"))
+            cornerRadius = dp(22).toFloat()
+        }
+        for (field in listOf(address, findText)) {
+            field.setTextColor(color("text"))
+            field.setHintTextColor(color("muted"))
+        }
+        findCount.setTextColor(color("muted"))
+        noticeText.setTextColor(color("text"))
+        progress.setBackgroundColor(color("accent"))
+        tabCount.setTextColor(color("text"))
+        tabCount.background = GradientDrawable().apply {
+            setStroke(dp(2) * 3 / 4, color("text"))
+            cornerRadius = dp(6).toFloat()
+        }
+        fun icons(view: View) {
+            val icon = view.tag as? String
+            if (view is ImageButton && icon != null) view.setImageDrawable(Icon(this, icon, color("text")))
+            if (icon != null) view.background = RippleDrawable(ColorStateList.valueOf(color("text") and 0x22ffffff), null, null)
+            if (view is ViewGroup && view !== content) for (i in 0 until view.childCount) icons(view.getChildAt(i))
+        }
+        icons(column)
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+        refresh()
+    }
+
+    private val refreshSoon = Runnable {
+        refresh()
+        panel.push()
+    }
+
+    /** Something the bars or a panel show may be different. */
+    fun changed() {
+        if (!ready) return
+        handler.removeCallbacks(refreshSoon)
+        handler.postDelayed(refreshSoon, 30)
+    }
+
+    private var paintedPrivate = false
+
+    private fun refresh() {
+        val tab = tabs.active ?: return
+        if (paintedPrivate != tab.private) {
+            paintedPrivate = tab.private
+            return paint()
+        }
+        if (!address.hasFocus()) {
+            val text = Urls.display(tab.url)
+            if (address.text.toString() != text) address.setText(text)
+        }
+        val site = when {
+            tab.isNew -> if (tab.private) Icon.MASK else Icon.SEARCH
+            tab.secure -> Icon.LOCK
+            else -> Icon.INFO
+        }
+        icon(siteButton, site)
+        icon(reload, if (address.hasFocus() || tab.progress < 100) Icon.STOP else Icon.RELOAD)
+        reload.contentDescription = if (address.hasFocus()) "지우기" else if (tab.progress < 100) "멈추기" else "새로 고침"
+        for ((view, on) in listOf(back to (tab.web?.canGoBack() == true), forward to (tab.web?.canGoForward() == true))) {
+            view.isEnabled = on
+            view.alpha = if (on) 1f else .35f
+        }
+        tabCount.text = tabs.all.count { it.private == tab.private }.let { if (it > 99) "99" else "$it" }
+        drawProgress(tab)
+    }
+
+    private fun icon(view: ImageButton, name: String) {
+        if (view.tag == name) return
+        view.tag = name
+        view.setImageDrawable(Icon(this, name, color("text")))
+    }
+
+    private fun drawProgress(tab: Tab) {
+        progress.scaleX = tab.progress / 100f
+        progress.visibility = if (tab.progress in 1..99) View.VISIBLE else View.INVISIBLE
+    }
+
+    fun showProgress(tab: Tab) {
+        if (tab !== tabs.active) return
+        drawProgress(tab)
+        // The button is for stopping or reloading. refresh() must not come here: it would never rest.
+        if (tab.progress == 100 || reload.tag == Icon.RELOAD) changed()
+    }
+
+    // ---- the address
+
+    private fun editing(on: Boolean) {
+        if (on) {
+            val tab = tabs.active
+            address.imeOptions = EditorInfo.IME_ACTION_GO or
+                if (tab?.private == true) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
+            address.setText(tab?.url?.let { Urls.failed(it) ?: it }?.takeIf { !Urls.isOwn(it) }.orEmpty())
+            address.post { address.selectAll() }
+            panel.suggest("")
+        } else {
+            panel.endSuggestions()
+            address.setSelection(0)
+        }
+        refresh()
+    }
+
+    /** Puts a suggestion into the address bar, to go on from there. */
+    fun editAddress(text: String): Boolean {
+        address.setText(text)
+        address.setSelection(text.length)
+        return true
+    }
+
+    fun hideKeyboard() {
+        val had = currentFocus
+        if (address.hasFocus()) addressBar.requestFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow((had ?: root).windowToken, 0)
+    }
+
+    fun openTyped(tab: Tab, typed: String) {
+        val url = Urls.resolve(typed, data.text("searchEngine"))
+        hideKeyboard()
+        panel.close()
+        val scheme = url.substringBefore(':').lowercase()
+        when {
+            Urls.isWeb(url) || url == "about:blank" -> navigate(tab, url)
+            // Pasted scripts are how people are tricked into giving a site away.
+            scheme in listOf("javascript", "data", "blob", "file", "content", "view-source") -> notice("열 수 없는 주소입니다")
+            else -> openOutside(tab, url, true)
+        }
+    }
+
+    fun navigate(tab: Tab, url: String) {
+        tab.url = url
+        wake(tab).loadUrl(url)
+        tab.web?.requestFocus()
+        changed()
+    }
+
+    private fun reload(tab: Tab) {
+        // The page about a failure stands for the one that failed.
+        val failed = Urls.failed(tab.url)
+        if (failed != null) navigate(tab, failed) else tab.web?.reload()
+    }
+
+    /** A link for another app. Without a tap the user is asked first. */
+    fun openOutside(tab: Tab, url: String, tapped: Boolean) {
+        val intent = Pages.outside(url) ?: return
+        val start = start@{
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                val store = intent.`package`?.let { "market://details?id=$it" }
+                if (Urls.isWeb(fallback)) return@start navigate(tab, fallback!!)
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(store ?: return@start notice("이 링크를 열 수 있는 앱이 없습니다"))))
+                } catch (_: Exception) {
+                    notice("이 링크를 열 수 있는 앱이 없습니다")
+                }
+            }
+        }
+        if (tapped) start()
+        else if (tab === tabs.active) ask("다른 앱을 열까요?", "${Urls.host(tab.url)} 에서 다른 앱을 열려고 합니다.", "취소", "열기", {}, start)
+    }
+
+    // ---- tabs
+
+    /** A tab for a computer that drives the browser, behind the user's. */
+    fun agentTab(url: String, group: Int): Tab {
+        val tab = tabs.add(false, null)
+        tab.agent = true
+        tab.group = group
+        tab.url = url
+        wake(tab).loadUrl(url)
+        changed()
+        return tab
+    }
+
+    /** With no |url| the page that opened it fills it. */
+    fun newTab(url: String?, private: Boolean, opener: Tab? = null): Tab {
+        val tab = tabs.add(private, opener)
+        if (opener != null) tab.group = opener.group
+        if (url != null) {
+            tab.url = url
+            wake(tab).loadUrl(url)
+        } else {
+            tab.url = "about:blank"
+            wake(tab)
+        }
+        changed()
+        return tab
+    }
+
+    private fun wake(tab: Tab): WebView = tab.web ?: pages.create(tab).also {
+        tab.web = it
+        tab.used = System.currentTimeMillis()
+        // In the window from the start, else the page has no size.
+        it.visibility = if (tab.agent) View.VISIBLE else View.INVISIBLE
+        content.addView(it, 0, FrameLayout.LayoutParams(-1, -1))
+        tabs.sleep(Tabs.AWAKE)
+    }
+
+    fun select(tab: Tab) {
+        val before = tabs.active
+        if (before !== tab) {
+            closeFind()
+            closeNotice()
+            before?.web?.takeIf { !before.agent }?.let {
+                it.visibility = View.INVISIBLE
+                if (!before.isPlaying) it.onPause()
+            }
+        }
+        tabs.active = tab
+        tab.used = System.currentTimeMillis()
+        val asleep = tab.web == null
+        val web = wake(tab)
+        if (asleep) {
+            val state = tab.state
+            tab.state = null
+            if (state == null || web.restoreState(state) == null) web.loadUrl(tab.url)
+        }
+        web.visibility = View.VISIBLE
+        web.bringToFront()
+        web.onResume()
+        hideKeyboard()
+        if (tab.isNew) addressBar.requestFocus() else web.requestFocus()
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!tab.private)
+        tabs.save()
+        changed()
+    }
+
+    fun closeTab(tab: Tab) {
+        if (tab !in tabs.all) return
+        val next = tabs.afterClosing(tab)
+        val wasActive = tab === tabs.active
+        tabs.remove(tab)
+        discard(tab)
+        if (tab.private && tabs.all.none { it.private }) forgetPrivate()
+        if (wasActive) select(next ?: newTab(Urls.NEW_TAB, false))
+        changed()
+    }
+
+    fun discard(tab: Tab) {
+        val web = tab.web ?: return
+        tab.web = null
+        tab.newPage()
+        content.removeView(web)
+        web.destroy()
+    }
+
+    fun reopen() {
+        val url = tabs.closed.removeLastOrNull() ?: return notice("다시 열 탭이 없습니다")
+        select(newTab(url, false))
+    }
+
+    /** Everything the private tabs left. */
+    private fun forgetPrivate() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        val store = ProfileStore.getInstance()
+        if (Pages.PRIVATE !in store.allProfileNames) return
+        val profile = store.getOrCreateProfile(Pages.PRIVATE)
+        profile.cookieManager.removeAllCookies(null)
+        profile.cookieManager.flush()
+        profile.webStorage.deleteAllData()
+        profile.geolocationPermissions.clearAll()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
+        }
+    }
+
+    val canBePrivate get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) && !data.flag("remote")
+
+    fun pageDied(tab: Tab, web: WebView) {
+        if (tab.web !== web) return
+        val url = tab.url
+        discard(tab)
+        tab.state = null
+        tab.url = if (Urls.isOwn(url)) url else Urls.OWN + "failed?url=" + Uri.encode(url)
+        if (tab === tabs.active) select(tab)
+    }
+
+    private fun showTabs() {
+        hideKeyboard()
+        capture { panel.show("tabs") }
+    }
+
+    /** What the tab looks like, for the list of tabs. */
+    private fun capture(then: () -> Unit) {
+        val tab = tabs.active
+        if (tab?.web == null || content.width == 0 || content.height == 0) return then()
+        val at = IntArray(2).also { content.getLocationInWindow(it) }
+        val width = 360
+        val bitmap = Bitmap.createBitmap(width, (width.toLong() * content.height / content.width).toInt().coerceIn(1, 900), Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(window, Rect(at[0], at[1], at[0] + content.width, at[1] + content.height), bitmap, {
+                if (it == PixelCopy.SUCCESS) tab.thumbnail = Images.jpegUrl(bitmap)
+                then()
+            }, handler)
+        } catch (_: IllegalArgumentException) {
+            then()
+        }
+    }
+
+    private fun goBack() {
+        val tab = tabs.active
+        when {
+            fullscreen != null -> fullscreenDone?.onCustomViewHidden() ?: leaveFullscreen()
+            address.hasFocus() -> hideKeyboard()
+            panel.isOpen -> panel.back()
+            findBar.visibility == View.VISIBLE -> closeFind()
+            tab == null -> finish()
+            tab.web?.canGoBack() == true -> tab.web?.goBack()
+            tab.fromApp -> {
+                moveTaskToBack(true)
+                closeTab(tab)
+            }
+            tab.opener != 0 && tabs.all.any { it.id == tab.opener } -> closeTab(tab)
+            else -> moveTaskToBack(true)
+        }
+    }
+
+    // ---- messages below the address
+
+    private var noticeAbout: Any? = null
+    private val hideNotice = Runnable { closeNotice() }
+
+    fun closeNotice() {
+        handler.removeCallbacks(hideNotice)
+        noticeAbout = null
+        noticeBar.visibility = View.GONE
+    }
+
+    /** What was offered about a page goes with it, but not what comes after it. */
+    fun closeOffers(tab: Tab) {
+        if (noticeAbout == "login" to tab.id || noticeAbout == "language" to tab.id) closeNotice()
+    }
+
+    fun notice(text: String, action: String? = null, run: () -> Unit = {}) =
+        offer(null, text, if (action == null) emptyList() else listOf(action to run))
+
+    private fun offer(about: Any?, text: String, actions: List<Pair<String, () -> Unit>>, declined: () -> Unit = {}) {
+        handler.removeCallbacks(hideNotice)
+        noticeAbout = about
+        noticeText.text = text
+        noticeButtons.removeAllViews()
+        for ((label, run) in actions) {
+            noticeButtons.addView(TextView(this).apply {
+                this.text = label
+                textSize = 14f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                maxWidth = dp(180)
+                setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(color("accent"))
+                setPadding(dp(12), 0, dp(12), 0)
+                background = RippleDrawable(ColorStateList.valueOf(color("text") and 0x22ffffff), null, null)
+                setOnClickListener { closeNotice(); run() }
+            }, LinearLayout.LayoutParams(-2, dp(44)))
+        }
+        noticeButtons.addView(button(Icon.STOP, "닫기") { closeNotice(); declined() }.apply {
+            setImageDrawable(Icon(this@MainActivity, Icon.STOP, color("muted")))
+            background = null
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        noticeBar.visibility = View.VISIBLE
+        if (about == null) handler.postDelayed(hideNotice, 6000)
+    }
+
+    fun offerTranslation(tab: Tab) {
+        val to = data.text("translateTo")
+        if (tab !== tabs.active || !Urls.isWeb(tab.url) || !data.flag("offerTranslation") || tab.translated.isNotEmpty() || noticeBar.visibility == View.VISIBLE) return
+        if (tab.language == to || tab.language.startsWith(to) || !translator.knows(tab.language)) return
+        offer("language" to tab.id, "이 페이지를 번역할까요?", listOf("번역" to { translate(tab, tab.language, to) }))
+    }
+
+    fun translate(tab: Tab, from: String, to: String) {
+        notice("번역을 준비하는 중입니다. 처음에는 파일을 받습니다.")
+        translator.prepare(from, to) { fine ->
+            if (!fine) return@prepare notice("번역에 필요한 파일을 받지 못했습니다")
+            tab.translated = to
+            tab.frames.toList().forEach { pages.send(it, "translate", to) }
+            notice("번역했습니다", "원문 보기") { showOriginal(tab) }
+            changed()
+        }
+    }
+
+    fun showOriginal(tab: Tab) {
+        tab.translated = ""
+        tab.frames.toList().forEach { pages.send(it, "original", "") }
+        changed()
+    }
+
+    // Nothing is filled in unless the user taps it.
+    fun offerLogin(tab: Tab) {
+        if (tab !== tabs.active || noticeAbout == "save" to tab.id) return
+        val about = "login" to tab.id
+        when (vault.state) {
+            "locked" -> offer(about, "저장한 비밀번호를 쓰려면 금고를 여세요", listOf("금고 열기" to { panel.show("passwords", "fill") }))
+            "open" -> {
+                val logins = vault.loginsFor(tab.loginOrigin)
+                if (logins.isEmpty()) return
+                val first = logins.first().user
+                offer(about, "저장한 비밀번호가 있습니다", if (logins.size == 1) listOf((first.ifEmpty { "채우기" }) to { fill(tab, first) })
+                    else listOf("고르기" to { panel.show("fill") }))
+            }
+        }
+    }
+
+    fun fill(tab: Tab, user: String) {
+        val password = vault.password(tab.loginOrigin, user) ?: return
+        pages.fill(tab, user, password)
+    }
+
+    fun offerSaving(tab: Tab) {
+        val made = tab.made ?: return
+        if (tab !== tabs.active) return
+        if (vault.isOpen && (made.origin in vault.never || vault.password(made.origin, made.user) == made.password)) {
+            tab.made = null
+            return
+        }
+        val again = vault.loginsFor(made.origin).any { it.user == made.user }
+        val who = made.user.ifEmpty { Urls.host(made.origin) }
+        offer("save" to tab.id, if (again) "$who 의 비밀번호를 바꿀까요?" else "$who 의 비밀번호를 저장할까요?",
+            listOf("저장" to { if (vault.isOpen) saveLogin(tab) else panel.show("passwords", "save") }) +
+                if (vault.isOpen && !again) listOf("안 함" to { vault.setNever(made.origin, true); tab.made = null }) else emptyList()) { tab.made = null }
+    }
+
+    fun saveLogin(tab: Tab) {
+        val made = tab.made ?: return
+        tab.made = null
+        notice(if (vault.save(made.origin, made.user, made.password)) "비밀번호를 저장했습니다" else "비밀번호를 저장하지 못했습니다")
+    }
+
+    fun popupBlocked(tab: Tab, origin: String) {
+        if (tab !== tabs.active) return
+        notice("팝업을 막았습니다", "이 사이트는 허용") { data.setPermission(origin, "popups", true) }
+    }
+
+    // ---- questions
+
+    private fun dialog() = AlertDialog.Builder(this, if (dark) android.R.style.Theme_DeviceDefault_Dialog_Alert
+        else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+
+    fun ask(title: String, text: String, no: String, yes: String, refused: () -> Unit, agreed: () -> Unit) {
+        dialog().setTitle(title).setMessage(text).setNegativeButton(no) { _, _ -> refused() }
+            .setPositiveButton(yes) { _, _ -> agreed() }.setOnCancelListener { refused() }.show()
+    }
+
+    fun askHttpLogin(host: String, realm: String, refused: () -> Unit, agreed: (String, String) -> Unit) {
+        val user = EditText(this).apply { hint = "사용자 이름"; setSingleLine() }
+        val password = EditText(this).apply {
+            hint = "비밀번호"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(user)
+            addView(password)
+        }
+        dialog().setTitle("$host 로그인").setMessage(realm.take(200)).setView(fields)
+            .setNegativeButton("취소") { _, _ -> refused() }.setOnCancelListener { refused() }
+            .setPositiveButton("로그인") { _, _ -> agreed(user.text.toString(), password.text.toString()) }.show()
+    }
+
+    private var granted: ((Boolean) -> Unit)? = null
+    private val askSystem = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        granted?.invoke(answers.values.any { it } && (answers.size < 2 || answers.keys.any { "LOCATION" in it } || answers.values.all { it }))
+        granted = null
+    }
+
+    /** Asks for the site first, and then Android asks for the app. */
+    fun permit(tab: Tab, origin: String, wanted: List<String>, answer: (Boolean) -> Unit) {
+        if (origin.isEmpty() || tab !== tabs.active || !Urls.acceptsPasswords(origin)) return answer(false)
+        val system = wanted.flatMap {
+            when (it) {
+                "camera" -> listOf(android.Manifest.permission.CAMERA)
+                "microphone" -> listOf(android.Manifest.permission.RECORD_AUDIO)
+                "location" -> listOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                else -> emptyList()
+            }
+        }
+        val go = {
+            val missing = system.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            val location = "location" in wanted && missing.size < 2
+            if (missing.isEmpty() || location) answer(true)
+            else if (granted != null) answer(false)
+            else {
+                granted = answer
+                askSystem.launch(missing.toTypedArray())
+            }
+        }
+        val decided = wanted.map { data.permission(origin, it) }
+        if (decided.any { it == false }) return answer(false)
+        if (decided.all { it == true }) return go()
+        val names = mapOf("camera" to "카메라", "microphone" to "마이크", "location" to "위치")
+        ask("${Urls.host(origin)}", "이 사이트에서 ${wanted.mapNotNull { names[it] }.joinToString("와 ")}를 쓰려고 합니다.", "차단", "허용", {
+            if (!tab.private) wanted.forEach { data.setPermission(origin, it, false) }
+            answer(false)
+        }) {
+            if (!tab.private) wanted.forEach { data.setPermission(origin, it, true) }
+            go()
+        }
+    }
+
+    fun showLinkMenu(tab: Tab, web: WebView): Boolean {
+        val hit = web.hitTestResult
+        val image = hit.extra.takeIf { hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE }
+        if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE && image == null) return false
+        // The link around an image is only told on request.
+        val answer = Handler(Looper.getMainLooper()) { message: Message ->
+            linkMenu(tab, message.data.getString("url")?.takeIf { Urls.isWeb(it) }, message.data.getString("title").orEmpty(), image)
+            true
+        }.obtainMessage()
+        web.requestFocusNodeHref(answer)
+        return true
+    }
+
+    private fun linkMenu(tab: Tab, link: String?, title: String, image: String?) {
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        if (link != null) {
+            items += "새 탭에서 열기" to { newTab(link, tab.private, tab); notice("새 탭에서 열었습니다", "이동") { tabs.all.lastOrNull { it.opener == tab.id }?.let(::select) } }
+            if (canBePrivate && !tab.private) items += "시크릿 탭에서 열기" to { select(newTab(link, true)) }
+            items += "링크 복사" to { copy(link) }
+            items += "링크 공유" to { share(link, title.trim()) }
+        }
+        if (image != null) {
+            if (Urls.isWeb(image)) items += "이미지를 새 탭에서 열기" to { newTab(image, tab.private, tab); Unit }
+            items += "이미지 내려받기" to { downloads.start(tab, image, tab.web?.settings?.userAgentString, null, null) }
+        }
+        if (items.isEmpty()) return
+        dialog().setTitle((link ?: image)!!.take(120)).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+    }
+
+    // ---- what the phone does for us
+
+    fun copy(text: String, secret: Boolean = false) {
+        val clip = ClipData.newPlainText("", text)
+        if (secret) clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(clip)
+        if (secret) handler.postDelayed({
+            // Android lets only the app in front look, so a copy made since cannot always be told apart.
+            val now = clipboard.primaryClipDescription
+            if (now == null || now.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && now.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) clipboard.clearPrimaryClip()
+        }, 30_000)
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "복사했습니다", Toast.LENGTH_SHORT).show()
+    }
+
+    fun share(url: String, title: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, title), null))
+
+    fun print(tab: Tab) {
+        val name = tab.title.ifBlank { Urls.host(tab.url) }
+        tab.web?.let { getSystemService(PrintManager::class.java).print(name, it.createPrintDocumentAdapter(name), PrintAttributes.Builder().build()) }
+    }
+
+    fun addToHome(tab: Tab) {
+        val manager = getSystemService(ShortcutManager::class.java)
+        if (!manager.isRequestPinShortcutSupported) return notice("이 홈 화면에는 추가할 수 없습니다")
+        val icon = tab.web?.favicon?.let { android.graphics.drawable.Icon.createWithBitmap(Bitmap.createScaledBitmap(it, 192, 192, true)) }
+            ?: android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher)
+        manager.requestPinShortcut(ShortcutInfo.Builder(this, tab.url.take(200)).setShortLabel(tab.title.ifBlank { Urls.host(tab.url) }.take(40))
+            .setIcon(icon).setIntent(Intent(Intent.ACTION_VIEW, Uri.parse(tab.url), this, MainActivity::class.java)).build(), null)
+    }
+
+    private val askRole = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { changed() }
+    val isDefault get() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_BROWSER)
+    fun becomeDefault() {
+        if (!isDefault) askRole.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_BROWSER))
+    }
+
+    private var where: ((Uri) -> Unit)? = null
+    private val askWhere = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.data?.takeIf { result.resultCode == RESULT_OK }?.let { where?.invoke(it) }
+        where = null
+    }
+
+    fun chooseWhere(name: String, type: String, then: (Uri) -> Unit) {
+        where = then
+        askWhere.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, name))
+    }
+
+    fun chooseFile(then: (Uri) -> Unit) {
+        where = then
+        askWhere.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
+    }
+
+    // Files a page asks for, or a picture taken for it.
+    private var files: ValueCallback<Array<Uri>>? = null
+    private var photo: Uri? = null
+    private val askFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val clip = result.data?.clipData
+        val chosen = when {
+            result.resultCode != Activity.RESULT_OK -> null
+            clip != null -> Array(clip.itemCount) { clip.getItemAt(it).uri }
+            result.data?.data != null -> arrayOf(result.data!!.data!!)
+            else -> photo?.let { arrayOf(it) }
+        }
+        // Never one of our own files: the vault is one.
+        val own = "$packageName.files"
+        files?.onReceiveValue(chosen?.filter { it.scheme == "content" && (it.authority != own || it == photo) }?.toTypedArray())
+        files = null
+        photo = null
+    }
+
+    fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {
+        files?.onReceiveValue(null)
+        files = callback
+        val types = params.acceptTypes.filter { it.isNotBlank() }
+        val open = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+        val mimes = types.map { if (it.startsWith(".")) android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.drop(1)) else it }
+        if (mimes.isNotEmpty() && null !in mimes) open.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray())
+        val chooser = Intent.createChooser(open, null)
+        val pictures = types.any { it.startsWith("image/") || it in listOf(".jpg", ".jpeg", ".png") }
+        // With CAMERA in the manifest Android wants it granted even for the camera app.
+        if (pictures && checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            val file = File(cacheDir, "camera").apply { deleteRecursively(); mkdirs() }.resolve("${System.currentTimeMillis()}.jpg")
+            photo = FileProvider.getUriForFile(this, "$packageName.files", file)
+            val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photo)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera))
+        }
+        try {
+            askFiles.launch(chooser)
+        } catch (_: Exception) {
+            files = null
+            callback.onReceiveValue(null)
+        }
+    }
+
+    private var fullscreen: View? = null
+    private var fullscreenDone: WebChromeClient.CustomViewCallback? = null
+
+    fun enterFullscreen(view: View, done: WebChromeClient.CustomViewCallback) {
+        if (fullscreen != null) return done.onCustomViewHidden()
+        fullscreen = view
+        fullscreenDone = done
+        view.setBackgroundColor(0xff000000.toInt())
+        (window.decorView as ViewGroup).addView(view, FrameLayout.LayoutParams(-1, -1))
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.getInsetsController(window, view).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    fun leaveFullscreen() {
+        val view = fullscreen ?: return
+        fullscreen = null
+        (window.decorView as ViewGroup).removeView(view)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.getInsetsController(window, root).show(WindowInsetsCompat.Type.systemBars())
+        fullscreenDone?.onCustomViewHidden()
+        fullscreenDone = null
+    }
+
+    // ---- finding on the page
+
+    fun openFind() {
+        findBar.visibility = View.VISIBLE
+        findText.requestFocus()
+        findText.selectAll()
+        handler.postDelayed({ getSystemService(InputMethodManager::class.java).showSoftInput(findText, 0) }, 100)
+    }
+
+    fun showFound(tab: Tab, at: Int, count: Int) {
+        if (tab === tabs.active) findCount.text = if (findText.text.isEmpty()) "" else if (count == 0) "없음" else "${at + 1}/$count"
+    }
+
+    private fun closeFind() {
+        if (findBar.visibility != View.VISIBLE) return
+        hideKeyboard()
+        findBar.visibility = View.GONE
+        findText.setText("")
+        tabs.active?.web?.apply { clearMatches(); requestFocus() }
+    }
+
+    // ---- settings that do something
+
+    fun applySetting(key: String) {
+        when (key) {
+            "theme" -> applyTheme()
+            "textSize" -> tabs.all.forEach { tab -> tab.web?.let { pages.applySettings(tab, it) } }
+            "addressBottom" -> arrange()
+            "lockVault" -> vault.lockAfter = data.number(key)
+            "remote" -> applyRemote()
+        }
+        changed()
+    }
+
+    /**
+     * Lets a computer connected by USB drive the tabs (Chrome DevTools Protocol,
+     * by way of adb). Such a computer can look into every page of the app, so
+     * there are no passwords and no private tabs meanwhile.
+     */
+    private fun applyRemote() {
+        val on = data.flag("remote")
+        if (on) {
+            vault.lock()
+            tabs.all.filter { it.private }.forEach(::closeTab)
+        } else {
+            tabs.all.filter { it.agent }.forEach(::closeTab)
+        }
+        WebView.setWebContentsDebuggingEnabled(on || BuildConfig.DEBUG)
+    }
+
+    fun clearData(what: Set<String>, since: Long) {
+        if ("history" in what) {
+            data.clearHistory(since)
+            tabs.closed.clear()
+        }
+        if ("cookies" in what) {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            WebStorage.getInstance().deleteAllData()
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) WebStorageCompat.deleteBrowsingData(WebStorage.getInstance()) {}
+        }
+        if ("cache" in what) panel.view.clearCache(true)
+        if ("permissions" in what) {
+            data.permissions.clear()
+            data.save()
+        }
+        notice("지웠습니다")
+    }
+
+    fun clearSite(origin: String) {
+        val done = { notice("이 사이트의 데이터를 지웠습니다"); tabs.active?.web?.reload(); Unit }
+        val host = Urls.host(origin).substringBefore(':')
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            WebStorageCompat.deleteBrowsingDataForSite(WebStorage.getInstance(), host) { runOnUiThread(done) }
+        } else {
+            val jar = android.webkit.CookieManager.getInstance()
+            for (cookie in jar.getCookie(origin).orEmpty().split(';')) {
+                val name = cookie.substringBefore('=').trim()
+                for (domain in listOf("", "; Domain=$host")) jar.setCookie(origin, "$name=; Max-Age=0; Path=/$domain")
+            }
+            WebStorage.getInstance().deleteOrigin(origin)
+            done()
+        }
+    }
+
+    fun engine(): String = WebViewCompat.getCurrentWebViewPackage(this)?.let { "${it.packageName} ${it.versionName}" } ?: "없음"
+
+    /** A panel is in front: what is behind it is not for screen readers. */
+    fun coverWindow(on: Boolean) {
+        column.importantForAccessibility =
+            if (on) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
+    /** While a panel shows passwords nothing else may see the screen. */
+    fun hideFromScreenshots(on: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        if (on) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean = shortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
+
+    // For keyboards, as on the desktop.
+    private fun shortcut(key: Int, event: KeyEvent): Boolean {
+        if (!event.isCtrlPressed) return false
+        val tab = tabs.active ?: return false
+        when (key) {
+            KeyEvent.KEYCODE_T -> if (event.isShiftPressed) reopen() else select(newTab(Urls.NEW_TAB, tab.private))
+            KeyEvent.KEYCODE_N -> if (event.isShiftPressed && canBePrivate) select(newTab(Urls.NEW_TAB, true)) else return false
+            KeyEvent.KEYCODE_W -> closeTab(tab)
+            KeyEvent.KEYCODE_L -> address.requestFocus()
+            KeyEvent.KEYCODE_F -> openFind()
+            KeyEvent.KEYCODE_R -> reload(tab)
+            KeyEvent.KEYCODE_TAB -> tabs.all.filter { it.private == tab.private }.let { same ->
+                select(same[(same.indexOf(tab) + if (event.isShiftPressed) same.size - 1 else 1) % same.size])
+            }
+            else -> return false
+        }
+        return true
+    }
+}

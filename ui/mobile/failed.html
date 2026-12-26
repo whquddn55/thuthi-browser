@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>페이지가 멈췄습니다</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="mobile.css">
+<style>
+  body { margin: 0; min-height: 100vh; padding: 18vh var(--s5) var(--s5); background: var(--surface); }
+  h1 { margin: 0 0 var(--s2); font-size: 22px; font-weight: 600; }
+  p { margin: 0 0 var(--s4); font-size: var(--f3); line-height: 1.6; color: var(--muted); }
+  a { display: inline-flex; align-items: center; height: var(--h3); padding: 0 var(--s5); border-radius: var(--r3); background: var(--accent); color: var(--on-accent); font-size: var(--f3); text-decoration: none; }
+  #url { margin-top: var(--s4); font-size: var(--f2); word-break: break-all; }
+</style>
+</head>
+<body>
+  <h1>이 페이지가 멈췄습니다</h1>
+  <p>페이지를 표시하던 프로세스가 종료되었습니다. 다른 탭에는 영향이 없습니다.</p>
+  <a id="again">다시 불러오기</a>
+  <p id="url"></p>
+  <script>
+    const url = new URLSearchParams(location.search).get('url') || '';
+    document.getElementById('url').textContent = url;
+    if (/^https?:/.test(url)) document.getElementById('again').href = url;
+  </script>
+</body>
+</html>

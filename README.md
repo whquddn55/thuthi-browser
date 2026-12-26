@@ -105,6 +105,31 @@ parallel-browser guide        # 에이전트가 읽는 사용법
 - 에이전트가 먼저 넘기면(`handOff`) 툴바 버튼에 이름과 이유가 뜬다. 누르면 그 탭이 열린다
 - 맨 오른쪽 버튼은 보고 있는 페이지를 내 탭에서 연다
 
+## Android
+
+같은 이름의 앱이 `android/`에 있다. 엔진은 폰에 들어 있는 시스템 WebView(Chromium)이고, 색·간격(`tokens.css`)과 페이지 스크립트는
+PC와 같은 파일을 쓴다. Android 10 이상.
+
+```bash
+scripts/build-android.sh            # releases/thuthi-browser-release-arm64-v8a.apk (폰), -x86_64.apk (에뮬레이터)
+scripts/build-android.sh test       # 단위 시험
+```
+
+Docker만 있으면 된다. 처음 한 번 `android/Dockerfile`로 빌드용 이미지를 만든다.
+첫 릴리스 빌드가 서명 열쇠 `android/signing.keystore`와 `android/signing.properties`를 만든다. git에 넣지 않으므로 **따로 보관한다.
+잃어버리면 설치한 앱을 업데이트할 수 없다.**
+
+- 탭(미리 보기, 그룹, 음소거, 다시 켜면 복원), 시크릿 탭, 즐겨찾기(HTML 가져오기/내보내기), 기록, 다운로드, 작업 공간, 페이지에서 찾기,
+  인쇄·PDF, PC 화면, 사이트 권한, 팝업 차단, 어두운 테마, 주소 표시줄 아래로 옮기기, 번역(폰 안에서, ML Kit)
+- 비밀번호 금고는 PC와 파일 형식이 같다. 내보낸 파일을 서로 가져올 수 있다. 안드로이드 키 저장소를 쓰지 않는다
+- 에이전트: 폰을 USB로 연결하고 앱의 설정 → **USB로 연결한 컴퓨터에서 조종**을 켠 다음 컴퓨터에서 실행한다. TCP 포트는 열지 않는다.
+  켜 둔 동안 금고는 잠기고 시크릿 탭은 닫힌다. 폰 화면보다 큰 화면 크기는 쓸 수 없다
+
+  ```bash
+  node scripts/android-agents.mjs nodejs -e "const s = await session('phone'); await s.goto('https://example.com'); out(await s.title())"
+  ```
+- WebView라서 없는 것: 확장 프로그램, 웹 푸시 알림. 오래된 WebView는 사이트에 앱 이름(`X-Requested-With`)을 보낸다
+
 ## 제어 API와 CDP
 
 ```bash
@@ -135,6 +160,7 @@ tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 - `ui/page/` 웹 페이지 안에서 도는 스크립트 (로그인 칸 찾기, 번역)
 - `third_party/monocypher/` 비밀번호 금고의 암호화 (Monocypher 4.0.3 원본 그대로)
 - `agent/` 내장 parallel-browser(브리지, 데몬, 명령, 사용법)
+- `android/` Android 앱 (Kotlin, 시스템 WebView), `ui/mobile/` 그 앱의 메뉴와 새 탭 화면
 - `scripts/` 제어 CLI, CEF 내려받기, 점검 스크립트
 - `tests/` UI 시험
 - `host/app/`, `host/poc/` 리눅스 전용 초기 시제품 (QML, 최소 실행)
@@ -151,4 +177,4 @@ tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 
 - Windows/macOS 실제 빌드와 실행 확인. macOS는 Cocoa 이벤트 루프 통합 포함
 - Windows/macOS의 페이지 샌드박스. 리눅스는 켜져 있다(사용자 네임스페이스를 쓸 수 있을 때. 설정 → 정보에 상태가 나온다)
-- Android: Kotlin + 시스템 WebView 셸
+- Android: 실제 폰에서 확인(지금까지는 에뮬레이터 API 36). 자동 UI 시험

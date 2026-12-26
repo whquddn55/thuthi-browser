@@ -1,0 +1,9 @@
+/* On top of tokens.css: sizes for fingers. */
+:root {
+  --h1: 28px; --h2: 40px; --h3: 44px; --h4: 48px;
+  --f1: 12px; --f2: 13px; --f3: 15px; --f4: 17px;
+  --font: system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }

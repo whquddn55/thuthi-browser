@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>새 탭</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="mobile.css">
+<style>
+  body {
+    margin: 0; min-height: 100vh; padding: 12vh var(--s4) var(--s5);
+    display: flex; flex-direction: column; align-items: center; gap: var(--s5);
+    background: linear-gradient(180deg, light-dark(#f7f9fc, #202226), light-dark(#eef2f8, #1b1d20)) fixed;
+  }
+  .brand { display: flex; align-items: center; gap: var(--s2); font-size: var(--f4); font-weight: 600; }
+  .brand svg { width: 36px; height: 36px; }
+  form { width: 100%; max-width: 560px; }
+  input {
+    width: 100%; height: var(--h4); padding: 0 var(--s4); font-size: 16px; outline: 0;
+    background: var(--raised); border: 1px solid var(--line); border-radius: var(--pill);
+  }
+  input:focus { border-color: var(--accent); }
+  input::placeholder { color: var(--muted); }
+  .sites { width: 100%; max-width: 560px; display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--s2); }
+  .sites a {
+    display: flex; flex-direction: column; align-items: center; gap: var(--s2); padding: var(--s3) var(--s1);
+    border-radius: var(--r4); text-decoration: none; color: var(--text); font-size: var(--f1); min-width: 0;
+  }
+  .sites a:active { background: var(--hover); }
+  .tile { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--raised); border: 1px solid var(--line); font-size: 18px; font-weight: 700; }
+  .tile img { width: 24px; height: 24px; }
+  .label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  p { margin: 0; max-width: 460px; color: var(--muted); font-size: var(--f2); line-height: 1.7; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <defs><linearGradient id="wave" x1="4" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#2fb6ff"/><stop offset=".45" stop-color="#4f8ff7"/><stop offset=".75" stop-color="#39c5a3"/><stop offset="1" stop-color="#8a5cf6"/>
+      </linearGradient></defs>
+      <path fill="url(#wave)" d="M7.5 12.6C11.2 6.8 19.4 4.9 25.8 8.7c5 3 7.2 8.2 6.6 13.7-.5 5.2-4.8 9-10 9.2-4.2.2-7.4-1.9-10.3-5-3.4-3.7-5.8-5.8-9.2-5.8-1.6 0-1.1-.5 4.6-8.2z"/>
+      <path fill="#3aa7f0" opacity=".78" d="M32.6 26.1c-4.6 6.3-14.8 7.9-21.4 3.3-4.7-3.3-6.6-8.6-6.1-13.9.5-4.9 4.5-8.7 9.9-8.9 4.2-.2 7.1 1.9 9.7 5.2 3.5 4.4 5.9 5.9 9 5.9 1.5 0 1.1-.3-1.1 8.4z"/>
+    </svg>
+    <span>thuthi-browser</span>
+  </div>
+  <form action="go"><input name="q" type="text" enterkeyhint="go" autocomplete="off" autocapitalize="off" aria-label="웹 검색"></form>
+  <p id="private" hidden>시크릿 탭입니다. 여기서 본 페이지와 로그인은 시크릿 탭을 모두 닫으면 사라지고 방문 기록에도 남지 않습니다. 내려받은 파일과 추가한 즐겨찾기는 남습니다.</p>
+  <div class="sites" id="sites"></div>
+  <script>
+    const data = {/*DATA*/};
+    const usual = [['YouTube', 'https://m.youtube.com/', '#ff3b30'], ['NAVER', 'https://m.naver.com/', '#03c75a'], ['GitHub', 'https://github.com/', '#24292f'],
+      ['위키백과', 'https://ko.wikipedia.org/', '#4d4d4d'], ['Gmail', 'https://mail.google.com/', '#ea4335'], ['Bing', 'https://www.bing.com/', '#0f8bd8']];
+    const name = { bing: 'Bing', google: 'Google', naver: 'NAVER' }[data.engine];
+    document.querySelector('input').placeholder = `${name}에서 검색하거나 주소 입력`;
+    document.getElementById('private').hidden = !data.private;
+    if (data.private) document.documentElement.dataset.private = '';
+    const sites = data.private ? [] : data.favorites.length ? data.favorites : usual.map(([title, url, color]) => ({ title, url, color }));
+    for (const site of sites) {
+      const a = document.createElement('a');
+      a.href = site.url;
+      const tile = a.appendChild(document.createElement('span'));
+      tile.className = 'tile';
+      if (site.icon) tile.appendChild(new Image()).src = site.icon;
+      else tile.textContent = [...site.title][0] || '•';
+      if (site.color) { tile.style.background = site.color; tile.style.color = '#fff'; tile.style.borderColor = 'transparent'; }
+      const label = a.appendChild(document.createElement('span'));
+      label.className = 'label';
+      label.textContent = site.title;
+      document.getElementById('sites').append(a);
+    }
+  </script>
+</body>
+</html>

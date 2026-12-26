@@ -1,0 +1,66 @@
+package kr.thuthi.browser
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RulesTest {
+    @Test fun addresses() {
+        val expected = mapOf(
+            "example.com" to "https://example.com",
+            "한글.한국/a b" to null,
+            "한글.한국" to "https://한글.한국",
+            "localhost:3000/a" to "http://localhost:3000/a",
+            "nas:8080" to "http://nas:8080",
+            "192.168.0.2" to "http://192.168.0.2",
+            "[::1]:80" to "http://[::1]:80",
+            "http://a.b" to "http://a.b",
+            "about:blank" to "about:blank",
+            "3.5" to null, "1.2.3" to null, "날씨" to null, "what is a.b" to null,
+        )
+        for ((typed, url) in expected) {
+            if (url == null) assertTrue(typed, Urls.resolve(typed, "naver").startsWith("https://search.naver.com/"))
+            else assertEquals(url, Urls.resolve(typed, "bing"))
+        }
+        assertEquals("https://www.bing.com/search?q=a%20b%26c", Urls.search("a b&c", "bing"))
+    }
+
+    @Test fun origins() {
+        assertEquals("https://a.com", Urls.origin("https://a.com:443/x?y={z}|#q"))
+        assertEquals("http://a.com:8080", Urls.origin("http://user@a.com:8080/"))
+        assertEquals("https://evil.com", Urls.origin("https://good.com@evil.com/"))
+        assertEquals("https://evil.com", Urls.origin("https://evil.com\\@good.com/"))
+        assertEquals("", Urls.origin("data:text/html,x"))
+        assertEquals("", Urls.origin(Urls.NEW_TAB))
+        assertTrue(Urls.acceptsPasswords("https://a.com"))
+        assertTrue(Urls.acceptsPasswords("http://127.0.0.1:8000"))
+        assertFalse(Urls.acceptsPasswords("http://a.com"))
+        assertFalse(Urls.acceptsPasswords("http://127.evil.com"))
+    }
+
+    @Test fun failedPages() {
+        val url = Urls.OWN + "failed?url=https%3A%2F%2Fa.com%2F%3Fq%3D1%2B1%26b"
+        assertEquals("https://a.com/?q=1+1&b", Urls.failed(url))
+        assertEquals("a.com/?q=1+1&b", Urls.display(url))
+        assertNull(Urls.failed(Urls.OWN + "failed?url=javascript%3Aalert(1)"))
+        assertEquals("", Urls.display(Urls.NEW_TAB))
+    }
+
+    @Test fun bookmarks() {
+        val items = listOf(Favorite(1, 0, true, "일 & 놀이"), Favorite(2, 1, false, "<A>", "https://a.com/?x=1&y=2"),
+            Favorite(3, 0, false, "B", "https://b.com/"))
+        val again = Bookmarks.read(Bookmarks.write(items))
+        assertEquals(items, again)
+        assertTrue(Bookmarks.read("<DL><DT><A HREF=\"javascript:alert(1)\">x</A></DL>").isEmpty())
+    }
+
+    @Test fun vaultPasswords() {
+        assertNotNull(Vault.weakness("short"))
+        assertNotNull(Vault.weakness("aaaaaaaaaaaa"))
+        assertNotNull(Vault.weakness("abcdefghijkl"))
+        assertNull(Vault.weakness("correct horse"))
+    }
+}
