@@ -201,3 +201,14 @@ out({ title: await s.title() });
 await s.close();
 EOF
 ```
+
+## 빌드와 용량 (이 PC)
+
+공통 규칙은 `~/.claude/CLAUDE.md` 에 있다.
+
+- C++ 는 로컬, 안드로이드 앱은 Docker 다. `scripts/build-android.sh` 는 공용 이미지 `ntfy-android-builder` 가 있으면 그것을 쓴다
+- `.docker-gradle-cache` 는 USB 하드(`~/mnt/cache/gradle/thuthi-browser`)를 가리키는 링크다. 폴더로 바꾸거나 내용을 복사하지 않는다. 하드가 빠져 있으면 빌드가 오류로 멈춘다
+- 에뮬레이터, SDK, 시험용 빌드 폴더는 `/tmp` 가 아니라 `~/mnt/cache/tmp` 에 만들고 끝나면 지운다
+- `build/` 는 실행 중인 브라우저가 쓴다. 지우기 전에 `pgrep -f thuthi-browser/build` 로 확인한다
+- `android/signing.*` 는 git 에 없다. 매일 밤 `~/mnt/backup/code-backup` 에 백업된다
+- JS 는 pnpm 만 쓴다

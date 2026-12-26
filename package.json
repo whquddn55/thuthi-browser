@@ -7,5 +7,6 @@
   "dependencies": {
     "playwright-core": "^1.66.1",
     "ws": "^8.23.4"
-  }
+  },
+  "packageManager": "pnpm@10.28.2"
 }

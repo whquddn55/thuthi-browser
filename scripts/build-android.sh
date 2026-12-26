@@ -5,7 +5,12 @@
 # another one with JDK 17, platform android-36 and build-tools 36.0.0.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-image="${ANDROID_BUILDER_IMAGE:-thuthi-browser-android}"
+image="${ANDROID_BUILDER_IMAGE:-}"
+# Prefer the builder image the other apps on this PC share.
+if [[ -z "${image}" ]]; then
+  image=thuthi-browser-android
+  if docker image inspect ntfy-android-builder >/dev/null 2>&1; then image=ntfy-android-builder; fi
+fi
 variant="${1:-release}"
 
 in_docker() {
