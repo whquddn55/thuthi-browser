@@ -6,6 +6,7 @@
 
 #include "all_tabs.h"
 #include "browser_tab.h"
+#include "url_util.h"
 
 namespace {
 
@@ -79,6 +80,8 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
   });
   connect(tab, &BrowserTab::browserReady, this,
           [this, tab]() { emit tabBrowserReady(tab->id()); });
+  connect(tab, &BrowserTab::viewResized, this,
+          [this, tab]() { emit tabResized(tab->id()); });
   connect(tab, &BrowserTab::willDiscard, this,
           [this, tab]() { emit tabWillLeave(tab->id()); });
   connect(tab, &BrowserTab::closed, this, [this, tab]() {
@@ -89,6 +92,7 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
   });
   connect(tab, &BrowserTab::focusGained, this,
           [this, tab]() { emit tabFocused(tab->id()); });
+  connect(tab, &BrowserTab::escaped, this, &BrowserTabs::asideEscaped);
   connect(tab, &BrowserTab::focusLost, this,
           [this, tab]() { emit tabFocusLost(tab->id()); });
   connect(tab, &BrowserTab::promptsChanged, this,
@@ -130,8 +134,80 @@ void BrowserTabs::deleteWhenEmpty() {
     deleteLater();
 }
 
+int BrowserTabs::stripCount() const {
+  int n = 0;
+  while (n < tabs_.size() && !tabs_.at(n)->isAside()) ++n;
+  return n;
+}
+
+bool BrowserTabs::isAsideGroup(int groupId) const {
+  return std::any_of(tabs_.begin() + stripCount(), tabs_.end(),
+                     [groupId](BrowserTab* tab) {
+                       return tab->groupId() == groupId;
+                     });
+}
+
+void BrowserTabs::insertAside(BrowserTab* tab, bool select) {
+  int index = tabs_.size();
+  BrowserTab* opener = tabById(tab->openerId());
+  if (opener && opener->isAside()) {
+    index = tabs_.indexOf(opener) + 1;
+    while (index < tabs_.size() &&
+           tabs_.at(index)->openerId() == opener->id()) {
+      ++index;
+    }
+  }
+  tabs_.insert(index, tab);
+  tab->setActive(false);
+  if (select || !asideTab()) selectAside(tab->id());
+}
+
+void BrowserTabs::selectAside(int id) {
+  BrowserTab* tab = tabById(id);
+  if (!tab || !tab->isAside() || id == aside_id_) return;
+  aside_id_ = id;
+  emit asideChanged();
+}
+
+void BrowserTabs::selectAsideRelative(int offset) {
+  const int first = stripCount();
+  const int n = tabs_.size() - first;
+  if (n < 2) return;
+  const int at = tabs_.indexOf(asideTab()) - first;
+  selectAside(tabs_.at(first + ((at + offset) % n + n) % n)->id());
+}
+
+void BrowserTabs::present(int id) {
+  BrowserTab* tab = tabById(id);
+  if (!tab) return;
+  if (!tab->isAside()) {
+    setActiveById(id);
+    return;
+  }
+  selectAside(id);
+  emit asideRequested();
+}
+
+void BrowserTabs::bringBack(int id) {
+  BrowserTab* tab = tabById(id);
+  if (!tab || !tab->isAside() || tab->isAgent()) return;
+  emit tabWillLeave(id);
+  removeAt(tabs_.indexOf(tab));
+  tab->setAside(false);
+  tab->setGroupId(0);
+  tab->setOpenerId(0);
+  insertTab(tab, true);
+  emit tabArrived(id);
+  announce(tab);
+}
+
 void BrowserTabs::insertTab(BrowserTab* tab, bool activate) {
-  activate = activate || tabs_.isEmpty();
+  if (tab->isAside()) {
+    insertAside(tab, activate);
+    return;
+  }
+  const int count = stripCount();
+  activate = activate || count == 0;
   if (activate) {
     clearFindState();
     BrowserTab* previous = activeTab();
@@ -139,10 +215,11 @@ void BrowserTabs::insertTab(BrowserTab* tab, bool activate) {
     return_to_ = previous ? previous->id() : 0;
   }
   // Tabs opened from a page sit next to it; others go to the end.
-  int index = tabs_.size();
-  if (BrowserTab* opener = tabById(tab->openerId())) {
+  int index = count;
+  BrowserTab* opener = tabById(tab->openerId());
+  if (opener && !opener->isAside()) {
     index = std::max<int>(tabs_.indexOf(opener) + 1, pinnedCount());
-    while (index < tabs_.size() &&
+    while (index < count &&
            tabs_.at(index)->openerId() == opener->id()) {
       ++index;
     }
@@ -156,6 +233,7 @@ void BrowserTabs::insertTab(BrowserTab* tab, bool activate) {
 BrowserTab* BrowserTabs::openTab(const QString& url, const TabOptions& options) {
   BrowserTab* tab = new BrowserTab(AllTabs::instance()->newTabId(), this);
   tab->setAgent(options.agent);
+  tab->setAside(options.agent || options.aside);
   tab->setOpenerId(options.opener_id);
   BrowserTab* opener = tabById(options.opener_id);
   if (groupById(options.group_id)) {
@@ -186,6 +264,7 @@ int BrowserTabs::createTab(const QString& url) {
 BrowserTab* BrowserTabs::preparePopup(BrowserTab* opener, const QString& url) {
   BrowserTab* tab = new BrowserTab(AllTabs::instance()->newTabId(), this);
   tab->setAgent(opener->agentDriven());
+  tab->setAside(opener->isAside());
   if (opener->driven()) tab->setDriven();  // the two can reach each other
   tab->setOpenerId(opener->id());
   tab->setGroupId(opener->groupId());
@@ -205,6 +284,9 @@ void BrowserTabs::takeOver(BrowserTabs* from, int id, int index,
                            bool activate) {
   BrowserTab* tab = from ? from->tabById(id) : nullptr;
   if (!tab || from == this || from->is_private_ != is_private_) return;
+  if (!tab->isAside() && from->stripCount() == 1 && from->tabs_.size() > 1) {
+    from->createTab(kNewTabUrl);  // the agents go on in that window
+  }
   const int old_index = from->tabs_.indexOf(tab);
   const bool last = from->tabs_.size() == 1;
   emit from->tabWillLeave(id);
@@ -230,7 +312,7 @@ QJsonObject BrowserTabs::sessionJson() const {
   QJsonArray tabs;
   int active_index = 0;
   for (BrowserTab* tab : tabs_) {
-    if (tab->isAgent() || tab->url().isEmpty()) continue;
+    if (tab->isAside() || tab->url().isEmpty()) continue;
     if (tab->isActive()) active_index = tabs.size();
     QJsonObject t;
     t["url"] = tab->url();
@@ -242,6 +324,7 @@ QJsonObject BrowserTabs::sessionJson() const {
   }
   QJsonArray groups;
   for (const TabGroup& group : groups_) {
+    if (isAsideGroup(group.id)) continue;
     QJsonObject g;
     g["id"] = group.id;
     g["title"] = group.title;
@@ -302,7 +385,7 @@ void BrowserTabs::reopenClosedTab() {
 
 void BrowserTabs::activateRelative(int offset) {
   // Skip tabs hidden inside collapsed groups.
-  const int n = tabs_.size();
+  const int n = stripCount();
   for (int step = 1; step <= n; ++step) {
     const int index = ((activeIndex_ + offset * step) % n + n) % n;
     const TabGroup* group = groupById(tabs_.at(index)->groupId());
@@ -328,17 +411,17 @@ void BrowserTabs::closeTab(int index) {
   }
   BrowserTab* tab = tabs_.at(index);
   const int tabId = tab->id();
-  if (tabs_.size() == 1) {
-    if (!tab->isAgent()) {
+  if (!tab->isAside() && stripCount() == 1) {
+    if (tabs_.size() == 1) {
       // The tab stays until its window goes, so that a restart brings it back.
       emit closeRequested();
       return;
     }
-    // An agent finishing its last tab must not take the browser down.
-    createTab("thb://chrome/newtab.html");
+    // Agents are at work in this window, which closing it would end.
+    createTab(kNewTabUrl);
     index = tabs_.indexOf(tab);
   }
-  if (!tab->isAgent() && !tab->url().isEmpty() &&
+  if (!tab->isAside() && !tab->url().isEmpty() &&
       !tab->url().startsWith("thb://chrome/newtab") &&
       tab->url() != "about:blank") {
     const QJsonObject entry{{"url", tab->url()}};
@@ -357,6 +440,8 @@ void BrowserTabs::closeTab(int index) {
 void BrowserTabs::removeAt(int index) {
   if (index == activeIndex_) clearFindState();
   const bool wasActive = (index == activeIndex_);
+  const bool wasAside = tabs_.at(index)->id() == aside_id_;
+  const int opener = tabs_.at(index)->openerId();
   tabs_.removeAt(index);
 
   if (tabs_.isEmpty()) {
@@ -367,6 +452,15 @@ void BrowserTabs::removeAt(int index) {
     tabs_.at(activeIndex_)->setActive(true);
   } else if (index < activeIndex_) {
     activeIndex_--;
+  }
+  if (wasAside) {
+    // The page that opened it, the next one in the panel, or the one before.
+    int next = std::min<int>(index, tabs_.size() - 1);
+    for (int i = stripCount(); i < tabs_.size(); ++i) {
+      if (tabs_.at(i)->id() == opener) next = i;
+    }
+    aside_id_ = next >= stripCount() ? tabs_.at(next)->id() : 0;
+    emit asideChanged();
   }
 
   pruneEmptyGroups();
@@ -380,23 +474,24 @@ int BrowserTabs::indexAfterClosing(int index) {
   for (int i = 0; i < tabs_.size(); ++i) {
     if (tabs_.at(i)->id() == return_to_) return i;
   }
-  // Otherwise the next one, or the one before, but not one of an agent's or
-  // one hidden in a collapsed group while there is another.
+  // Otherwise the next one, or the one before, but not one hidden in a
+  // collapsed group while there is another.
+  const int count = stripCount();
   const auto suits = [this](int i) {
     const TabGroup* group = groupById(tabs_.at(i)->groupId());
-    return !tabs_.at(i)->isAgent() && !(group && group->collapsed);
+    return !(group && group->collapsed);
   };
-  for (int i = index; i < tabs_.size(); ++i) {
+  for (int i = index; i < count; ++i) {
     if (suits(i)) return i;
   }
   for (int i = index - 1; i >= 0; --i) {
     if (suits(i)) return i;
   }
-  return qMin(index, static_cast<int>(tabs_.size()) - 1);
+  return qMin(index, count - 1);
 }
 
 void BrowserTabs::setActiveIndex(int index) {
-  if (index < 0 || index >= tabs_.size() || index == activeIndex_) {
+  if (index < 0 || index >= stripCount() || index == activeIndex_) {
     return;
   }
   clearFindState();
@@ -479,12 +574,12 @@ void BrowserTabs::moveTabById(int id, int index) {
       break;
     }
   }
-  if (from < 0) return;
+  if (from < 0 || tabs_.at(from)->isAside()) return;
   // Pinned tabs and the others each keep to their own part.
   const int pinned = pinnedCount();
   index = tabs_.at(from)->pinned()
               ? std::clamp(index, 0, std::max(0, pinned - 1))
-              : std::clamp<int>(index, pinned, tabs_.size() - 1);
+              : std::clamp<int>(index, pinned, stripCount() - 1);
   if (from == index) return;
   BrowserTab* active = activeTab();
   BrowserTab* tab = tabs_.takeAt(from);
@@ -507,7 +602,7 @@ int BrowserTabs::pinnedCount() const {
 
 void BrowserTabs::setTabPinned(int id, bool pinned) {
   BrowserTab* tab = tabById(id);
-  if (!tab || tab->pinned() == pinned) return;
+  if (!tab || tab->isAside() || tab->pinned() == pinned) return;
   BrowserTab* active = activeTab();
   tab->setPinned(pinned);
   if (pinned) tab->setGroupId(0);
@@ -633,7 +728,7 @@ void BrowserTabs::setGroupCollapsed(int groupId, bool collapsed) {
     // the first tab that is still visible.
     BrowserTab* active = activeTab();
     if (active && active->groupId() == groupId) {
-      for (int i = 0; i < tabs_.size(); ++i) {
+      for (int i = 0; i < stripCount(); ++i) {
         BrowserTab* candidate = tabs_.at(i);
         const int gid = candidate->groupId();
         if (gid == 0) {

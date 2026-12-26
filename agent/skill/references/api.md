@@ -10,7 +10,7 @@ in the top-level viewport, including elements inside iframes.
 
 ### `Session.create(relay, { name, color, bounds, budget, placement = 'shared', windowId } = {})`
 
-The session is a tab group in the user's own window, behind the tab they are using. `placement`, `bounds` and `windowId` have no effect here.
+The session is a set of tabs in the panel the user's window has for agents. `placement`, `bounds` and `windowId` have no effect here.
 
 ### `Session.open(relay, handleOrName, opts = {})`
 

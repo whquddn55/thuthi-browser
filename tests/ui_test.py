@@ -65,6 +65,8 @@ PAGES = {
                  "<a href=slow.bin download>slow</a>",
     "/theme.html": "<title>?</title><script>const m=matchMedia('(prefers-color-scheme: dark)');"
                    "const f=()=>document.title=m.matches?'dark':'light';f();m.onchange=f</script>",
+    "/moving.html": "<title>moving</title><button onclick=\"i.animate([{width:0},{width:'900px'}],"
+                    "2000)\">go</button><div id=i style='height:80px;background:red'></div>",
     "/guide.html": "<title>Guide to apples</title><h1>guide</h1>",
     "/script.html": "<title>no script</title>"
                     "<script>setTimeout(()=>document.title='script ran',300)</script>",
@@ -241,6 +243,8 @@ class Browser:
         self.env = dict(
             os.environ, DISPLAY=f":{self.display}", HOME=str(self.dir),
             DBUS_SESSION_BUS_ADDRESS="disabled:",
+            XDG_CONFIG_HOME=str(self.dir / ".config"),
+            XDG_CACHE_HOME=str(self.dir / ".cache"),
             XDG_DATA_HOME=str(self.dir / ".local/share"),
             XDG_STATE_HOME=str(self.dir / ".local/state"),
             CB_CONTROL_SOCKET=str(self.dir / "ctl"), CB_CDP_SOCKET=str(self.dir / "cdp"),
@@ -750,43 +754,144 @@ def test_the_command_for_agents(b):
     b.wait(lambda: not command.exists() and not guide.parent.exists(), "both to be removed")
 
 
+@test("a.html", "type.html", CB_PARALLEL_BROWSER="1")
+def test_recording_keeps_time_and_size(b):
+    if not shutil.which("ffmpeg"):
+        return
+    # Something moves for two seconds, then nothing does for one. Meanwhile the user is at work.
+    script = f"""const s = await session('film'); await s.setViewport(1500, 700);
+        await s.goto('{b.web}/moving.html'); await s.startRecording('{b.dir}/film');
+        await s.click('button'); await sleep(3000);
+        const {{ events }} = await s.stopRecording('{b.dir}/film.mp4');
+        out('sizes ' + events.filter(e => e.type == 'size').map(e => e.width + 'x' + e.height))"""
+    command = b.profile / "agent/parallel-browser.mjs"
+    b.wait(command.exists, "the command")
+    time.sleep(1)
+    window = b.window()
+    film = subprocess.Popen(["node", command, "nodejs", "-e", script], cwd=b.dir, text=True,
+                            env=dict(b.env, PB_OWNER_PID=str(os.getpid())),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(1.2)
+    b.run("xdotool", "windowsize", window, "900", "640")
+    b.key("ctrl+shift+a")
+    time.sleep(.3)
+    b.run("xdotool", "windowsize", window, "1200", "800")
+    said = film.communicate(timeout=30)[0]
+    assert "sizes 1500x700" in said.splitlines(), said
+    times = sorted(float(line.strip(",")) for line in subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
+         b.dir / "film.mp4"], capture_output=True, text=True).stdout.split())
+    assert len(times) > 30, times
+    still = max(b - a for a, b in zip(times[10:], times[11:]))
+    assert .6 < still < 1.5 and 2.8 < times[-1] < 4, (still, times[-1])
+
+
+AGENTS = (1164, 117)  # the button in the toolbar
+
+
+def shown(b):
+    """'a *b | c *d': tabs of the user | tabs in the panel, * what is on the screen."""
+    part = lambda agent: " ".join(
+        ("*" if t["inFront"] else "") + t["url"].split("/")[-1].replace(".html", "")
+        for t in b.tabs() if t["agent"] == agent)
+    return f"{part(False)} | {part(True)}"
+
+
+@test("a.html", "type.html")
+def test_panel_of_agent_tabs(b):
+    see = lambda what, want: b.expect(what, lambda: shown(b), want)
+    titles = lambda: [t["title"] for t in b.tabs()]
+    agent = Cdp(b.env["CB_CDP_SOCKET"])
+    b.click(300, 158)
+    b.type("mine ")
+    for page in ("type.html", "b.html"):
+        agent.call("Target.createTarget", url=b.url(page))
+    see("out of the way", "a *type | type b")
+    b.click(*AGENTS)
+    see("opened", "a *type | *type b")
+    time.sleep(.6)
+    b.click(500, 248)
+    b.type("its")
+    b.expect("typed into the panel", titles, ["a", "v:mine", "v:its", "b"])
+    b.key("Escape")
+    see("closed", "a *type | type b")
+    time.sleep(.3)
+    b.type("own ")
+    b.expect("typing goes on", titles, ["a", "v:mine own", "v:its", "b"])
+    b.key("ctrl+shift+a")
+    see("by the keyboard", "a *type | *type b")
+    time.sleep(.4)
+    b.click(620, 167)
+    see("the other tab", "a *type | type *b")
+    b.key("ctrl+l")
+    b.type(b.web[7:] + "/guide.html\n")
+    see("its address field", "a *type | type *guide")
+    b.key("ctrl+w")
+    see("only its tab is closed", "a *type | *type")
+    b.click(120, 500)
+    see("a click beside it", "a *type | type")
+    time.sleep(.3)
+    b.click(300, 158)
+    b.type("again")
+    b.expect("and typing", titles, ["a", "v:mine own again", "v:its"])
+    b.click(*AGENTS)
+    see("opened again", "a *type | *type")
+    b.click(200, 77)
+    see("another tab of the user", "*a type | type")
+    time.sleep(.3)
+    b.key("ctrl+w")
+    see("one left", "*type | type")
+    time.sleep(.3)
+    b.key("ctrl+w")
+    see("the agent keeps the window", "*newtab | type")
+
+
 @test("a.html")
 def test_taking_over_from_an_agent(b):
     agent = Cdp(b.env["CB_CDP_SOCKET"])
     agent.call("Target.createTarget", url=b.url("pop.html"))
-    b.expect("behind", b.names, "*a pop")
+    b.expect("behind", lambda: shown(b), "*a | pop")
     tab = b.tabs()[1]["id"]
     tell = lambda state: agent.call("ThuthiBrowser.setAgentSession", id="s1", name="job",
                                     color="blue", status="busy", state=state, tabIds=[tab])
     asked = lambda: agent.event("ThuthiBrowser.controlRequested")
-    button = (1139, 117)
+    title = lambda: next(t["title"] for t in b.tabs() if t["id"] == tab)
+    button, bring, popup, place = (1207, 205), (1263, 205), (300, 298), (300, 358)
     tell("working")
-    b.key("ctrl+2")
-    b.expect("in front", b.names, "a *pop")
+    b.click(*AGENTS)
+    b.expect("in the panel", lambda: shown(b), "*a | *pop")
     time.sleep(.6)
-    b.click(200, 285)
-    time.sleep(.6)
-    b.key("Escape")
-    time.sleep(.3)
-    assert b.active()["title"] == "pop", "the user was asked for an agent"
+    b.click(*place)
+    time.sleep(.8)
+    assert title() == "pop", "the user was asked for an agent"
     b.click(*button)
     assert asked() == {"id": "s1", "user": True}
     tell("taken")
     b.key("F5")
-    b.expect("reload", lambda: b.active()["title"], "pop")
+    b.expect("reload", title, "pop")
     time.sleep(.6)
-    b.click(200, 285)
+    b.click(*place)
     time.sleep(1)
-    assert b.active()["title"] == "pop", "answered without asking the user"
+    assert title() == "pop", "answered without asking the user"
     b.key("Escape")
-    b.expect("the user is asked", lambda: b.active()["title"], "geo:1")
-    b.click(200, 225)
-    b.expect("popup in front", lambda: b.active()["title"], "child:opener")
+    b.expect("the user is asked", title, "geo:1")
+    b.click(*popup)
+    b.expect("popup in front", lambda: shown(b), "*a | pop *child")
+    time.sleep(.5)
+    b.click(*bring)
+    b.expect("moved to the user's tabs", lambda: shown(b), "a *child | pop")
     b.key("ctrl+w")
-    b.expect("back", b.names, "a *pop")
+    b.expect("back", lambda: shown(b), "*a | pop")
+    b.key("ctrl+shift+a")
+    b.expect("open again", lambda: shown(b), "*a | *pop")
     time.sleep(.4)
     b.click(*button)
     assert asked() == {"id": "s1", "user": False}
+    tell("handed")
+    b.key("Escape")
+    time.sleep(.5)
+    b.click(1100, 117)  # the button is wider now and says why
+    b.expect("opened from the message", lambda: shown(b), "*a | *pop")
 
 
 @test("pop.html")

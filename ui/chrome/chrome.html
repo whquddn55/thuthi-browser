@@ -180,30 +180,22 @@
   #addressStar.active, #loginBtn.active, #translateBtn.active { color: var(--accent); }
   #addressStar.active svg { fill: var(--accent); }
   .toolbar-right { display: flex; align-items: center; gap: var(--s1); flex: none; }
-  /* An agent works in this tab: who, what, and the button to take over. */
-  .agent { display: flex; align-items: center; gap: var(--s2); flex: 0 1 auto; min-width: 0; padding: 0 var(--s1); }
-  .agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gc); flex: none; }
-  .agent.working .agent-dot { animation: agent-pulse 1.6s ease-in-out infinite; }
-  @keyframes agent-pulse { 50% { opacity: .35; } }
-  .agent-text { flex: 0 1 auto; min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-text b { font-weight: 600; }
-  .btn {
-    height: var(--h2); padding: 0 var(--s3); border-radius: var(--r2); flex: none;
-    background: var(--raised); border: 1px solid var(--line-strong); white-space: nowrap;
+  /* The panel with the agents' tabs, and which of them asks for the user. */
+  #asideBtn .badge {
+    position: absolute; right: 1px; top: 1px;
+    min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--pill);
+    background: var(--accent); color: var(--on-accent);
+    font-size: var(--f1); line-height: 14px; font-weight: 600; text-align: center;
   }
-  .btn:hover { background: var(--surface); border-color: var(--muted); }
-  .btn:active { background: var(--line); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .btn.primary:hover, .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); }
+  #asideBtn .badge:empty, .aside-text:empty { display: none; }
+  .aside-text { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .aside-text b { font-weight: 600; }
+  #asideBtn.asks { width: auto; gap: var(--s2); padding: 0 var(--s2); background: var(--accent-soft); color: var(--accent); }
+  #asideBtn.asks:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+  #asideBtn.asks .badge { display: none; }
   @media (max-width: 760px) {
-    .agent { flex: none; }
-    .agent-text { display: none; }
+    .aside-text { display: none; }
   }
-  @media (max-width: 600px) {
-    .agent:not([hidden]) ~ .toolbar-right > :is([data-panel="favorites"], [data-panel="workspaces"]) { display: none; }
-    .address-wrap:has(~ .agent:not([hidden])) { min-width: 80px; }
-  }
-  .group-chip.waiting, .vgroup-header.waiting { outline: 2px solid var(--accent); outline-offset: 1px; }
   .progress {
     position: absolute; left: 6px; right: 6px; bottom: 3px; height: 3px;
     border-radius: var(--pill); background: var(--line); overflow: hidden;
@@ -326,6 +318,7 @@
     infoCircle: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="9" cy="9" r="6.6"/><path d="M9 8.1v4.1" stroke-linecap="round"/><circle cx="9" cy="5.6" r=".82" fill="currentColor" stroke="none"/></svg>',
     star: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M10 3.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 14l-4.2 2.2.8-4.7L3.2 8.2l4.7-.7L10 3.2z"/></svg>',
     favorites: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.1l1.9 3.9 4.3.6-3.1 3 .7 4.2-3.8-2-3.8 2 .7-4.2-3.1-3 4.3-.6L9.5 3.1z"/><path d="M14.6 12.4h2.6M14.9 14.7h2.3"/></svg>',
+    agents: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="12" height="9" rx="2.5"/><path d="M10 7V4.4M2.4 10.6v2M17.6 10.6v2M8.2 13.4h3.6"/><circle cx="10" cy="3.6" r=".9"/><circle cx="7.7" cy="10.6" r=".9" fill="currentColor" stroke="none"/><circle cx="12.3" cy="10.6" r=".9" fill="currentColor" stroke="none"/></svg>',
     people: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="7" r="2.4"/><path d="M3.5 15.3c.4-2.2 2.2-3.6 4.5-3.6s4.1 1.4 4.5 3.6"/><circle cx="13.7" cy="8" r="1.7"/><path d="M13.4 11.8c1.7.2 3 1.3 3.3 3"/></svg>',
     person: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="5.6" r="2.7"/><path d="M3.1 13.6c.5-2.5 2.4-4 4.9-4s4.4 1.5 4.9 4z"/></svg>',
     more: '<svg viewBox="0 0 20 20" fill="currentColor"><circle cx="4.5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15.5" cy="10" r="1.3"/></svg>',
@@ -467,12 +460,6 @@
     followPointer();
   }
 
-  // Marks the group of an agent that asks the user to take over.
-  function waiting(s, members) {
-    const asks = (s.agents || []).some((a) => a.state === 'handed' && members.some((t) => a.tabIds.includes(t.id)));
-    return asks ? ' waiting' : '';
-  }
-
   function renderTopTabs(s) {
     const container = document.getElementById('tabs');
     if (!container) return;
@@ -486,7 +473,7 @@
         rendered.add(group.id);
         const members = s.tabs.filter((t) => t.groupId === group.id);
         parts.push(`<div class="tab-group" data-key="wrap${group.id}" style="--gc:${groupColor(group.color)}">` +
-          `<button class="group-chip${waiting(s, members)}" data-group="${group.id}" title="${esc(group.title)}">` +
+          `<button class="group-chip" data-group="${group.id}" title="${esc(group.title)}">` +
           `<svg class="g-arrow ${group.collapsed ? 'closed' : ''}" viewBox="0 0 10 10" fill="currentColor"><path d="M2 3.5h6L5 7z"/></svg><span class="g-title">${esc(group.title)}</span></button>` +
           (group.collapsed ? '' : members.map((t) => tabHtml(t, 'tab', group)).join('')) +
           `</div>`);
@@ -509,7 +496,7 @@
         if (rendered.has(group.id)) continue;
         rendered.add(group.id);
         const members = s.tabs.filter((t) => t.groupId === group.id);
-        parts.push(`<button class="vgroup-header${waiting(s, members)}" data-group="${group.id}" style="--gc:${groupColor(group.color)}">` +
+        parts.push(`<button class="vgroup-header" data-group="${group.id}" style="--gc:${groupColor(group.color)}">` +
           `<svg class="g-arrow ${group.collapsed ? 'closed' : ''}" viewBox="0 0 10 10" fill="currentColor"><path d="M2 3.5h6L5 7z"/></svg><span class="g-title">${esc(group.title)}</span></button>`);
         if (!group.collapsed) {
           parts.push(`<div class="vgroup-members" data-key="members${group.id}">${members.map((t) => tabHtml(t, 'vtab', group)).join('')}</div>`);
@@ -542,12 +529,8 @@
         <button class="icon-btn" id="loginBtn" data-panel="logins" title="저장된 비밀번호" hidden>${ICONS.key}</button>
         <button class="icon-btn" id="addressStar" title="즐겨찾기에 추가 (Ctrl+D)">${ICONS.star}</button>
       </div>
-      <div class="agent" id="agent" hidden>
-        <span class="agent-dot"></span>
-        <span class="agent-text" id="agentText"></span>
-        <button class="btn" id="agentButton"></button>
-      </div>
       <div class="toolbar-right">
+        <button class="icon-btn" id="asideBtn" hidden>${ICONS.agents}<span class="badge" id="asideCount"></span><span class="aside-text" id="asideText"></span></button>
         <button class="icon-btn" id="downloadsBtn" data-panel="downloads" title="다운로드 (Ctrl+J)" hidden>${ICONS.download}<span class="progress" hidden><i></i></span></button>
         <button class="icon-btn" data-panel="favorites" title="즐겨찾기 (Ctrl+Shift+O)">${ICONS.favorites}</button>
         <button class="icon-btn" data-panel="workspaces" title="작업 공간">${ICONS.people}</button>
@@ -665,24 +648,16 @@
     translate.classList.toggle('active', !!page.translated);
     translate.title = page.translated ? '번역한 페이지입니다. 원문 보기' : '페이지 번역';
 
-    const agent = (s.agents || []).find((a) => a.tabIds.includes(s.activeId));
-    const agentBox = document.getElementById('agent');
-    agentBox.hidden = !agent;
-    if (agent) {
-      const working = agent.state === 'working';
-      const what = agent.state === 'taken' ? '내가 제어 중' : agent.status;
-      agentBox.classList.toggle('working', working);
-      agentBox.style.setProperty('--gc', groupColor(agent.color));
-      const text = document.getElementById('agentText');
-      patchHtml(text, `<b>${esc(agent.name)}</b> · ${esc(what)}`);
-      text.title = `${agent.name} · ${what}`;
-      const take = document.getElementById('agentButton');
-      take.dataset.agent = agent.id;
-      take.dataset.user = working ? '1' : '0';
-      take.classList.toggle('primary', !working);
-      take.textContent = working ? '내가 하기' : '돌려주기';
-      take.title = working ? '에이전트를 멈추고 이 탭을 직접 조작합니다' : '에이전트가 이 탭에서 작업을 이어 가게 합니다';
-    }
+    const aside = s.aside || { tabs: [] };
+    const agents = s.agents || [];
+    const asks = agents.find((a) => a.state === 'handed');
+    const open = document.getElementById('asideBtn');
+    open.hidden = s.private || !(s.settings.parallelBrowser || aside.tabs.length || aside.elsewhere);
+    open.classList.toggle('open', !!aside.open);
+    open.classList.toggle('asks', !!asks && !aside.open);
+    open.title = asks ? `${asks.name} · ${asks.status}` : agents.length ? `에이전트 ${agents.length}개가 연 탭 (Ctrl+Shift+A)` : '에이전트 탭 (Ctrl+Shift+A)';
+    document.getElementById('asideCount').textContent = agents.length || aside.tabs.length || '';
+    patchHtml(document.getElementById('asideText'), asks && !aside.open ? `<b>${esc(asks.name)}</b> · ${esc(asks.status)}` : '');
 
     const downloads = s.downloads || [];
     const running = downloads.filter((d) => d.state === 'in_progress');
@@ -884,6 +859,9 @@
       if (state && state.overlay && !panel && !(suggesting && input && input.id === 'address')) {
         act('closeOverlay', input || suggesting ? { keepFocus: '1' } : {});
       }
+      if (state && state.aside && state.aside.open && !ev.target.closest('#asideBtn')) {
+        act('aside', { open: '0', ...(input ? { keepFocus: '1' } : {}) });
+      }
       if (input) { act('chromeFocus'); return; }
       // Buttons act without taking focus from the page or the address bar.
       ev.preventDefault();
@@ -957,10 +935,8 @@
           ...(el.dataset.folder ? { folder: el.dataset.folder, from: el.dataset.from || '0' } : {}),
           x: Math.round(r.left + (PART === 'toolbar' ? SIDEBAR_W : 0)), y: Math.round(r.bottom + 6) });
       } else if (hit('#addressStar')) act('editFavorite');
-      else if ((el = hit('#agentButton'))) {
-        // The second click of a double click would give it right back.
-        if (ev.detail < 2) act('agentControl', { id: el.dataset.agent, user: el.dataset.user });
-      } else if ((el = hit('[data-group]'))) {
+      else if (hit('#asideBtn')) act('aside');
+      else if ((el = hit('[data-group]'))) {
         const group = ((state && state.groups) || []).find((g) => String(g.id) === el.dataset.group);
         act('groupCollapse', { groupId: el.dataset.group, collapsed: group && group.collapsed ? '0' : '1' });
       } else if (hit('[data-newtab], #newTabBtn')) act('newTab');

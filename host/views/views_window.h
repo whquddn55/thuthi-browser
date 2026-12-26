@@ -110,6 +110,21 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   void openNewTab();
   void focusContent();
   void focusAddress();
+  // The page the user is looking at: the active tab, or an agent's while their
+  // panel is open.
+  BrowserTab* frontTab() const;
+
+  // The panel with the agents' tabs. Their pages are always as large as they
+  // are shown there: opening it must not change what an agent works with.
+  void ensureAsideUi();
+  void openAside();
+  void closeAside(bool keep_focus = false);
+  void toggleAside();
+  void showSelectedAside();
+  void placeAside();
+  bool runAsideShortcut(const QString& name);
+  QJsonObject asideJson() const;
+  QJsonObject asideAction(const QString& op, const QJsonObject& params);
   // Puts focus back after a page lost it to a crash.
   void refocus();
   void openFind();
@@ -169,6 +184,17 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   bool has_top_part_ = false;
   CefRefPtr<ChromeUiView> sidebar_ui_;
   CefRefPtr<CefBrowserView> sidebar_ui_view_;
+
+  // |aside_layer_| lies in |content_|, under the active page or on top of it. It
+  // holds the frame drawn by agents.html, and on that the pages themselves.
+  CefRefPtr<CefPanel> aside_layer_;
+  CefRefPtr<CefPanel> aside_slot_;   // keeps the pages inside the frame
+  CefRefPtr<CefPanel> aside_pages_;
+  CefRefPtr<ChromeUiView> aside_ui_;
+  CefRefPtr<CefBrowserView> aside_ui_view_;
+  CefRect aside_frame_;              // in |content_|
+  bool aside_ready_ = false;         // its page can be shown
+  bool aside_open_ = false;
 
   CefRefPtr<ChromeUiView> overlay_ui_;
   CefRefPtr<CefBrowserView> overlay_view_;

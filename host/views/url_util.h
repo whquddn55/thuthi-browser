@@ -2,6 +2,8 @@
 
 #include <QString>
 
+inline constexpr char kNewTabUrl[] = "thb://chrome/newtab.html";
+
 // Adds a scheme to |raw| when it has none: http for local hosts (localhost,
 // IP literals, single-label host:port), https otherwise.
 QString NormalizeUrl(const QString& raw);

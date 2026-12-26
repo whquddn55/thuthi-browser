@@ -93,6 +93,8 @@ void ControlServer::handleRequest(QLocalSocket* socket,
       entry["title"] = tab->title();
       entry["favicon"] = tab->faviconSource();
       entry["active"] = tab->isActive();
+      entry["agent"] = tab->isAside();    // in the panel of the agents
+      entry["inFront"] = tab->inFront();  // what the user is looking at
       entry["loading"] = tab->loading();
       entry["discarded"] = tab->discarded();
       entry["groupId"] = tab->groupId();
@@ -148,7 +150,10 @@ void ControlServer::handleRequest(QLocalSocket* socket,
     }
     BrowserTabs* window =
         tabIds.isEmpty() ? nullptr : window_of_tab(tabIds.first().toInt());
-    if (!window) window = all->forScripts();
+    if (!window) {
+      window = json.value("agent").toBool() ? all->forAgents()
+                                            : all->forScripts();
+    }
     if (window) {
       const int id =
           window->createGroup(json.value("title").toString(),
@@ -213,7 +218,7 @@ void ControlServer::handleRequest(QLocalSocket* socket,
   } else if (method == "POST" && path == "/tabs/activate") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     const int id = json.value("id").toInt(-1);
-    if (BrowserTabs* window = window_of_tab(id)) window->setActiveById(id);
+    if (BrowserTabs* window = window_of_tab(id)) window->present(id);
   } else if (method == "POST" && path == "/tabs/move") {
     const QJsonObject json = QJsonDocument::fromJson(body).object();
     const int id = json.value("id").toInt(-1);

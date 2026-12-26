@@ -41,12 +41,14 @@
 
 namespace {
 
-constexpr const char* kNewTabUrl = "thb://chrome/newtab.html";
 
 constexpr int kTabStripHeight = 40;
 constexpr int kToolbarHeight = 46;
 constexpr int kResizeBorder = 4;
 constexpr int kOverlayMargin = 12;  // transparent room for the panel shadow
+constexpr int kAsideHeader = kTabStripHeight + kToolbarHeight;
+constexpr int kAsidePadding = 8;    // around the page, inside the frame
+constexpr int kAsidePage = 1024;    // the width sites want to look like on a PC
 
 struct Shortcut {
   const char* name;
@@ -113,6 +115,7 @@ constexpr Shortcut kShortcuts[] = {
     {"fullscreen", 0x7A, false, false, false, true},     // F11
     {"menu", 'F', false, false, true, false},            // Alt+F
     {"clearData", 0x2E, true, true, false, false},       // Ctrl+Shift+Delete
+    {"agents", 'A', true, true, false, false},
     {"fillLogin", 'L', true, true, false, false},
 };
 
@@ -196,6 +199,29 @@ QJsonObject errorReply(const QString& message) {
   o["error"] = message;
   return o;
 }
+
+QString shownTitle(const BrowserTab* tab) {
+  if (!tab->title().isEmpty()) return tab->title();
+  return tab->url().isEmpty() || tab->url() == kNewTabUrl
+             ? QStringLiteral("새 탭")
+             : tab->url();
+}
+
+// Tells when a panel got another size, once it is done with it.
+class LayoutWatcher : public CefPanelDelegate {
+ public:
+  explicit LayoutWatcher(std::function<void()> changed)
+      : changed_(std::move(changed)) {}
+  void OnLayoutChanged(CefRefPtr<CefView> view,
+                       const CefRect& new_bounds) override {
+    QMetaObject::invokeMethod(QCoreApplication::instance(), changed_,
+                              Qt::QueuedConnection);
+  }
+
+ private:
+  const std::function<void()> changed_;
+  IMPLEMENT_REFCOUNTING(LayoutWatcher);
+};
 
 // What takes longer than a request of a page may. The page gets a number and
 // asks for the outcome with it.
@@ -329,7 +355,7 @@ QJsonObject ViewsWindow::answer(int browser_id, const QString& path,
 }
 
 bool ViewsWindow::ownsBrowser(int browser_id) const {
-  for (const auto& ui : {top_ui_, sidebar_ui_, overlay_ui_}) {
+  for (const auto& ui : {top_ui_, sidebar_ui_, aside_ui_, overlay_ui_}) {
     if (ui && ui->browserId() == browser_id) return true;
   }
   return tabOfBrowser(browser_id) != nullptr;
@@ -407,6 +433,18 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   connect(tabs, &BrowserTabs::activeChanged, this,
           &ViewsWindow::scheduleUpdateContent);
   connect(tabs, &BrowserTabs::activeMetaChanged, this, &ViewsWindow::notifyUi);
+  connect(tabs, &BrowserTabs::asideChanged, this, [this]() {
+    showSelectedAside();
+    // The page that had the focus may be gone.
+    if (aside_open_) aside_ui_view_->RequestFocus();
+    syncPrompt();
+    notifyUi();
+  });
+  connect(tabs, &BrowserTabs::asideRequested, this, &ViewsWindow::openAside);
+  // Later: this comes from within the page's key event.
+  connect(
+      tabs, &BrowserTabs::asideEscaped, this, [this]() { closeAside(); },
+      Qt::QueuedConnection);
   connect(tabs, &BrowserTabs::groupsChanged, this, [this, data]() {
     notifyUi();
     data->save();
@@ -417,18 +455,26 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
           [this](int) { updateContent(); });
   connect(tabs, &BrowserTabs::tabBrowserReady, this, [this](int id) {
     scheduleUpdateContent();
-    if (focus_content_ && id == tabs_->activeTabId()) {
+    if (focus_content_ && !aside_open_ && id == tabs_->activeTabId()) {
       focusContent();
     }
   });
   connect(tabs, &BrowserTabs::tabMetaChanged, this, [this, data](int id) {
     BrowserTab* tab = tabs_->tabById(id);
-    if (!tab || tab->loading() || tab->isAgent() || tab->discarded()) return;
+    if (!tab || tab->loading() || tab->isAside() || tab->discarded()) return;
     if (!tabs_->isPrivate() && !isInternalUiUrl(tab->url())) {
       data->recordVisit(tab->url(), tab->title(), tab->noteVisit());
     }
   });
-  connect(tabs, &BrowserTabs::tabFocused, this, [this](int) {
+  connect(tabs, &BrowserTabs::tabFocused, this, [this](int id) {
+    const BrowserTab* focused = tabs_->tabById(id);
+    if (focused && focused->isAside()) {
+      if (!aside_open_) return;
+      aside_ui_->ExecuteJavaScript("window.thbBlur&&thbBlur()");
+      if (overlay_type_ != "prompt") closeOverlay();
+      return;
+    }
+    if (aside_open_) return;  // passing by on its way to the panel
     // Focus may only be passing through on its way to the address bar, which
     // has to keep its caret then.
     if (!focus_content_ && chrome_asked_.isValid() &&
@@ -458,7 +504,7 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
     });
   });
   connect(tabs, &BrowserTabs::tabFocusLost, this, [this, tabs](int id) {
-    if (id == tabs->activeTabId()) refocus();
+    if (id == tabs->activeTabId() && !aside_open_) refocus();
   });
   connect(tabs, &BrowserTabs::promptsChanged, this,
           [this](int) { syncPrompt(); });
@@ -661,6 +707,18 @@ bool ViewsWindow::GetLinuxWindowProperties(
 
 bool ViewsWindow::CanClose(CefRefPtr<CefWindow> window) {
   if (shutting_down_) return true;
+  // Agents at work here go on in another window.
+  for (ViewsWindow* other : std::as_const(g_windows)) {
+    if (g_quitting || other == this || other->shutting_down_ ||
+        !other->window_ || other->tabs_->isPrivate() || tabs_->isPrivate()) {
+      continue;
+    }
+    closeAside();
+    while (BrowserTab* tab = tabs_->asideTab()) {
+      other->tabs_->takeOver(tabs_, tab->id(), -1, false);
+    }
+    break;
+  }
   // Save while the tabs still exist; closing browsers must not empty the list.
   const QJsonObject session = sessionJson();
   shutting_down_ = true;
@@ -741,7 +799,7 @@ bool ViewsWindow::OnAccelerator(CefRefPtr<CefWindow> window, int command_id) {
   if (command_id == kOverlayKeyBase) {  // Escape
     if (!overlay_type_.isEmpty() && overlay_type_ != "fullscreen") {
       if (overlay_type_ == "prompt") {
-        if (BrowserTab* tab = tabs_->activeTab()) {
+        if (BrowserTab* tab = frontTab()) {
           if (!tab->prompts().isEmpty()) {
             tab->dismissPrompt(tab->prompts().first().id);
           }
@@ -779,6 +837,14 @@ void ViewsWindow::runShortcut(const QString& name) {
   BrowserTab* active = tabs->activeTab();
   const QString open_panel = overlay_passive_ ? QString() : overlay_type_;
   if (!open_panel.isEmpty() && open_panel != "prompt") closeOverlay();
+  if (name == "agents") {
+    toggleAside();
+    return;
+  }
+  if (aside_open_) {
+    if (runAsideShortcut(name)) return;
+    closeAside();
+  }
   const auto toggle_panel = [&](const char* type) {
     if (open_panel != QLatin1String(type)) showOverlay(type, QJsonObject());
   };
@@ -857,6 +923,7 @@ void ViewsWindow::runShortcut(const QString& name) {
 }
 
 void ViewsWindow::openNewTab() {
+  closeAside();
   // The address bar is where the user types next, so it takes focus before the
   // tabs change. Otherwise hiding the old page hands focus to the new one, which
   // then swallows the first characters.
@@ -869,6 +936,11 @@ void ViewsWindow::openNewTab() {
 }
 
 void ViewsWindow::focusContent() {
+  if (aside_open_) {
+    BrowserTab* tab = tabs_->asideTab();
+    if (tab && tab->browserView()) tab->browserView()->RequestFocus();
+    return;
+  }
   focus_content_ = true;
   if (peek_chrome_) {
     peek_chrome_ = false;
@@ -892,6 +964,7 @@ void ViewsWindow::refocus() {
 }
 
 void ViewsWindow::focusAddress() {
+  closeAside();
   focus_content_ = false;
   if ((fullscreen_ || page_fullscreen_) && !peek_chrome_) {
     peek_chrome_ = true;
@@ -912,6 +985,7 @@ void ViewsWindow::focusAddress() {
 void ViewsWindow::openFind() {
   BrowserTab* tab = tabs_->activeTab();
   if (!tab || !tab->browser() || !top_ui_view_) return;
+  closeAside();
   find_open_ = true;
   focus_content_ = false;
   if ((fullscreen_ || page_fullscreen_) && !peek_chrome_) {
@@ -1037,6 +1111,7 @@ void ViewsWindow::notifyUi() {
         };
         push(top_ui_, false);
         push(sidebar_ui_, false);
+        push(aside_ui_, false);
         if (!overlay_type_.isEmpty() && !isSuggest(overlay_type_)) {
           push(overlay_ui_, true);
         }
@@ -1079,8 +1154,18 @@ void ViewsWindow::buildUi() {
   right_settings.inside_border_vertical_spacing = 0;
   right_layout_ = right_column_->SetToBoxLayout(right_settings);
 
-  content_ = CefPanel::CreatePanel(nullptr);
+  content_ = CefPanel::CreatePanel(new LayoutWatcher([self = QPointer(this)]() {
+    if (self && !self->shutting_down_) self->placeAside();
+  }));
   content_->SetToFillLayout();
+  aside_layer_ = CefPanel::CreatePanel(nullptr);
+  aside_layer_->SetToFillLayout();
+  aside_slot_ = CefPanel::CreatePanel(nullptr);
+  aside_pages_ = CefPanel::CreatePanel(nullptr);
+  aside_pages_->SetToFillLayout();
+  aside_slot_->AddChildView(aside_pages_);
+  aside_layer_->AddChildView(aside_slot_);
+  content_->AddChildView(aside_layer_);
   right_column_->AddChildView(content_);
   right_layout_->SetFlexForView(content_, 1);
 
@@ -1127,6 +1212,7 @@ void ViewsWindow::closeChromeView(CefRefPtr<ChromeUiView>& ui,
 void ViewsWindow::applyLayout() {
   if (!window_ || !right_column_) return;
   closeOverlay();
+  closeAside();
   tabs_on_left_ = AllTabs::instance()->tabsPosition() == "left";
   const ChromePart desired =
       tabs_on_left_ ? ChromePart::kToolbar : ChromePart::kTop;
@@ -1199,7 +1285,7 @@ void ViewsWindow::hideInactiveTabs() {
     // Agent tabs stay visible underneath the active one: a hidden view drops
     // mouse input and stops producing frames.
     if (tab->browserView() && !tab->isActive()) {
-      tab->browserView()->SetVisible(tab->isAgent());
+      tab->browserView()->SetVisible(tab->isAside());
     }
   }
 }
@@ -1214,6 +1300,7 @@ void ViewsWindow::updateContent() {
       active ? CefRefPtr<CefView>(active->browserView()) : nullptr;
   const bool switched =
       active_view && !(shown_view_ && shown_view_->IsSame(active_view));
+  if (switched) closeAside();
 
   // Keep every live tab's browser view attached and toggle visibility so a
   // closing/tab-switching background view keeps its CEF lifecycle intact.
@@ -1230,9 +1317,15 @@ void ViewsWindow::updateContent() {
       }
     }
     if (!present) {
-      // Underneath the others: reordering the active view would blur it.
-      content_->AddChildViewAt(view, 0);
+      if (tab->isAside()) {
+        ensureAsideUi();
+        aside_pages_->AddChildViewAt(view, 0);
+      } else {
+        // Underneath the others: reordering the active view would blur it.
+        content_->AddChildViewAt(view, 0);
+      }
       content_views_.append(view);
+      if (tab == tabs->asideTab()) showSelectedAside();
     }
     if (tab->isActive()) view->SetVisible(true);
   }
@@ -1271,7 +1364,9 @@ void ViewsWindow::updateContent() {
       }
     }
     if (!stillLive) {
-      content_->RemoveChildView(existing);
+      if (CefRefPtr<CefView> parent = existing->GetParentView()) {
+        parent->AsPanel()->RemoveChildView(existing);
+      }
       content_views_.removeAt(i);
     }
   }
@@ -1281,6 +1376,236 @@ void ViewsWindow::updateContent() {
     syncPrompt();
   }
   if (overlay_type_.isEmpty()) ensureOverlay();
+}
+
+// ------------------------------------------------------ the agents' panel
+
+BrowserTab* ViewsWindow::frontTab() const {
+  return aside_open_ ? tabs_->asideTab() : tabs_->activeTab();
+}
+
+void ViewsWindow::ensureAsideUi() {
+  if (aside_ui_ || !aside_layer_ || shutting_down_) return;
+  aside_ui_ =
+      new ChromeUiView(ChromePart::kTop, false, "thb://chrome/agents.html");
+  aside_ui_->setGotFocus([this]() {
+    if (aside_open_ && !overlay_type_.isEmpty() && overlay_type_ != "prompt") {
+      closeOverlay();
+    }
+  });
+  aside_ui_view_ = aside_ui_->Create();
+  aside_layer_->AddChildViewAt(aside_ui_view_, 0);
+}
+
+void ViewsWindow::placeAside() {
+  if (!content_ || !aside_slot_) return;
+  const CefSize area = content_->GetSize();
+  if (area.width < 1 || area.height < 1) return;
+  // Under the toolbar like other panels. What it leaves free at the side shows
+  // that the user's own page is still there.
+  const int edge = 8;
+  const int sides = 2 * (1 + kAsidePadding);
+  const int left = std::clamp(area.width - kAsidePage - sides - edge, edge,
+                              std::max(edge, area.width * 12 / 100));
+  const CefRect frame(left, 2, std::max(200, area.width - left - edge),
+                      std::max(200, area.height - 2 - 12));
+  if (frame == aside_frame_) return;
+  aside_frame_ = frame;
+  const int inset = 1 + kAsidePadding;
+  CefBoxLayoutSettings settings{};
+  settings.horizontal = 0;
+  settings.inside_border_insets.top = frame.y + 1 + kAsideHeader;
+  settings.inside_border_insets.left = frame.x + inset;
+  settings.inside_border_insets.bottom =
+      std::max(0, area.height - frame.y - frame.height) + inset;
+  settings.inside_border_insets.right = edge + inset;
+  aside_slot_->SetToBoxLayout(settings)->SetFlexForView(aside_pages_, 1);
+  content_->InvalidateLayout();
+  notifyUi();
+}
+
+void ViewsWindow::showSelectedAside() {
+  BrowserTab* selected = tabs_->asideTab();
+  for (BrowserTab* tab : tabs_->tabList()) {
+    tab->setAsideShown(aside_open_ && tab == selected);
+  }
+  if (!selected || !selected->browserView() || !aside_pages_) return;
+  CefRefPtr<CefView> parent = selected->browserView()->GetParentView();
+  if (parent && parent->IsSame(aside_pages_)) {
+    aside_pages_->ReorderChildView(selected->browserView(), -1);
+  }
+}
+
+void ViewsWindow::openAside() {
+  if (aside_open_ || !content_ || shutting_down_ || page_fullscreen_ ||
+      tabs_->isPrivate()) {
+    return;
+  }
+  closeOverlay();
+  ensureAsideUi();
+  aside_open_ = true;
+  showSelectedAside();
+  // Until the page is there it would only be a white area.
+  if (aside_ready_) content_->ReorderChildView(aside_layer_, -1);
+  aside_ui_view_->RequestFocus();
+  if (top_ui_) top_ui_->ExecuteJavaScript("window.thbBlur&&thbBlur()");
+  syncPrompt();
+  notifyUi();
+}
+
+void ViewsWindow::closeAside(bool keep_focus) {
+  if (!aside_open_) return;
+  if (!overlay_type_.isEmpty()) closeOverlay();
+  aside_open_ = false;
+  showSelectedAside();
+  if (!content_) return;
+  aside_ui_->ExecuteJavaScript("window.thbBlur&&thbBlur()");
+  if (!keep_focus) returnFocus();
+  content_->ReorderChildView(aside_layer_, 0);
+  syncPrompt();
+  notifyUi();
+}
+
+void ViewsWindow::toggleAside() {
+  if (aside_open_) {
+    closeAside();
+    return;
+  }
+  // All agents work in one window.
+  for (ViewsWindow* other : std::as_const(g_windows)) {
+    if (tabs_->asideTab() || !other->tabs_->asideTab() || !other->window_) {
+      continue;
+    }
+    if (other->window_->IsMinimized()) other->window_->Restore();
+    other->window_->Activate();
+    other->window_->BringToTop();
+    other->toggleAside();
+    return;
+  }
+  // The one that waits for the user comes first.
+  for (const AgentSession& session : AllTabs::instance()->agentSessions()) {
+    if (session.state != "handed" || session.tab_ids.isEmpty()) continue;
+    if (!session.tab_ids.contains(tabs_->asideTab() ? tabs_->asideTab()->id()
+                                                    : 0)) {
+      tabs_->selectAside(session.tab_ids.first());
+    }
+    break;
+  }
+  openAside();
+}
+
+// Keys that mean the page in the panel while it is open. What concerns the
+// user's own tabs closes the panel, and what does not work in it does nothing.
+bool ViewsWindow::runAsideShortcut(const QString& name) {
+  BrowserTab* tab = tabs_->asideTab();
+  CefRefPtr<CefBrowser> browser = tab ? tab->browser() : nullptr;
+  if (name == "nextTab" || name == "previousTab") {
+    tabs_->selectAsideRelative(name == "nextTab" ? 1 : -1);
+  } else if (name == "focusAddress") {
+    aside_ui_view_->RequestFocus();
+    aside_ui_->ExecuteJavaScript("window.thbFocusAddress&&thbFocusAddress()");
+  } else if (name == "closeTab") {
+    if (tab) tabs_->closeTabById(tab->id());
+  } else if (name == "reload" || name == "hardReload") {
+    if (tab) tabs_->reloadTab(tab->id(), name == "hardReload");
+  } else if (name == "back") {
+    if (browser && browser->CanGoBack()) browser->GoBack();
+  } else if (name == "forward") {
+    if (browser && browser->CanGoForward()) browser->GoForward();
+  } else if (name == "mute") {
+    if (tab) tab->setMuted(!tab->muted());
+  } else if (name == "devTools") {
+    if (tab) tab->toggleDevTools();
+  } else {
+    return name.startsWith("find") || name.startsWith("zoom") ||
+           name == "print" || name == "favorite" || name == "viewSource" ||
+           name == "fillLogin";
+  }
+  return true;
+}
+
+QJsonObject ViewsWindow::asideJson() const {
+  QJsonArray list;
+  for (BrowserTab* tab : tabs_->tabList()) {
+    if (!tab->isAside()) continue;
+    QJsonObject t;
+    t["id"] = tab->id();
+    t["title"] = shownTitle(tab);
+    t["url"] = tab->url();
+    t["favicon"] = tab->faviconUrl();
+    t["loading"] = tab->loading();
+    t["audible"] = tab->audible();
+    t["muted"] = tab->muted();
+    t["agent"] = tab->isAgent();
+    list.append(t);
+  }
+  BrowserTab* tab = tabs_->asideTab();
+  QJsonObject aside;
+  aside["open"] = aside_open_;
+  aside["tabs"] = list;
+  aside["id"] = tab ? tab->id() : 0;
+  aside["canGoBack"] = tab && tab->browser() && tab->browser()->CanGoBack();
+  aside["canGoForward"] =
+      tab && tab->browser() && tab->browser()->CanGoForward();
+  aside["elsewhere"] =
+      !tab && std::any_of(g_windows.begin(), g_windows.end(),
+                          [](const ViewsWindow* window) {
+                            return window->tabs_->asideTab() != nullptr;
+                          });
+  aside["x"] = aside_frame_.x;
+  aside["y"] = aside_frame_.y;
+  aside["width"] = aside_frame_.width;
+  aside["height"] = aside_frame_.height;
+  return aside;
+}
+
+QJsonObject ViewsWindow::asideAction(const QString& op,
+                                     const QJsonObject& params) {
+  BrowserTab* tab = tabs_->asideTab();
+  QJsonObject reply;
+  reply["ok"] = true;
+  if (op == "aside") {
+    if (!params.contains("open")) {
+      toggleAside();
+    } else if (paramBool(params, "open")) {
+      openAside();
+    } else {
+      closeAside(paramBool(params, "keepFocus"));
+    }
+  } else if (op == "asideReady") {
+    aside_ready_ = true;
+    if (aside_ui_) aside_ui_->MakeTransparent();
+    if (aside_open_) content_->ReorderChildView(aside_layer_, -1);
+    notifyUi();
+  } else if (op == "asideSelect") {
+    tabs_->selectAside(paramInt(params, "id"));
+  } else if (!tab) {
+    return errorReply("no such tab");
+  } else if (op == "asideNavigate") {
+    const QString raw = paramString(params, "url").trimmed();
+    if (raw.isEmpty()) return errorReply("empty url");
+    tab->loadUrl(ResolveAddressInput(
+        raw, UserData::instance()->settings().search_engine));
+    focusContent();
+  } else if (op == "asideGo") {
+    const QString where = paramString(params, "where");
+    if (where == "stop") {
+      if (tab->browser()) tab->browser()->StopLoad();
+    } else {
+      runAsideShortcut(where);
+    }
+  } else if (op == "asideBring") {
+    // A page an agent works with stays with it; the user gets another one.
+    if (tab->isAgent()) {
+      focus_content_ = true;
+      tabs_->createTab(tab->url());
+    } else {
+      tabs_->bringBack(tab->id());
+    }
+  } else {
+    return errorReply("unknown op");
+  }
+  return reply;
 }
 
 void ViewsWindow::editFavorite() {
@@ -1592,6 +1917,10 @@ void ViewsWindow::ensureOverlay() {
 }
 
 void ViewsWindow::returnFocus() {
+  if (aside_open_) {
+    aside_ui_view_->RequestFocus();
+    return;
+  }
   // The view that should have it may still count as focused, in which case
   // asking for it does nothing. So focus takes the way over the other one.
   BrowserTab* tab = tabs_->activeTab();
@@ -1632,7 +1961,7 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
   overlay_type_ = type;
   overlay_params_ = params;
   overlay_passive_ = passive;
-  BrowserTab* tab = tabs_->activeTab();
+  BrowserTab* tab = frontTab();
   overlay_keeps_focus_ =
       passive || isSuggest(type) || (type == "prompt" && tab && !tab->prompts().isEmpty() &&
                   tab->prompts().first().kind == "permission");
@@ -1655,6 +1984,10 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
     overlay_y_ = frame + paramInt(params, "y", overlay_y_ - frame);
   } else if (type == "prompt") {
     overlay_x_ = frame + 8 + (tabs_on_left_ ? 224 : 0);
+    if (aside_open_) {
+      overlay_x_ += aside_frame_.x;
+      overlay_y_ += aside_frame_.y + kAsideHeader;
+    }
   } else if (type == "fullscreen") {
     overlay_x_ = (win.width - overlay_w_) / 2;
     overlay_y_ = 24;
@@ -1765,7 +2098,7 @@ void ViewsWindow::setOverlayKeys(bool navigation, bool escape) {
 }
 
 void ViewsWindow::syncPrompt() {
-  BrowserTab* tab = tabs_->activeTab();
+  BrowserTab* tab = frontTab();
   const bool pending = tab && !tab->prompts().isEmpty();
   if (pending) {
     if (overlay_type_ == "prompt") closeOverlay();
@@ -1816,21 +2149,16 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
 
   QJsonArray tab_array;
   for (BrowserTab* tab : tabs->tabList()) {
+    if (tab->isAside()) break;
     QJsonObject t;
-    QString title = tab->title();
-    if (title.isEmpty()) {
-      title = tab->url() == kNewTabUrl ? "새 탭" : tab->url();
-      if (title.isEmpty()) title = "새 탭";
-    }
     t["id"] = tab->id();
-    t["title"] = title;
+    t["title"] = shownTitle(tab);
     t["url"] = tab->url();
     t["favicon"] = tab->faviconUrl();
     t["active"] = tab->isActive();
     t["loading"] = tab->loading();
     t["discarded"] = tab->discarded();
     t["groupId"] = tab->groupId();
-    t["agent"] = tab->isAgent();
     t["pinned"] = tab->pinned();
     t["audible"] = tab->audible();
     t["muted"] = tab->muted();
@@ -1838,6 +2166,7 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
   }
   QJsonArray group_array;
   for (const TabGroup& group : tabs->groupList()) {
+    if (tabs->isAsideGroup(group.id)) continue;
     QJsonObject g;
     g["id"] = group.id;
     g["title"] = group.title;
@@ -1899,6 +2228,7 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
   state["tabs"] = tab_array;
   state["groups"] = group_array;
   state["agents"] = agent_array;
+  state["aside"] = asideJson();
   state["activeId"] = tabs->activeTabId();
   state["addressFocus"] = !focus_content_;
   state["layout"] = AllTabs::instance()->tabsPosition();
@@ -1921,8 +2251,8 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
   state["zoomPercent"] = zoom_percent;
   state["overlay"] = overlay_passive_ ? QString() : overlay_type_;
   state["overlayFolder"] = paramString(overlay_params_, "folder");
-  if (active && !active->prompts().isEmpty()) {
-    const TabPrompt& prompt = active->prompts().first();
+  if (BrowserTab* front = frontTab(); front && !front->prompts().isEmpty()) {
+    const TabPrompt& prompt = front->prompts().first();
     QJsonObject p;
     p["id"] = prompt.id;
     p["kind"] = prompt.kind;
@@ -1946,6 +2276,7 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
   BrowserTabs* tabs = tabs_;
   QJsonObject reply;
   reply["ok"] = true;
+  if (op.startsWith("aside")) return asideAction(op, params);
 
   // Anything else that is done ends what the address bar offers.
   if (isSuggest(overlay_type_) && !op.startsWith("suggest") &&
@@ -2158,15 +2489,14 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
         (!panel.isEmpty() && panel != overlay_type_)) {
       return reply;
     }
-    if (overlay_type_ == "prompt" && tabs->activeTab() &&
-        !tabs->activeTab()->prompts().isEmpty()) {
-      tabs->activeTab()->dismissPrompt(
-          tabs->activeTab()->prompts().first().id);
+    if (overlay_type_ == "prompt" && frontTab() &&
+        !frontTab()->prompts().isEmpty()) {
+      frontTab()->dismissPrompt(frontTab()->prompts().first().id);
     }
     closeOverlay();
     if (!paramBool(params, "keepFocus")) focusContent();
   } else if (op == "answerPrompt") {
-    if (BrowserTab* tab = tabs->activeTab()) {
+    if (BrowserTab* tab = frontTab()) {
       tab->answerPrompt(paramInt(params, "id"), paramBool(params, "ok"),
                         paramString(params, "user"),
                         paramString(params, "password"));
@@ -2469,6 +2799,12 @@ void ViewsWindow::OnWindowDestroyed(CefRefPtr<CefWindow> window) {
   top_ui_view_ = nullptr;
   sidebar_ui_ = nullptr;
   sidebar_ui_view_ = nullptr;
+  aside_ui_ = nullptr;
+  aside_ui_view_ = nullptr;
+  aside_pages_ = nullptr;
+  aside_slot_ = nullptr;
+  aside_layer_ = nullptr;
+  aside_open_ = false;
   has_top_part_ = false;
   window_ = nullptr;
   shown_view_ = nullptr;

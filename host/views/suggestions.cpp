@@ -128,7 +128,7 @@ QJsonObject SuggestAddresses(const QString& text, const BrowserTabs* window) {
   for (const BrowserTabs* other : AllTabs::instance()->windows()) {
     if (other->isPrivate() != window->isPrivate()) continue;
     for (const BrowserTab* tab : other->tabList()) {
-      if (tab->isAgent() || tab == window->activeTab() ||
+      if (tab->isAside() || tab == window->activeTab() ||
           tab->url().startsWith("thb://") || tab->url() == "about:blank") {
         continue;
       }

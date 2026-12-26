@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>에이전트 탭</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* The panel with the agents' tabs: a small browser in the browser. The page
+     itself is a view the browser puts over .page, see placeAside(). */
+  html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+  body { font-size: var(--f2); line-height: 1.4; user-select: none; -webkit-user-select: none; }
+  button { white-space: nowrap; }
+  svg { display: block; flex: none; }
+  .frame {
+    position: absolute;
+    display: flex; flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--line-strong); border-radius: var(--r4);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .frame { animation: open var(--fast); }
+  @keyframes open { from { opacity: 0; } }
+
+  .icon-btn {
+    width: var(--h3); height: var(--h3); flex: none;
+    border-radius: var(--r2);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .icon-btn.small { width: var(--h2); height: var(--h2); }
+  .icon-btn:hover { background: var(--hover); }
+  .icon-btn:active { background: var(--pressed); }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .icon-btn.small svg { width: 12px; height: 12px; }
+  .icon-btn:disabled { opacity: .35; }
+  .icon-btn:disabled:hover { background: none; }
+  .btn {
+    height: var(--h2); padding: 0 var(--s3); border-radius: var(--r2); flex: none;
+    background: var(--raised); border: 1px solid var(--line-strong);
+  }
+  .btn:hover { background: var(--surface); border-color: var(--muted); }
+  .btn:active { background: var(--line); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover, .btn.primary:active { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+  /* ---------- tabs, by agent ---------- */
+  .strip {
+    height: 40px; flex: none;
+    display: flex; align-items: center; gap: var(--s1);
+    padding: 0 var(--s2);
+    background: var(--strip);
+  }
+  .tabs {
+    align-self: flex-end; height: var(--h4);
+    flex: 1 1 auto; min-width: 0;
+    display: flex; align-items: stretch;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  }
+  .tab {
+    min-width: 72px; max-width: 220px; width: 208px; flex: 0 1 auto;
+    display: flex; align-items: center; gap: var(--s2);
+    padding: 0 6px 0 10px;
+    border-radius: var(--r3) var(--r3) 0 0;
+    white-space: nowrap;
+  }
+  .tab:hover { background: var(--hover); }
+  .tab.active { background: var(--surface); }
+  .tab.of-agent { box-shadow: inset 0 -2px 0 0 var(--gc); }
+  .tab.of-agent.active { box-shadow: inset 0 2px 0 0 var(--gc); }
+  .favicon { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .favicon img, .favicon svg { width: 16px; height: 16px; object-fit: contain; display: block; }
+  .tab-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .tab-close, .tab-sound {
+    width: var(--h1); height: var(--h1); flex: none;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: var(--r1);
+  }
+  .tab-close { opacity: 0; }
+  .tab:hover .tab-close, .tab.active .tab-close { opacity: 1; }
+  .tab-close:hover, .tab-sound:hover { background: var(--pressed); }
+  .tab-close svg { width: 10px; height: 10px; }
+  .tab-sound { margin-right: -6px; color: var(--muted); }
+  .tab-sound svg { width: 14px; height: 14px; }
+  .chip {
+    height: 24px; align-self: center; flex: none; max-width: 150px;
+    margin: 0 var(--s1); padding: 0 var(--s2);
+    border-radius: var(--r2);
+    background: var(--gc); color: var(--on-group);
+    font-size: var(--f2); font-weight: 500;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .chip:hover { filter: brightness(.95); }
+  .chip:active { filter: brightness(.9); }
+  .chip.asks { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- toolbar ---------- */
+  .toolbar { height: 46px; flex: none; display: flex; align-items: center; gap: var(--s1); padding: 0 var(--s2); }
+  .address-wrap {
+    flex: 1 1 auto; min-width: 100px; height: var(--h4);
+    margin: 0 var(--s1); padding: 0 var(--s3);
+    background: var(--raised);
+    border: 1px solid var(--line-strong); border-radius: var(--pill);
+    transition: border-color var(--fast), box-shadow var(--fast);
+  }
+  .address-wrap:hover { border-color: var(--muted); }
+  .address-wrap:focus-within { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #address {
+    width: 100%; height: 100%; padding: 0; border: 0; outline: 0; background: transparent;
+    font-size: var(--f3);
+    user-select: text; -webkit-user-select: text;
+  }
+  input::placeholder { color: var(--muted); }
+  input::selection { background: var(--accent); color: var(--on-accent); }
+  .agent { display: flex; align-items: center; gap: var(--s2); flex: 0 1 auto; min-width: 0; padding: 0 var(--s1); }
+  .agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gc); flex: none; }
+  .agent.working .agent-dot { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .agent-text { flex: 0 1 auto; min-width: 0; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-text b { font-weight: 600; }
+
+  /* ---------- the page ---------- */
+  .page { flex: 1 1 auto; margin: 0 var(--s2) var(--s2); background: var(--raised); box-shadow: 0 0 0 1px var(--line); }
+  .frame.empty :is(.toolbar, .page, .strip) { display: none; }
+  .frame:not(.empty) .nothing { display: none; }
+  .nothing { padding: var(--s4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
+  .nothing b { font-size: var(--f4); font-weight: 600; }
+  .nothing p { margin: 0; color: var(--muted); word-break: keep-all; }
+  .nothing .btn { margin-top: var(--s1); }
+  @media (max-width: 760px) { .agent-text { display: none; } }
+</style>
+</head>
+<body>
+<div class="frame empty" id="frame" hidden>
+  <div class="strip">
+    <div class="tabs" id="tabs"></div>
+    <button class="icon-btn small" id="close" title="닫기 (Ctrl+Shift+A)"></button>
+  </div>
+  <div class="toolbar">
+    <button class="icon-btn" id="back" title="뒤로 (Alt+←)"></button>
+    <button class="icon-btn" id="forward" title="앞으로 (Alt+→)"></button>
+    <button class="icon-btn" id="reload"></button>
+    <div class="address-wrap"><input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="에이전트 탭의 주소" placeholder="검색하거나 웹 주소를 입력하세요"></div>
+    <div class="agent" id="agent" hidden>
+      <span class="agent-dot"></span><span class="agent-text" id="agentText"></span>
+      <button class="btn" id="control"></button>
+    </div>
+    <button class="icon-btn" id="bring"></button>
+  </div>
+  <div class="page"></div>
+  <div class="nothing">
+    <b>에이전트가 연 탭이 없습니다</b>
+    <p id="how"></p>
+    <button class="btn" id="settings">에이전트 설정</button>
+  </div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const line = (box, width, path, extra = '') =>
+    `<svg viewBox="0 0 ${box} ${box}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${extra}>${path}</svg>`;
+  const ICONS = {
+    close: line(12, 1.25, '<path d="M2 2l8 8M10 2l-8 8"/>'),
+    back: line(20, 1.5, '<path d="M12.5 4.5L7 10l5.5 5.5"/><path d="M7.3 10h8.4"/>'),
+    forward: line(20, 1.5, '<path d="M7.5 4.5L13 10l-5.5 5.5"/><path d="M12.7 10H4.3"/>'),
+    reload: line(20, 1.5, '<path d="M15.5 8.2A5.8 5.8 0 1 0 15.8 11"/><path d="M15.5 4.6v3.7h-3.7"/>'),
+    stop: line(20, 1.5, '<path d="M5.2 5.2l9.6 9.6M14.8 5.2l-9.6 9.6"/>'),
+    bring: line(20, 1.4, '<path d="M9 4.5H6a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h7.5a2 2 0 0 0 2-2v-3"/><path d="M12 4h4v4M16 4l-6 6"/>'),
+    globe: line(18, 1.25, '<circle cx="9" cy="9" r="6.4"/><path d="M2.8 9h12.4M9 2.6c2 1.8 2.9 4 2.9 6.4S11 13.6 9 15.4C7 13.6 6.1 11.4 6.1 9S7 4.4 9 2.6z"/>'),
+    sound: line(16, 1.3, '<path d="M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z" fill="currentColor"/><path d="M10.3 6a2.8 2.8 0 0 1 0 4M12.2 4.2a5.4 5.4 0 0 1 0 7.6"/>'),
+    muted: line(16, 1.3, '<path d="M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z" fill="currentColor"/><path d="M10.6 6.2l3.6 3.6M14.2 6.2l-3.6 3.6"/>'),
+  };
+  const COLORS = {
+    blue: '#8ab4f8', red: '#f28b82', yellow: '#fdd663', green: '#81c995',
+    pink: '#ff8bcb', purple: '#c58af9', cyan: '#78d9ec', orange: '#fcad70', grey: '#9aa0a6',
+  };
+  const colorOf = (c) => /^#[0-9a-f]{6}$/i.test(c || '') ? c : COLORS[c] || COLORS.grey;
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function act(op, extra) {
+    try {
+      const res = await fetch('/api/action?' + new URLSearchParams({ op, ...(extra || {}) }), { cache: 'no-store' });
+      const reply = await res.json();
+      if (reply.ok === false) console.warn('action failed', op, reply.error);
+      return reply;
+    } catch (e) { return null; }
+  }
+
+  let state = null;
+  let shown = 0;       // the tab whose address is in the field
+  let dirty = false;   // the user has typed into it
+  const badIcons = new Set();
+
+  function addressOf(tab) {
+    if (!tab || tab.url === 'about:blank' || tab.url.startsWith('thb://chrome/newtab')) return '';
+    if (tab.url.startsWith('thb://chrome/error.html')) return new URLSearchParams(tab.url.split('?')[1] || '').get('url') || '';
+    return tab.url;
+  }
+  const agentOf = (id) => (state.agents || []).find((a) => a.tabIds.includes(id));
+
+  // Only what changed is replaced: a click needs the element it began on.
+  function patch(el, html) {
+    if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+  }
+  function tabsHtml(aside) {
+    let before = null;
+    return aside.tabs.map((t) => {
+      const agent = agentOf(t.id);
+      const chip = agent && agent !== before
+        ? `<button class="chip${agent.state === 'handed' ? ' asks' : ''}" data-select="${t.id}" style="--gc:${colorOf(agent.color)}" title="${esc(agent.name)} · ${esc(agent.status)}">${esc(agent.name)}</button>` : '';
+      before = agent;
+      const icon = t.loading ? '<span class="spinner"></span>'
+        : t.favicon && !badIcons.has(t.favicon) ? `<img src="${esc(t.favicon)}" alt="">` : ICONS.globe;
+      const sound = t.muted ? ['muted', '음소거 해제 (Ctrl+M)', 0] : t.audible ? ['sound', '탭 음소거 (Ctrl+M)', 1] : null;
+      return chip + `<div class="tab${t.id === aside.id ? ' active' : ''}${agent ? ' of-agent' : ''}" data-tab="${t.id}"${agent ? ` style="--gc:${colorOf(agent.color)}"` : ''} title="${esc(t.title)}&#10;${esc(addressOf(t))}">` +
+        `<span class="favicon">${icon}</span><span class="tab-title">${esc(t.title)}</span>` +
+        (sound ? `<button class="tab-sound" data-mute="${sound[2]}" title="${sound[1]}">${ICONS[sound[0]]}</button>` : '') +
+        `<button class="tab-close" data-close="${t.id}" title="탭 닫기">${ICONS.close}</button></div>`;
+    }).join('');
+  }
+
+  function render(s) {
+    if (!s || !s.aside) return;
+    state = s;
+    const aside = s.aside;
+    const frame = $('frame');
+    frame.hidden = !aside.open;  // nothing moves in here while nobody sees it
+    if (!aside.open) return;
+    const tab = aside.tabs.find((t) => t.id === aside.id);
+    frame.classList.toggle('empty', !tab);
+    frame.style.top = `${aside.y}px`;
+    if (!tab) {
+      Object.assign(frame.style, { left: 'auto', right: '8px', width: 'min(360px, calc(100vw - 16px))', height: 'auto' });
+      const on = s.settings.parallelBrowser;
+      $('how').textContent = on ? '에이전트가 parallel-browser로 여는 탭은 여기에 모입니다. 내 탭과 섞이지 않습니다.'
+        : 'parallel-browser를 켜면 에이전트가 브라우저를 쓸 수 있고, 연 탭은 여기에 모입니다.';
+      return;
+    }
+    Object.assign(frame.style, { left: `${aside.x}px`, right: 'auto', width: `${aside.width}px`, height: `${aside.height}px` });
+    patch($('tabs'), tabsHtml(aside));
+
+    $('back').disabled = !aside.canGoBack;
+    $('forward').disabled = !aside.canGoForward;
+    patch($('reload'), tab.loading ? ICONS.stop : ICONS.reload);
+    $('reload').title = tab.loading ? '중지' : '새로 고침 (Ctrl+R)';
+    const input = $('address');
+    if (shown !== tab.id) dirty = false;
+    shown = tab.id;
+    if (!dirty && input.value !== addressOf(tab)) input.value = addressOf(tab);
+
+    const agent = agentOf(tab.id);
+    $('agent').hidden = !agent;
+    if (agent) {
+      const working = agent.state === 'working';
+      const what = agent.state === 'taken' ? '내가 제어 중' : agent.status;
+      $('agent').classList.toggle('working', working);
+      $('agent').style.setProperty('--gc', colorOf(agent.color));
+      patch($('agentText'), `<b>${esc(agent.name)}</b> · ${esc(what)}`);
+      $('agentText').title = `${agent.name} · ${what}`;
+      const control = $('control');
+      control.dataset.agent = agent.id;
+      control.dataset.user = working ? '1' : '0';
+      control.classList.toggle('primary', !working);
+      control.textContent = working ? '내가 하기' : '돌려주기';
+      control.title = working ? '에이전트를 멈추고 이 탭을 직접 조작합니다' : '에이전트가 이 탭에서 작업을 이어 가게 합니다';
+    }
+    $('bring').title = tab.agent ? '이 주소를 내 탭에서 열기' : '내 탭으로 옮기기';
+  }
+
+  for (const name of ['close', 'back', 'forward', 'bring']) $(name).innerHTML = ICONS[name];
+
+  document.addEventListener('mousedown', (ev) => {
+    // Beside the panel lies the user's own page: back to it.
+    if (!ev.target.closest('.frame')) { act('aside', { open: '0' }); return; }
+    if (!ev.target.closest('input')) ev.preventDefault();
+    const tab = ev.button === 0 && !ev.target.closest('.tab-close, .tab-sound') && ev.target.closest('[data-tab]');
+    if (tab) act('asideSelect', { id: tab.dataset.tab });
+  });
+  document.addEventListener('click', (ev) => {
+    const hit = (selector) => ev.target.closest(selector);
+    let el;
+    if ((el = hit('[data-close]'))) act('close', { id: el.dataset.close });
+    else if ((el = hit('[data-mute]'))) act('muteTab', { id: el.closest('[data-tab]').dataset.tab, muted: el.dataset.mute });
+    else if ((el = hit('[data-select]'))) act('asideSelect', { id: el.dataset.select });
+    else if (hit('#close')) act('aside', { open: '0' });
+    else if (hit('#back')) act('asideGo', { where: 'back' });
+    else if (hit('#forward')) act('asideGo', { where: 'forward' });
+    else if (hit('#reload')) act('asideGo', { where: state.aside.tabs.find((t) => t.id === state.aside.id)?.loading ? 'stop' : ev.shiftKey ? 'hardReload' : 'reload' });
+    else if (hit('#bring')) act('asideBring');
+    else if (hit('#settings')) act('openSettings', { section: 'agent' });
+    // The second click of a double click would give it right back.
+    else if ((el = hit('#control')) && ev.detail < 2) act('agentControl', { id: el.dataset.agent, user: el.dataset.user });
+  });
+  document.addEventListener('auxclick', (ev) => {
+    const tab = ev.button === 1 && ev.target.closest('[data-tab]');
+    if (tab) act('close', { id: tab.dataset.tab });
+  });
+  document.addEventListener('contextmenu', (ev) => { if (!ev.target.closest('input')) ev.preventDefault(); });
+  document.addEventListener('error', (ev) => {
+    if (ev.target.tagName !== 'IMG') return;
+    badIcons.add(ev.target.getAttribute('src'));
+    $('tabs').__html = null;
+    render(state);
+  }, true);
+  $('tabs').addEventListener('wheel', (ev) => {
+    if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
+    ev.preventDefault();
+    $('tabs').scrollLeft += ev.deltaY;
+  }, { passive: false });
+
+  const input = $('address');
+  input.addEventListener('input', () => { dirty = true; });
+  input.addEventListener('focus', () => setTimeout(() => { if (input.selectionStart === input.selectionEnd) input.select(); }));
+  input.addEventListener('keydown', (ev) => {
+    if (ev.isComposing || ev.key !== 'Enter' || !input.value.trim()) return;
+    ev.preventDefault();
+    dirty = false;
+    act('asideNavigate', { url: input.value.trim() });
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || ev.isComposing) return;
+    ev.preventDefault();
+    if (document.activeElement === input && dirty) { dirty = false; render(state); input.select(); return; }
+    act('aside', { open: '0' });
+  });
+
+  // Entry points for the browser process.
+  window.thbState = render;
+  window.thbBlur = () => { if (document.activeElement !== document.body) document.activeElement.blur(); };
+  window.thbFocusAddress = () => { input.focus(); input.select(); };
+  act('asideReady');
+})();
+</script>
+</body>
+</html>

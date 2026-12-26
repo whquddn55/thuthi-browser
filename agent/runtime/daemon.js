@@ -10,6 +10,7 @@
 import { connect, createServer } from 'node:net';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import './ffmpeg.js';
 import { Recorder } from './recorder.js';
 import { isAlive } from './owner.js';
 import { AGENT_SOCKET, STATE_DIR, SUFFIX } from './paths.js';

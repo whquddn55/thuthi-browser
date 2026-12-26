@@ -67,6 +67,8 @@ class AllTabs : public QObject {
   QList<BrowserTab*> scriptTabs() const;
   BrowserTab* scriptTabById(int id) const;
   BrowserTab* tabByTargetId(const QString& targetId) const;
+  // Where agents open tabs: all in one window, so that one panel shows them.
+  BrowserTabs* forAgents();
   int newTabId() { return next_tab_id_++; }
   int newGroupId() { return next_group_id_++; }
   // Puts a tab into a group, also into one in another window.
@@ -130,6 +132,7 @@ class AllTabs : public QObject {
   void tabClosed(int id);
   void tabMetaChanged(int id);
   void tabBrowserReady(int id);
+  void tabResized(int id);
   void windowsChanged();
   void agentsChanged();
   void agentControlRequested(const QString& id, bool user);

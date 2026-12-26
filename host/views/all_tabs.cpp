@@ -27,6 +27,7 @@ void AllTabs::add(BrowserTabs* window) {
             &AllTabs::tabMetaChanged);
     connect(window, &BrowserTabs::tabBrowserReady, this,
             &AllTabs::tabBrowserReady);
+    connect(window, &BrowserTabs::tabResized, this, &AllTabs::tabResized);
   }
   emit windowsChanged();
 }
@@ -69,6 +70,13 @@ BrowserTabs* AllTabs::forScripts() {
     window = find();
   }
   return window;
+}
+
+BrowserTabs* AllTabs::forAgents() {
+  for (BrowserTabs* window : std::as_const(windows_)) {
+    if (window->asideTab() && !window->isPrivate()) return window;
+  }
+  return forScripts();
 }
 
 BrowserTab* AllTabs::tabById(int id) const {

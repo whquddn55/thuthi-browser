@@ -98,6 +98,14 @@ class BrowserTab : public QObject,
   // so that input and screenshots work, and never take focus on their own.
   bool isAgent() const { return agent_; }
   void setAgent(bool agent) { agent_ = agent; }
+  // Shown in the panel of the agents instead of the tab strip: their tabs, and
+  // what the user opens from one of those pages.
+  bool isAside() const { return aside_; }
+  void setAside(bool aside) { aside_ = aside; }
+  // Whether that panel is open and shows this tab.
+  void setAsideShown(bool shown) { aside_shown_ = shown; }
+  // The user is looking at the page.
+  bool inFront() const { return active_ || aside_shown_; }
   // The user took the tab over from its agent, for now or for good.
   void setUserInControl(bool value) { user_in_control_ = value; }
   // Questions of the page go to the agent, and what it opens stays behind.
@@ -328,6 +336,14 @@ class BrowserTab : public QObject,
 
 
   // CefBrowserViewDelegate
+  void OnLayoutChanged(CefRefPtr<CefView> view,
+                       const CefRect& new_bounds) override {
+    if (new_bounds.width != view_size_.width ||
+        new_bounds.height != view_size_.height) {
+      view_size_ = CefSize(new_bounds.width, new_bounds.height);
+      emit viewResized();
+    }
+  }
   cef_runtime_style_t GetBrowserRuntimeStyle() override {
     return CEF_RUNTIME_STYLE_ALLOY;
   }
@@ -343,10 +359,12 @@ class BrowserTab : public QObject,
  signals:
   void metaChanged();
   void focusGained();
+  void escaped();  // the page had no use for the Escape key
   void focusLost();  // its process ended and a new one took over
   void findResult(int count, int ordinal, bool finalUpdate);
   void closed();
   void browserReady();
+  void viewResized();
   void willDiscard();
   void promptsChanged();
   void fullscreenRequested(bool fullscreen);
@@ -356,6 +374,8 @@ class BrowserTab : public QObject,
   void textsToTranslate(const QString& frame, const QString& json);
 
  private:
+  bool isShownPage(CefRefPtr<CefFrame> frame) const;
+  CefSize view_size_;
   struct PendingPopup {
     BrowserTab* tab = nullptr;
     bool background = false;
@@ -416,6 +436,8 @@ class BrowserTab : public QObject,
   // Audio. Watched over DevTools for as long as it lasts.
   CefRefPtr<CefRegistration> player_watch_;
   QHash<QString, bool> players_;
+  bool aside_ = false;
+  bool aside_shown_ = false;
   std::atomic<bool> agent_{false};  // these two are read on the IO thread too
   std::atomic<bool> user_in_control_{false};
   int group_id_ = 0;

@@ -267,13 +267,6 @@
     return (s.tabs || []).find(t => String(t.id) === String(TAB_ID)) || (s.tabs || []).find(t => t.active);
   }
 
-  // Taking over from the agent of a tab in |tabs|, also when it is not in front.
-  function agentItems(s, tabs) {
-    return (s.agents || []).filter(a => tabs.some(t => a.tabIds.includes(t.id))).map(a =>
-      itemHtml('agentControl', I.people, a.state === 'working' ? '내가 하기' : '에이전트에게 돌려주기', '',
-               `data-agent="${esc(a.id)}" data-user="${a.state === 'working' ? '1' : '0'}"`)).join('');
-  }
-
   function renderTabMenu(s) {
     const tab = activeTab(s);
     if (!tab) return `<div class="empty">탭을 찾을 수 없습니다.</div>`;
@@ -286,7 +279,7 @@
       ${itemHtml('muteTab', tab.muted ? I.sound : I.muted, tab.muted ? '탭 음소거 해제' : '탭 음소거', 'Ctrl+M', `data-id="${tab.id}" data-muted="${tab.muted ? '0' : '1'}"`)}
       ${s.tabs.length > 1 ? itemHtml('tabToWindow', I.window, '새 창으로 옮기기', '', `data-id="${tab.id}"`) : ''}
       ${itemHtml('close', I.close, '탭 닫기', 'Ctrl+W', `data-id="${tab.id}"`)}
-      <div class="divider"></div>${agentItems(s, [tab])}`;
+      <div class="divider"></div>`;
     if (group) {
       html += itemHtml('openOverlay', I.group, '그룹 이름 및 색 변경', '', `data-sub="group" data-group="${group.id}"`);
       html += itemHtml('groupCollapseToggle', I.group, group.collapsed ? '그룹 펼치기' : '그룹 접기', '', `data-group="${group.id}" data-collapsed="${group.collapsed ? '0' : '1'}"`);
@@ -313,7 +306,6 @@
         <button class="btn primary" data-op="groupUpdateTitle" data-group="${group.id}">적용</button>
       </div></div>
       <div class="menu" style="border-top:1px solid var(--line)">
-        ${agentItems(s, members)}
         ${itemHtml('groupCollapseToggle', I.group, group.collapsed ? '그룹 펼치기' : '그룹 접기', '', `data-group="${group.id}" data-collapsed="${group.collapsed ? '0' : '1'}"`)}
         ${itemHtml('groupUngroup', I.close, '그룹 해제', '', `data-group="${group.id}"`)}
         ${itemHtml('groupClose', I.trash, '그룹 닫기', '', `data-group="${group.id}"`, 'danger')}
@@ -1008,7 +1000,6 @@
       case 'groupUpdateTitle': run('groupUpdate', { groupId: d.group, title: document.getElementById('groupName').value }); break;
       case 'groupCollapseToggle': run('groupCollapse', { groupId: d.group, collapsed: d.collapsed }); break;
       case 'groupUngroup': case 'groupClose': run(op, { groupId: d.group }); break;
-      case 'agentControl': run(op, { id: d.agent, user: d.user }); break;
       case 'setTabGroup': run(op, { tabId: d.tab, groupId: '0' }); break;
       case 'answerPrompt': act(op, { id: state.prompt.id, ok: d.ok }); break;
       case 'openFind': case 'closeOverlay': case 'zoomIn': case 'zoomOut': case 'zoomReset':

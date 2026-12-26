@@ -64,6 +64,13 @@ scripts/strip-runtime.sh
   - `vault.*`: 비밀번호 금고. `site_data.*`: 사이트 권한과 쿠키·저장소 지우기.
   - `suggestions.*`: 주소창 제안. `favorites_import.*`: 다른 브라우저 즐겨찾기 가져오기.
   - `page_script.*`: 렌더러에서 `ui/page/page.js`를 모든 웹 페이지에 넣고 `thb.page` 메시지로 주고받는다. Qt를 쓰지 않는다(맥 Helper에도 들어간다).
+  - **에이전트 창**: 에이전트 탭(`BrowserTab::isAside()`)은 탭 줄·그룹·세션 저장·주소창 제안에 나오지 않고 툴바의 로봇 버튼으로 여는 패널에만 있다.
+    - `BrowserTabs`에서 항상 목록 맨 뒤에 있고 활성 탭이 되지 않는다. 패널에서 고른 탭은 `asideTab()`, 화면에 보이는지는 `BrowserTab::inFront()`.
+    - 뷰는 `content_` 안의 `aside_layer_`(틀 `agents.html` + 페이지 자리 `aside_pages_`)다. 여닫기는 이 층의 순서만 바꾼다.
+      떼거나 크기를 바꾸면 에이전트의 화면 크기와 녹화가 흔들린다.
+    - 열려 있는 동안의 단축키는 `runAsideShortcut()`이 패널의 탭에 적용한다. `Esc`는 페이지가 쓰지 않았을 때만 닫는다.
+    - 창에 내 탭이 하나도 없게 되면 창을 닫지 않고 새 탭을 연다. 창을 닫으면 에이전트 탭은 다른 창으로 옮긴다.
+    - 사용자가 에이전트 페이지에서 연 팝업은 패널 안에서 열리고 에이전트의 것이 아니다. "내 탭으로 옮기기"는 `bringBack()`이 한다.
   - `browser_tabs.*`: 한 창의 탭 목록·활성 탭·그룹·다운로드·찾기 상태와 시그널. 닫은 뒤 갈 탭은 `indexAfterClosing`이 정한다.
   - `control_server.*`: 유닉스 소켓 HTTP API. `GET/POST /tabs`, `/tabs/activate|close|move|group`, `/navigate`,
     `GET/POST /groups`, `/groups/update|close|ungroup`, `GET /settings`, `POST /settings/tabs-position`.
@@ -74,8 +81,10 @@ scripts/strip-runtime.sh
     - `Input.dispatchKeyEvent`에서 `nativeVirtualKeyCode`를 뺀다. 있으면 브라우저 단축키와 메뉴까지 눌린다.
     - `Runtime.enable` 전에 `Runtime.disable`을 먼저 보낸다(재접속 시 기본 컨텍스트 replay 보장).
     - `Target.attachedToTarget`을 `createTarget` 응답보다 먼저 보낸다.
+    - 에이전트가 `Emulation.setDeviceMetricsOverride`로 정한 화면 크기는 창 배치가 바뀌면 풀린다. `onTabResized()`가 다시 걸고,
+      그 사이의 녹화 프레임은 그림 크기를 보고 버린다(`dropFrame`). 프레임에 딸린 크기 정보는 그림보다 먼저 바뀌므로 믿지 않는다.
     - CDP로 연 탭은 에이전트 탭(`TabOptions.agent`)이다. 항상 뒤에서 그려지고 포커스를 받지 않는다.
-    - 넘겨받기: 브리지가 `ThuthiBrowser.setAgentSession`으로 세션을 알리면 툴바에 버튼이 나오고, 누르면
+    - 넘겨받기: 브리지가 `ThuthiBrowser.setAgentSession`으로 세션을 알리면 에이전트 창에 버튼이 나오고, 누르면
       `ThuthiBrowser.controlRequested`가 브리지로 간다. 사용자가 맡은 동안은 `BrowserTab::agentDriven()`이 false다.
       버튼은 크롬 UI에만 둔다. 페이지 위에 덧그리지 않는다.
   - `pb_bridge.*`: 설정에서 켜면 내장한 `agent/`를 프로필 폴더에 풀어 Node로 실행한다.
@@ -85,7 +94,7 @@ scripts/strip-runtime.sh
   - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
   - `tokens.css`: 색·간격·모서리·높이·글자 크기. 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
-  - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`, `settings.html`, `error.html`.
+  - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `agents.html`(에이전트 창의 틀), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`, `settings.html`, `error.html`.
   - 번역은 `popup.html`이 Chromium의 `Translator`로 한다. 나눠 보내고 되돌리는 일은 `page.js`가 한다. 처음에는 라이브러리를 받아야 해서 `updateTranslator`를 거친다.
   - 오버레이(`popup.html`)는 하나를 미리 만들어 1px로 접어 두고(`kOverlayFolded`) 다시 쓴다. `SetVisible(true)`나 재생성은 포커스를 빼앗는다.
 - `scripts/thuthi-browser.mjs` — 제어 소켓 CLI (`tabs`, `open`, `activate`, `close`, `move`, `navigate`, `groups`, `group ...`, `layout`)
@@ -96,7 +105,8 @@ scripts/strip-runtime.sh
   - 명령(`parallel-browser.mjs`) → 사용자만 여는 소켓(`/tmp/thuthi-browser-agents-<uid>`) → `runtime/daemon.js` → 같은 프로세스의 `bridge.mjs` → CDP·제어 소켓. TCP 포트를 열지 않는다.
   - `runtime/`의 `session.js`·`recorder.js`·`keys.js`·`owner.js`·`hints.js`는 thuthi-plugin에서 왔고 코드는 원본과 같다. 여기서 고치지 않는다.
     주석만 다르다. 이 저장소는 공개라서 다른 프로젝트 이름과 사용 기록을 뺐다. 다시 복사할 때도 뺀다.
-  - 세션 = 탭 그룹. `tabId`는 숫자여야 한다(데몬이 `Number(tabId)`로 녹화 키를 만든다).
+  - `runtime/ffmpeg.js`: `recorder.js`가 ffmpeg에 주는 인자를 버전에 맞춘다. ffmpeg 7은 프레임을 읽은 시각을 무시해 움직임이 느리게 찍힌다.
+  - 세션 = 에이전트 창 안의 탭 그룹. `tabId`는 숫자여야 한다(데몬이 `Number(tabId)`로 녹화 키를 만든다).
   - 플러그인도 설치된 PC에서는 `bridge.mjs`가 플러그인의 릴레이(`ws://127.0.0.1:9333/ext`, `PB_RELAY_URL`)에도 클라이언트로 붙는다. 다른 브라우저의 확장이 쓰고 있으면 양보한다. 내장 명령은 그와 상관없이 동작한다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.

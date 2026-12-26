@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -74,6 +75,8 @@ class CdpServer : public QObject {
     QHash<QString, Child> children;       // agent session id -> child
     QHash<QString, int> autoAttach;       // agent session id -> AutoAttachMode
     QHash<int, Pending> pending;          // agent message id -> client request
+    QJsonObject screen;     // the size a client gave the page, if it did
+    QElapsedTimer resized;  // since the view got another size
   };
 
   enum AutoAttachMode { kOff = 0, kAttach = 1, kAttachAndWait = 2 };
@@ -155,6 +158,8 @@ class CdpServer : public QObject {
   void onTabClosed(int tabId);
   void onTabMetaChanged(int tabId);
   void onTabBrowserReady(int tabId);
+  void onTabResized(int tabId);
+  bool dropFrame(int tabId, const QJsonObject& frame);
   void onAgentMessage(int tabId, const QByteArray& message);
 
   void onAgentControlRequested(const QString& id, bool user);

@@ -81,7 +81,8 @@ It looks like Playwright and mostly is, but these are the calls agents get wrong
 
 ## Sessions
 
-A session is one colored tab group in the user's own window, behind the tab they are using.
+A session is one colored set of tabs in the panel the user's window has for agents. It is closed
+until they open it (robot button in the toolbar), and your tabs never mix with theirs.
 
 - **The handle is the only way back in.** `session('label')` always creates a **new** session; the
   label is only what the user reads. The handle is printed once, to you, and listed nowhere.
@@ -99,19 +100,18 @@ A session is one colored tab group in the user's own window, behind the tab they
   its owner, paused or not; an agent you hand the handle to becomes an owner too, and the session
   stays until every owner is gone. To pick the owner: `session('x', { owner: pid })` or `PB_OWNER_PID=<pid>`.
 - **Keep the user informed** with `await s.status('reading invoice 3 of 12')`. The text shows
-  on the tab group and in the toolbar, and it is the only progress the user sees while they work in
-  another tab.
+  beside your tabs in the panel, and it is how the user sees what you are doing when they look in.
 - **A session owns a few tabs** (3 by default; `budget` changes it): `s.newTab(url)`,
   `s.use(tabId)`, so one task never needs two sessions. Reuse a tab with `goto()`. Popups the page
   opens join the session as inactive tabs.
 - **The user working in your tabs does not take them.** Clicking, typing and scrolling leave the
-  session yours. Control changes hands only when they press **"내가 하기"** in the toolbar, or
+  session yours. Control changes hands only when they press **"내가 하기"** in the panel, or
   when you hand over.
 - **When they take it, stop.** `s.paused` turns true, a `takeover` event fires, and anything that
   would change the page throws `SessionPausedError`; reading still works. Say what you had done and
   were about to do, and leave the tabs alone. Do not call `s.resume()`: they hand it back.
 - **When you need the user, ask.** `await s.handOff('로그인이 필요합니다')` pauses the same way and
-  the toolbar says *you* handed over. Use it for logins, captchas and confirmations you must not
+  the button in the toolbar shows your message. Use it for logins, captchas and confirmations you must not
   make yourself; end your turn saying what they should do, and `s.resume()` once they say done.
 
 ## Never steal focus

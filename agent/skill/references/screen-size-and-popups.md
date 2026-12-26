@@ -5,7 +5,8 @@ work in (a "Sign in with …" window). For normal work go back to `SKILL.md`.
 
 ## Screen size
 
-A page is laid out at the size of the user's window. `await s.setViewport(1440, 900)` lays it out at
+A page is laid out at the size of the panel for agents in the user's window (about 1020 px wide),
+whether that is open or not. `await s.setViewport(1440, 900)` lays it out at
 that size instead, and re-applies itself to tabs opened later. The window is not touched: screenshots
 and recordings capture the whole emulated size even when the window is smaller. `s.clearViewport()`
 goes back. Use `setViewport`, not `s.cdp('Emulation.setDeviceMetricsOverride', …)`.

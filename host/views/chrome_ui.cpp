@@ -87,6 +87,7 @@ const Asset* FindAsset(const QString& path) {
   static const Asset kAssets[] = {
       {"/chrome.html", kChromeHtml, kChromeHtmlSize, "text/html"},
       {"/popup.html", kPopupHtml, kPopupHtmlSize, "text/html"},
+      {"/agents.html", kAgentsHtml, kAgentsHtmlSize, "text/html"},
       {"/newtab.html", kNewTabHtml, kNewTabHtmlSize, "text/html"},
       {"/settings.html", kSettingsHtml, kSettingsHtmlSize, "text/html"},
       {"/error.html", kErrorHtml, kErrorHtmlSize, "text/html"},
@@ -409,7 +410,8 @@ void ChromeUiView::OnDraggableRegionsChanged(
 
 CefRefPtr<CefBrowserView> ChromeUiView::Create() {
   CefBrowserSettings settings;
-  const bool popup = custom_url_.contains("popup.html");
+  const bool popup = custom_url_.contains("popup.html") ||
+                     custom_url_.contains("agents.html");
   settings.background_color =
       popup ? 0 : ChromeSurfaceColor(is_private_ || ChromeIsDark());
   QString url =

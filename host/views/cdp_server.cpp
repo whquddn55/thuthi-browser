@@ -1,11 +1,14 @@
 #include "cdp_server.h"
 
+#include <cmath>
+
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLocalSocket>
 #include <QSet>
+#include <QSize>
 #include <QUuid>
 
 #include "browser_tab.h"
@@ -38,6 +41,28 @@ bool IsAboutThePage(const QString& method) {
       "Browser.getWindowBounds", "Browser.setWindowBounds"};
   return kDomains.contains(method.section('.', 0, 0)) ||
          kOthers.contains(method);
+}
+
+// The size of a picture as it comes with a frame, empty when it is not told
+// within the first bytes.
+QSize PictureSize(const QString& base64) {
+  const QByteArray data =
+      QByteArray::fromBase64(base64.left(16384).toLatin1());
+  const auto number = [&data](int at) {
+    return (static_cast<uchar>(data[at]) << 8) |
+           static_cast<uchar>(data[at + 1]);
+  };
+  if (data.startsWith("\x89PNG") && data.size() > 24) {
+    return QSize(number(18), number(22));
+  }
+  if (!data.startsWith("\xFF\xD8")) return QSize();
+  for (int at = 2; at + 9 < data.size(); at += 2 + number(at + 2)) {
+    const int marker = number(at) & 0xFF;
+    if (marker >= 0xC0 && marker <= 0xC3) {
+      return QSize(number(at + 7), number(at + 5));
+    }
+  }
+  return QSize();
 }
 
 QString newHexId() {
@@ -80,6 +105,9 @@ CdpServer::CdpServer(QObject* parent) : QObject(parent) {
   connect(tabs, &AllTabs::tabMetaChanged, this, &CdpServer::onTabMetaChanged);
   connect(tabs, &AllTabs::tabBrowserReady, this,
           &CdpServer::onTabBrowserReady);
+  // Later: the view passes its new size on to the page first.
+  connect(tabs, &AllTabs::tabResized, this, &CdpServer::onTabResized,
+          Qt::QueuedConnection);
   connect(tabs, &AllTabs::agentControlRequested, this,
           &CdpServer::onAgentControlRequested);
   connect(&server_, &QLocalServer::newConnection, this,
@@ -671,7 +699,7 @@ void CdpServer::handleBrowserCommand(int clientId,
     options.agent = true;
     options.group_id = params.value("groupId").toInt(0);  // not in CDP
     BrowserTabs* window = tabs->windowOfGroup(options.group_id);
-    if (!window || window->isPrivate()) window = tabs->forScripts();
+    if (!window || window->isPrivate()) window = tabs->forAgents();
     if (!window) {
       replyError(clientId, id, QString(), -32000, "no window");
       return;
@@ -696,7 +724,12 @@ void CdpServer::handleBrowserCommand(int clientId,
   if (method == "Target.activateTarget") {
     const QString targetId = params.value("targetId").toString();
     if (BrowserTab* tab = tabs->tabByTargetId(targetId)) {
-      tab->manager()->setActiveById(tab->id());
+      // A tab of an agent comes to the front of the panel, which stays closed.
+      if (tab->isAside()) {
+        tab->manager()->selectAside(tab->id());
+      } else {
+        tab->manager()->setActiveById(tab->id());
+      }
     }
     replyResult(clientId, id, QString(), QJsonObject());
     return;
@@ -829,7 +862,55 @@ void CdpServer::handleSessionCommand(int clientId,
     forwardSessionCommand(id, it.value(), method, key);
     return;
   }
+  if (isTab && method == "Emulation.setDeviceMetricsOverride") {
+    const bool sized = params.value("width").toInt() > 0 &&
+                       params.value("height").toInt() > 0 &&
+                       !params.value("dontSetVisibleSize").toBool();
+    agents_[tabId].screen = sized ? params : QJsonObject();
+  } else if (isTab && method == "Emulation.clearDeviceMetricsOverride") {
+    agents_[tabId].screen = QJsonObject();
+  }
   forwardSessionCommand(id, it.value(), method, params);
+}
+
+// A page that was given a size is drawn in a view of that size, until the
+// window lays the view out again. The page would keep its layout, but be cut
+// off: in recordings, and for clicks beyond the edge.
+void CdpServer::onTabResized(int tabId) {
+  if (!agents_.contains(tabId) || agents_[tabId].screen.isEmpty()) return;
+  agents_[tabId].resized.start();
+  sendToAgent(tabId, QString(), "Emulation.setDeviceMetricsOverride",
+              agents_[tabId].screen);
+}
+
+// Frames from between the two do not belong into a recording. What a frame says
+// about the page can be newer than its picture, so look at that.
+bool CdpServer::dropFrame(int tabId, const QJsonObject& frame) {
+  const Agent& agent = agents_[tabId];
+  if (agent.screen.isEmpty() || !agent.resized.isValid() ||
+      agent.resized.elapsed() > 1000) {
+    return false;
+  }
+  const QSize picture = PictureSize(frame.value("data").toString());
+  const double width = agent.screen.value("width").toDouble();
+  const double height = agent.screen.value("height").toDouble();
+  // It may be smaller than the page, but has its proportions.
+  if (picture.isEmpty() ||
+      std::abs(picture.width() * height / width - picture.height()) <= 2 ||
+      std::abs(picture.height() * width / height - picture.width()) <= 2) {
+    return false;
+  }
+  // Without this the next one does not come. Not from within this message.
+  QMetaObject::invokeMethod(
+      this,
+      [this, tabId, id = frame.value("sessionId")]() {
+        if (agents_.contains(tabId)) {
+          sendToAgent(tabId, QString(), "Page.screencastFrameAck",
+                      QJsonObject{{"sessionId", id}});
+        }
+      },
+      Qt::QueuedConnection);
+  return true;
 }
 
 void CdpServer::forwardSessionCommand(int id,
@@ -1163,6 +1244,10 @@ void CdpServer::onAgentMessage(int tabId, const QByteArray& message) {
         child.targetInfo = info;
       }
     }
+  }
+  if (method == "Page.screencastFrame" && agentSession.isEmpty() &&
+      dropFrame(tabId, params)) {
+    return;
   }
   const QList<Session> sessions = sessions_.values();
   for (const Session& session : sessions) {

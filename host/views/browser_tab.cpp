@@ -372,7 +372,7 @@ void BrowserTab::startDiscardTimer() {
     discardTimer_.stop();
     return;
   }
-  if (attached_ || agent_ || closing_ || !browser_ || active_) {
+  if (attached_ || aside_ || closing_ || !browser_ || active_) {
     return;
   }
   discardTimer_.start(delay);
@@ -835,7 +835,7 @@ void BrowserTab::OnGotFocus(CefRefPtr<CefBrowser> browser) {
 bool BrowserTab::OnSetFocus(CefRefPtr<CefBrowser> browser, FocusSource source) {
   // A page that finishes loading must not pull focus from the address bar, and
   // tabs behind the active one must never take it. ViewsWindow moves focus.
-  return !active_ || source == FOCUS_SOURCE_NAVIGATION;
+  return !inFront() || source == FOCUS_SOURCE_NAVIGATION;
 }
 
 bool BrowserTab::OnBeforeDownload(
@@ -935,12 +935,21 @@ bool BrowserTab::OnKeyEvent(CefRefPtr<CefBrowser> browser,
                             CefEventHandle os_event) {
   // Shortcuts are window accelerators (ViewsWindow::OnAccelerator). Escape is
   // only ours when the page did not use it.
-  if (event.type == KEYEVENT_RAWKEYDOWN && event.windows_key_code == 27 &&
-      loading_ && browser_) {
-    browser_->StopLoad();
-    return true;
+  if (event.type != KEYEVENT_RAWKEYDOWN || event.windows_key_code != 27 ||
+      !browser_) {
+    return false;
   }
-  return false;
+  if (loading_) {
+    browser_->StopLoad();
+  } else if (aside_shown_ && browser_->GetHost()->IsFullscreen()) {
+    // In the panel a page only gets as big as the panel.
+    browser_->GetHost()->ExitFullscreen(true);
+  } else if (aside_shown_) {
+    emit escaped();
+  } else {
+    return false;
+  }
+  return true;
 }
 
 void BrowserTab::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
@@ -1042,7 +1051,7 @@ bool BrowserTab::OnPopupBrowserViewCreated(
   for (auto it = popups_.begin(); it != popups_.end(); ++it) {
     BrowserTab* tab = it->tab;
     if (static_cast<CefClient*>(tab) != client.get()) continue;
-    const bool activate = active_ && !agentDriven() && !it->background;
+    const bool activate = inFront() && !agentDriven() && !it->background;
     popups_.erase(it);
     tab->browser_view_ = popup_browser_view;
     manager_->commitPopup(tab, activate);
@@ -1093,9 +1102,10 @@ bool BrowserTab::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
     return true;
   }
   TabOptions options;
-  options.activate = active_ && !agentDriven() &&
+  options.activate = inFront() && !agentDriven() &&
                      target_disposition != CEF_WOD_NEW_BACKGROUND_TAB;
   options.agent = agentDriven();
+  options.aside = aside_;
   options.opener_id = id_;
   manager_->openTab(QString::fromStdString(target_url.ToString()), options);
   return true;
@@ -1328,10 +1338,18 @@ void BrowserTab::OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
   emit metaChanged();
 }
 
+// A page that was left can still report that it has loaded, after the next one
+// is on the screen. Taking its address then would name the wrong page.
+bool BrowserTab::isShownPage(CefRefPtr<CefFrame> frame) const {
+  if (!frame || !frame->IsMain() || !browser_) return false;
+  CefRefPtr<CefFrame> main = browser_->GetMainFrame();
+  return main && main->GetIdentifier() == frame->GetIdentifier();
+}
+
 void BrowserTab::OnLoadStart(CefRefPtr<CefBrowser> browser,
                              CefRefPtr<CefFrame> frame,
                              TransitionType transition_type) {
-  if (frame && frame->IsMain()) {
+  if (isShownPage(frame)) {
     url_ = frame->GetURL().ToString().c_str();
     sound_frames_.clear();
     players_.clear();
@@ -1348,7 +1366,7 @@ void BrowserTab::OnLoadStart(CefRefPtr<CefBrowser> browser,
 void BrowserTab::OnLoadEnd(CefRefPtr<CefBrowser> browser,
                            CefRefPtr<CefFrame> frame,
                            int httpStatusCode) {
-  if (frame && frame->IsMain()) {
+  if (isShownPage(frame)) {
     url_ = frame->GetURL().ToString().c_str();
     emit metaChanged();
     // Not on "loading stopped": the crash itself reports that as well.

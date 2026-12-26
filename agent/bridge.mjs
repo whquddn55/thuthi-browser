@@ -20,9 +20,10 @@
 // Behaviour, messages and event names follow the extension (background.js,
 // guard.js in thuthi-plugin). Differences that are on purpose:
 //   - Sessions are tab groups in the user's own window ('group' placement),
-//     never in front. There is no separate agent window.
+//     in the panel the browser has for them (agents.html), never among the
+//     user's tabs. There is no separate agent window.
 //   - Popups are real windows of the page (window.opener works), so there is no
-//     stand-in; the host opens them behind the user's tab.
+//     stand-in; the host opens them in the same panel.
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -472,7 +473,7 @@ async function createSession({ name, color, budget }, outer) {
     budget: budget || DEFAULT_TAB_BUDGET, status: 'starting', paused: false, pausedBy: null, urls: {}, pending: 0,
     outer,
   };
-  s.groupId = (await control('POST', '/groups', { title: groupTitle(s), color: s.color })).id;
+  s.groupId = (await control('POST', '/groups', { title: groupTitle(s), color: s.color, agent: true })).id;
   sessions.set(id, s);
   try {
     const { tabId } = await createTab(s);
@@ -555,9 +556,9 @@ async function onPopup(s, opener, tab) {
   if (s.paused || (gesture && Date.now() - opener.gestureAt > GESTURE_MS)) {
     emit('tab.userOpened', about);
     await control('POST', '/tabs/group', { id: tab.tabId, groupId: 0 });
-    const front = (await control('GET', '/tabs')).tabs.find((t) => t.active);
-    // The user clicked in the page in front of them, so the popup goes there too.
-    if (front?.id === opener.tabId) await control('POST', '/tabs/activate', { id: tab.tabId });
+    // The user clicked in the page they are looking at, so the popup comes to the front.
+    const from = (await control('GET', '/tabs')).tabs.find((t) => t.id === opener.tabId);
+    if (from?.inFront) await control('POST', '/tabs/activate', { id: tab.tabId });
     return;
   }
   const over = s.tabIds.size + s.pending >= s.budget + (gesture ? POPUP_EXTRA_TABS : 0);

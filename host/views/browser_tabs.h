@@ -18,12 +18,16 @@ struct TabGroup {
 struct TabOptions {
   bool activate = true;
   bool agent = false;
+  bool aside = false;  // among the agents' tabs, which |agent| implies
   int opener_id = 0;
   int group_id = 0;
 };
 
 // The tabs of one window: their order, which one is in front, groups, and the
 // search in the page. AllTabs has what the windows share.
+//
+// Tabs that are "aside" belong to agents and show in a panel of their own. They
+// come after all others in the list and are never the active one.
 class BrowserTabs : public QObject {
   Q_OBJECT
 
@@ -40,6 +44,18 @@ class BrowserTabs : public QObject {
   int activeTabId() const;
   BrowserTab* tabById(int id) const;
   const QList<BrowserTab*>& tabList() const { return tabs_; }
+  // How many of them are in the tab strip; the rest is aside.
+  int stripCount() const;
+  // The one the panel shows, or null if there is none.
+  BrowserTab* asideTab() const { return tabById(aside_id_); }
+  void selectAside(int id);
+  // The next or previous one in the panel.
+  void selectAsideRelative(int offset);
+  // Shows the tab to the user, wherever it is.
+  void present(int id);
+  // Moves a tab the user opened from an agent's page to the tab strip.
+  void bringBack(int id);
+  bool isAsideGroup(int groupId) const;
 
   const QList<TabGroup>& groupList() const { return groups_; }
   TabGroup* groupById(int id);
@@ -113,6 +129,10 @@ class BrowserTabs : public QObject {
   void tabsChanged();
   void activeChanged();
   void activeMetaChanged();
+  void asideChanged();
+  // Someone wants the user to see the selected tab of the panel.
+  void asideRequested();
+  void asideEscaped();
   void tabCreated(int id);
   void tabClosed(int id);
   // Right before a tab's view leaves this window, for good or for another one.
@@ -122,6 +142,7 @@ class BrowserTabs : public QObject {
   void tabFocusLost(int id);
   void tabMetaChanged(int id);
   void tabBrowserReady(int id);
+  void tabResized(int id);
   void groupsChanged();
   void shortcut(const QString& name);
   void findChanged();
@@ -145,6 +166,7 @@ class BrowserTabs : public QObject {
   void removeAt(int index);
   void pruneEmptyGroups();
   void clearFindState();
+  void insertAside(BrowserTab* tab, bool select);
 
   const int window_id_;
   const bool is_private_;
@@ -155,6 +177,7 @@ class BrowserTabs : public QObject {
   QList<QJsonObject> closed_;  // a private window keeps its own
   bool shutting_down_ = false;
   int activeIndex_ = -1;
+  int aside_id_ = 0;
   QString find_text_;
   bool find_case_ = false;
   int find_count_ = 0;
