@@ -31,7 +31,11 @@ class Link(private val app: MainActivity) {
     private val sender = Executors.newSingleThreadExecutor()
 
     var state = "none" // none, pairing, linked
-        private set
+        private set(value) {
+            if (field == value) return
+            field = value
+            handler.post { app.nearby.update() }
+        }
     val linked get() = state == "linked"
     private var name = ""
     private var problem = "" // "", offline, limit
@@ -62,6 +66,7 @@ class Link(private val app: MainActivity) {
     private var begun = false
 
     private var tabs: JSONArray? = null
+    private var tailnet: JSONObject? = null // what the computer sees in Tailscale
     private var tabsSent = 0L
     private var tabsTold = ""
     private var vault = "" // an encrypted file that waits for the user
@@ -89,6 +94,7 @@ class Link(private val app: MainActivity) {
         told = o.optString("told")
         begun = o.optBoolean("begun")
         tabs = o.optJSONArray("tabs")
+        tailnet = o.optJSONObject("tailnet")
         vault = o.optString("vault")
         o.optJSONArray("known")?.let { all -> for (i in 0 until all.length()) known += all.getString(i) }
         for (out in o.optJSONArray("outbox").objects()) {
@@ -105,13 +111,14 @@ class Link(private val app: MainActivity) {
                 JSONObject().put("id", it.id).put("message", it.message).put("untilRead", it.untilRead).put("posted", it.posted)
             }))
         tabs?.let { o.put("tabs", it) }
+        tailnet?.let { o.put("tailnet", it) }
         app.data.write(FILE, o.toString())
     }
 
     /** Not the key: this goes to the panel. */
     fun json(): JSONObject = JSONObject().put("state", state).put("name", name).put("problem", problem)
         .put("favorites", syncFavorites).put("waiting", outbox.count { it.untilRead }).put("tabs", tabs ?: JSONArray())
-        .put("tabsKnown", tabs != null).put("vault", vault.isNotEmpty()).put("relay", Urls.host(relay))
+        .put("tailnet", tailnet ?: JSONObject()).put("tabsKnown", tabs != null).put("vault", vault.isNotEmpty()).put("relay", Urls.host(relay))
         .put("late", state == "pairing" && System.currentTimeMillis() - pairedAt > 15_000)
 
     // ---- beginning and end
@@ -149,6 +156,7 @@ class Link(private val app: MainActivity) {
         begun = false
         syncFavorites = true
         tabs = null
+        tailnet = null
         failures = 0
         postFailures = 0
         app.data.erase(FILE)
@@ -312,6 +320,8 @@ class Link(private val app: MainActivity) {
             if (new) {
                 app.notice("$name 와(과) 연결했습니다")
                 sync()
+                sendTabs()
+                askForTabs()
             }
             app.changed()
             return
@@ -321,6 +331,7 @@ class Link(private val app: MainActivity) {
             "bye" -> {
                 app.notice("$name 에서 연결을 끊었습니다")
                 end(false)
+                app.data.set("linkComputer", false) // or it would be back in a moment
             }
             "ack" -> outbox.removeAll { it.id == message.optString("of") }
             "page" -> {
@@ -334,9 +345,12 @@ class Link(private val app: MainActivity) {
                 app.notice("$name 에서 비밀번호 금고를 보냈습니다", "가져오기") { takeVault() }
             }
             "askTabs" -> sendTabs()
-            "tabs" -> tabs = JSONArray(message.optJSONArray("tabs").objects().filter { Urls.isWeb(it.optString("u")) }.take(200).map {
-                JSONObject().put("title", it.optString("t").ifBlank { it.optString("u") }).put("url", it.optString("u"))
-            })
+            "tabs" -> {
+                tabs = JSONArray(message.optJSONArray("tabs").objects().filter { Urls.isWeb(it.optString("u")) }.take(200).map {
+                    JSONObject().put("title", it.optString("t").ifBlank { it.optString("u") }).put("url", it.optString("u"))
+                })
+                tailnet = message.optJSONObject("tailnet")
+            }
             "sync" -> {
                 syncFavorites = message.optBoolean("favorites")
                 if (syncFavorites) sync(true)

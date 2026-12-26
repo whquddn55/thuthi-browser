@@ -15,6 +15,7 @@
 #include "app.h"
 #include "browser_tab.h"
 #include "monocypher.h"
+#include "tailnet.h"
 #include "user_data.h"
 
 namespace {
@@ -228,7 +229,9 @@ QJsonObject PhoneLink::json() const {
 QString PhoneLink::pair(const QString& relay) {
   QString address = relay.trimmed();
   while (address.endsWith('/')) address.chop(1);
-  if (address.isEmpty()) address = kDefaultRelay;
+  if (address.isEmpty()) {
+    address = qEnvironmentVariable("CB_LINK_RELAY", kDefaultRelay);
+  }
   if (!address.contains("://")) address.prepend("https://");
   if (!IsWeb(address)) return QString();
   unlink();
@@ -528,6 +531,7 @@ void PhoneLink::handle(const QJsonObject& message, const QByteArray& id) {
 
   if (kind == "bye") {
     forget();
+    emit ended();
   } else if (kind == "ack") {
     const QByteArray of = QByteArray::fromHex(message["of"].toString().toLatin1());
     outbox_.removeIf([&of](const Outgoing& out) { return out.id == of; });
@@ -539,12 +543,7 @@ void PhoneLink::handle(const QJsonObject& message, const QByteArray& id) {
       emit pageReceived(url, CleanFavoriteText(message["title"].toString()));
     }
   } else if (kind == "askTabs") {
-    QJsonArray tabs;
-    for (const BrowserTab* tab : AllTabs::instance()->scriptTabs()) {
-      if (tab->isAside() || !IsWeb(tab->url()) || tabs.size() >= 200) continue;
-      tabs.append(QJsonObject{{"t", tab->title()}, {"u", tab->url()}});
-    }
-    send({{"k", "tabs"}, {"tabs", tabs}});
+    Tailnet::instance()->read([this]() { sendTabs(); });
   } else if (kind == "tabs") {
     tabs_ = QJsonArray();
     for (const QJsonValue& v : message["tabs"].toArray()) {
@@ -572,6 +571,19 @@ void PhoneLink::handle(const QJsonObject& message, const QByteArray& id) {
       syncFavorites();
     }
   }
+}
+
+void PhoneLink::sendTabs() {
+  if (!linked()) return;
+  QJsonArray tabs;
+  for (const BrowserTab* tab : AllTabs::instance()->scriptTabs()) {
+    if (tab->isAside() || !IsWeb(tab->url()) || tabs.size() >= 200) continue;
+    tabs.append(QJsonObject{{"t", tab->title()}, {"u", tab->url()}});
+  }
+  // The phone cannot ask Tailscale about the other devices.
+  send({{"k", "tabs"},
+        {"tabs", tabs},
+        {"tailnet", Tailnet::instance()->forPhone()}});
 }
 
 void PhoneLink::hello() {

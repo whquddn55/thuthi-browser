@@ -95,10 +95,17 @@ scripts/strip-runtime.sh
     폰의 `Link.kt`와 같아야 한다. 한쪽을 바꾸면 다른 쪽과 `tests/phone.py`도 바꾼다.
     - 열쇠는 `thuthi-link.json`(0600)에만 둔다. 상태 JSON·URL·로그에 넣지 않는다. 에이전트가 다루는 탭에는 연결 상태도 숨긴다.
     - 중계 서버는 아무나 쓸 수 있다. 풀리지 않거나 이미 본 것, 하루 지난 것은 버린다.
+  - `tailnet.*`: 같은 Tailscale 계정의 기기 목록과, QR 없이 폰과 연결하기. PC가 폰을 찾아가고 폰의 `Nearby.kt`가 답한다. 연결 코드를 건넨 뒤는 `phone_link.*`가 맡는다.
+    - PC는 여기서도 포트를 열지 않는다. 폰 앱만 자기 Tailscale 주소의 47815에서 듣고, 앱이 화면에 있고 연결된 PC가 없을 때만 듣는다.
+    - 내 계정의 기기만 찾아간다(같은 `UserID`, 공유받은 것과 태그 기기 제외). 폰은 계정을 확인할 길이 없으므로 사용자에게 한 번 묻는다. 묻지 않고 연결하게 바꾸지 않는다.
+    - 연결되면 찾기를 멈춘다. 폰을 깨우는 일이므로 간격을 점점 늘린다. 사용자가 끊거나 거절하면 양쪽 다 자동 연결을 끈다.
+    - 시험은 가짜 `tailscale`(PATH, `CB_TAILSCALE`)로 한다. 진짜를 쓰면 사용자의 폰을 두드린다. `CB_PHONE_PORT`, `CB_LINK_RELAY`도 시험용이다.
   - `favorites_merge.*`: 즐겨찾기 합치기. PC에서만 하고 폰은 결과를 받는다. 정리·해시는 폰의 `SharedFavorites.kt`와 같아야 한다.
   - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
-  - `tokens.css`: 색·간격·모서리·높이·글자 크기. 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
+  - `tokens.css`: 색·간격·모서리·높이·글자 크기·움직임(`--fast`, `--slow`, `thb-*`). 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
+    - 움직임은 보이는 것만 바꾼다. 클릭할 자리는 바로 최종 위치여야 한다(닫히는 탭은 `leave()`의 복제본이 줄어든다). 끝나면 멈춘다.
+    - 닫은 메뉴는 `kOverlayFade` 동안만 더 보인다. 그 사이 다른 것을 열면 곧바로 접는다.
   - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `agents.html`(에이전트 창의 틀), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`, `settings.html`, `error.html`.
   - 번역은 `popup.html`이 Chromium의 `Translator`로 한다. 나눠 보내고 되돌리는 일은 `page.js`가 한다. 처음에는 라이브러리를 받아야 해서 `updateTranslator`를 거친다.
   - 오버레이(`popup.html`)는 하나를 미리 만들어 1px로 접어 두고(`kOverlayFolded`) 다시 쓴다. `SetVisible(true)`나 재생성은 포커스를 빼앗는다.

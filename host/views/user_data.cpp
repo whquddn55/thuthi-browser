@@ -145,6 +145,7 @@ void UserData::load() {
   flag("favoritesBar", settings_.favorites_bar);
   flag("askDownload", settings_.ask_download);
   flag("savePasswords", settings_.save_passwords);
+  flag("linkPhone", settings_.link_phone);
   settings_.lock_vault = saved.value("lockVault").toInt(settings_.lock_vault);
   settings_.download_dir = saved.value("downloadDir").toString();
   settings_.translate_to = saved.value("translateTo").toString("ko");
@@ -188,6 +189,7 @@ QJsonObject UserData::settingsJson() const {
   o["downloadDir"] = settings_.download_dir;
   o["askDownload"] = settings_.ask_download;
   o["savePasswords"] = settings_.save_passwords;
+  o["linkPhone"] = settings_.link_phone;
   o["lockVault"] = settings_.lock_vault;
   o["translateTo"] = settings_.translate_to;
   return o;
@@ -203,6 +205,7 @@ QString UserData::setSetting(const QString& key, const QString& value) {
                      : key == "favoritesBar"    ? &settings_.favorites_bar
                      : key == "askDownload"     ? &settings_.ask_download
                      : key == "savePasswords"   ? &settings_.save_passwords
+                     : key == "linkPhone"       ? &settings_.link_phone
                                                 : nullptr;
   if (flag) {
     *flag = on;

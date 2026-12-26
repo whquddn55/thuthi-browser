@@ -36,6 +36,7 @@
 #include "phone_link.h"
 #include "site_data.h"
 #include "suggestions.h"
+#include "tailnet.h"
 #include "url_util.h"
 #include "user_data.h"
 #include "vault.h"
@@ -314,6 +315,7 @@ void ViewsWindow::start(const QStringList& urls, bool is_private) {
   connect(PhoneLink::instance(), &PhoneLink::pageReceived,
           AllTabs::instance(), &ViewsWindow::showFromPhone);
   PhoneLink::instance()->start();
+  Tailnet::instance()->start();
 
   WindowOptions options;
   options.is_private = is_private;
@@ -534,6 +536,8 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   connect(tabs, &BrowserTabs::loginMade, this, &ViewsWindow::offerToSave);
   connect(Vault::instance(), &Vault::changed, this, &ViewsWindow::notifyUi);
   connect(PhoneLink::instance(), &PhoneLink::changed, this,
+          &ViewsWindow::notifyUi);
+  connect(Tailnet::instance(), &Tailnet::changed, this,
           &ViewsWindow::notifyUi);
   connect(tabs, &BrowserTabs::textsToTranslate, this,
           [this](int id, const QString& frame, const QString& json) {
@@ -1918,11 +1922,16 @@ void ViewsWindow::chooseFile(cef_file_dialog_mode_t mode, const QString& title,
 
 namespace {
 const CefRect kOverlayFolded(0, 0, 1, 1);
+constexpr int kOverlayFade = 100;  // a little more than popup.html takes
 }
 
 void ViewsWindow::ensureOverlay() {
   if (!window_ || shutting_down_) return;
   if (overlay_controller_) return;
+  overlay_fade_.setSingleShot(true);
+  overlay_fade_.setInterval(kOverlayFade);
+  overlay_fade_.callOnTimeout(this, &ViewsWindow::foldOverlay,
+                              Qt::UniqueConnection);
   overlay_ui_ = new ChromeUiView(ChromePart::kTop, tabs_->isPrivate(),
                                  "thb://chrome/popup.html");
   overlay_view_ = overlay_ui_->Create();
@@ -1979,6 +1988,7 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
                               bool passive) {
   if (!window_ || shutting_down_) return;
   if (!overlay_type_.isEmpty()) closeOverlay();
+  if (overlay_fade_.isActive()) foldOverlay();
   ensureOverlay();
   if (!overlay_controller_) return;
 
@@ -2087,6 +2097,7 @@ void ViewsWindow::closeOverlay() {
   const bool had_keys = !overlay_passive_ && !isSuggest(overlay_type_);
   const bool had_focus =
       overlay_focused_ || (had_keys && !overlay_keeps_focus_);
+  const bool fades = overlay_shown_ && !isSuggest(overlay_type_);
   overlay_type_.clear();
   if (had_keys) {
     setOverlayKeys(false, false);
@@ -2095,13 +2106,30 @@ void ViewsWindow::closeOverlay() {
   overlay_params_ = QJsonObject();
   overlay_passive_ = false;
   overlay_shown_ = false;
-  if (overlay_controller_) overlay_controller_->SetBounds(kOverlayFolded);
+  overlay_focused_ = false;
+  if (fades) {
+    overlay_fade_.start();
+  } else {
+    foldOverlay();
+  }
   if (had_focus) returnFocus();
   if (overlay_ui_) {
-    overlay_ui_->ExecuteJavaScript("window.thbOpen&&thbOpen({type:''})");
+    overlay_ui_->ExecuteJavaScript(
+        fades ? "window.thbOpen&&thbOpen({type:'',fades:true})"
+              : "window.thbOpen&&thbOpen({type:''})");
   }
   updateDragRegions();
   notifyUi();
+}
+
+void ViewsWindow::foldOverlay() {
+  overlay_fade_.stop();
+  if (overlay_controller_) overlay_controller_->SetBounds(kOverlayFolded);
+  // Clicked on while it was going.
+  if (overlay_focused_ && overlay_type_.isEmpty()) {
+    overlay_focused_ = false;
+    returnFocus();
+  }
 }
 
 void ViewsWindow::setOverlayKeys(bool navigation, bool escape) {
@@ -2271,6 +2299,7 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
   }
   QJsonObject phone = PhoneLink::instance()->json();
   if (!full) phone.remove("tabs");
+  phone["tailnet"] = Tailnet::instance()->json();
   state["phone"] = phone;
   state["downloads"] = dl_array;
   state["settings"] = settings;
@@ -2732,7 +2761,15 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     if (code.isEmpty()) return errorReply(QStringLiteral("서버 주소가 아닙니다"));
     reply["code"] = code;
   } else if (op == "linkEnd") {
+    const bool was_linked = PhoneLink::instance()->linked();
     PhoneLink::instance()->unlink();
+    // Or it would be back in a moment. This also ends a link that was only
+    // waiting for the phone.
+    if (was_linked) Tailnet::instance()->setAuto(false);
+  } else if (op == "linkAuto") {
+    Tailnet::instance()->setAuto(paramBool(params, "on"));
+  } else if (op == "linkLook") {
+    Tailnet::instance()->look();
   } else if (op == "linkFavorites") {
     PhoneLink::instance()->setSyncFavorites(paramBool(params, "on"));
   } else if (op == "linkTabs") {

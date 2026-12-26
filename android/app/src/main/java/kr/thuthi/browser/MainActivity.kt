@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
     lateinit var panel: Panel
     lateinit var downloads: Downloads
     lateinit var link: Link
+    lateinit var nearby: Nearby
     val translator = Translator()
 
     /** What WebViews are made with: its theme is the colour scheme pages see. */
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity() {
         downloads = Downloads(this)
         icons = Images.icons(pages.asset("panel.js"))
         link = Link(this)
+        nearby = Nearby(this, link)
         data.saved = { link.dataSaved() }
         forgetPrivate()
         applyRemote()
@@ -180,9 +182,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         link.setFront(true)
+        nearby.setFront(true)
     }
 
     override fun onStop() {
+        nearby.setFront(false)
         link.setFront(false)
         super.onStop()
     }
@@ -1023,10 +1027,9 @@ class MainActivity : ComponentActivity() {
     private fun dialog() = AlertDialog.Builder(this, if (dark) android.R.style.Theme_DeviceDefault_Dialog_Alert
         else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
 
-    fun ask(title: String, text: String, no: String, yes: String, refused: () -> Unit, agreed: () -> Unit) {
+    fun ask(title: String, text: String, no: String, yes: String, refused: () -> Unit, agreed: () -> Unit): AlertDialog =
         dialog().setTitle(title).setMessage(text).setNegativeButton(no) { _, _ -> refused() }
             .setPositiveButton(yes) { _, _ -> agreed() }.setOnCancelListener { refused() }.show()
-    }
 
     fun askHttpLogin(host: String, realm: String, refused: () -> Unit, agreed: (String, String) -> Unit) {
         val user = EditText(this).apply { hint = "사용자 이름"; setSingleLine() }
@@ -1163,6 +1166,16 @@ class MainActivity : ComponentActivity() {
                 .addOnFailureListener { typed() }
         } catch (_: Exception) {
             typed()
+        }
+    }
+
+    fun openTailscale() {
+        val app = packageManager.getLaunchIntentForPackage(TAILSCALE)
+            ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$TAILSCALE"))
+        try {
+            startActivity(app)
+        } catch (_: android.content.ActivityNotFoundException) {
+            notice("Tailscale을 열지 못했습니다")
         }
     }
 
@@ -1416,6 +1429,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAILSCALE = "com.tailscale.ipn"
         private const val ARRIVED = "pages from the computer"
     }
 }

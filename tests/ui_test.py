@@ -258,6 +258,10 @@ class Browser:
         opener = self.dir / "bin/xdg-open"
         opener.write_text(f'#!/bin/sh\necho "$1" >> "{self.dir}/opened"\n')
         opener.chmod(0o755)
+        # And for Tailscale, so that no real phone is asked for anything.
+        tailscale = self.dir / "bin/tailscale"
+        tailscale.write_text(f'#!/bin/sh\ncat "{self.dir}/tailscale.json" 2>/dev/null || echo "{{}}"\n')
+        tailscale.chmod(0o755)
         quiet = dict(env=self.env, cwd=self.dir, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
         self.helpers = [subprocess.Popen(
@@ -1575,10 +1579,10 @@ def link_phone(b):
     b.type("thb://chrome/settings.html#phone\n")
     b.expect("the settings", lambda: b.active()["title"], "설정")
     time.sleep(1)
-    b.click(1100, 295)  # another server
+    b.click(1100, 387)  # another server
     time.sleep(.5)
     b.type(f"http://127.0.0.1:{relay.server_port}")
-    b.click(1095, 223)
+    b.click(1095, 307)
     time.sleep(1)
     for _ in range(3):
         b.run("xdotool", "mousemove", "800", "343", "click", "1")
@@ -1588,6 +1592,7 @@ def link_phone(b):
     b.key("ctrl+a", "ctrl+v")
     b.wait(lambda: b.active()["title"].startswith("v:THB1"), "the code")
     other = phone.Phone(b.active()["title"][2:])
+    assert other.relay.endswith(str(relay.server_port)), "not to the real one"
     other.server = relay
     other.send({"k": "hello", "name": "Phone 1"})
     assert other.expect("hello")[1]["name"]
@@ -1675,6 +1680,77 @@ def test_phone(b):
     other.expect("page", 20)
     other.send({"k": "bye"})
     b.expect("the end", lambda: (b.profile / "thuthi-link.json").exists(), False)
+
+
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return s.getsockname()[1]
+
+
+DOOR, RELAY = free_port(), free_port()
+
+
+def tailnet(phone_online):
+    def node(name, system, address, user=7, **more):
+        return {"ID": name, "HostName": name, "OS": system, "UserID": user, "Online": True,
+                "TailscaleIPs": [address], **more}
+    return {"BackendState": "Running", "Self": node("desk", "linux", "100.64.0.1"), "Peer": {
+        "a": node("my phone", "android", "127.0.0.1", Online=phone_online),
+        # Not the user's own: nobody may knock there.
+        "b": node("theirs", "android", "127.0.0.2", user=8),
+        "c": node("shared", "android", "127.0.0.3", ShareeNode=True),
+        "d": node("tagged", "android", "127.0.0.4", Tags=["tag:x"]),
+        "e": node("laptop", "windows", "100.64.0.3", Active=True, CurAddr="192.0.2.1:1")}}
+
+
+@test("type.html", FILES={"tailscale.json": tailnet(False)},
+      CB_PHONE_PORT=str(DOOR), CB_LINK_RELAY=f"http://127.0.0.1:{RELAY}")
+def test_phone_over_tailscale(b):
+    """Nothing to scan and nothing to type: only a yes on the phone."""
+    relay = phone.serve(RELAY)
+    first = phone.Answer()
+    door = phone.Door(DOOR, first)
+    b.key("ctrl+t")
+    time.sleep(.5)
+    b.type("thb://chrome/settings.html#phone\n")
+    time.sleep(2)
+    assert not door.heard, "the phone is not there yet"
+    (b.dir / "tailscale.json").write_text(json.dumps(tailnet(True)))
+    switch = lambda: b.click(1108, 230)
+    setting = lambda: b.data().get("settings", {}).get("linkPhone", True)
+    switch()
+    b.expect("off", setting, False)
+    switch()
+    b.expect("on again", setting, True)
+    b.expect("a knock", lambda: len(door.heard), 1, 8)
+    assert door.heard[0]["app"] == "thuthi-browser" and door.heard[0]["name"], door.heard
+    first.give("no")
+    b.expect("no is no", setting, False)
+    time.sleep(1)
+    assert len(door.heard) == 1
+
+    door.answer = second = phone.Answer()
+    second.give("yes")
+    switch()
+    b.wait(lambda: door.code, "the code", 8)
+    other = phone.Phone(door.code)
+    other.send({"k": "hello", "name": "my phone"})
+    assert other.expect("hello")[1]["favorites"]
+    b.expect("the link", lambda: (b.profile / "thuthi-link.json").exists(), True)
+    other.send({"k": "askTabs"})
+    told = other.expect("tabs")[1]
+    assert [t["u"].split("/")[-1] for t in told["tabs"]] == ["type.html"], told
+    assert told["tailnet"]["name"] == "desk", told
+    assert {(d["name"], d["path"]) for d in told["tailnet"]["devices"]} == {("my phone", ""), ("laptop", "direct")}, told
+    # Unlinked on purpose, it does not come back by itself.
+    knocks = len(door.heard)
+    other.send({"k": "bye"})
+    b.expect("the end", lambda: (b.profile / "thuthi-link.json").exists(), False)
+    b.expect("off with it", setting, False)
+    time.sleep(1)
+    assert len(door.heard) == knocks
+    door.close()
+    relay.shutdown()
 
 
 @test("type.html")

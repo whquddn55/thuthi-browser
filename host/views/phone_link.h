@@ -48,6 +48,8 @@ class PhoneLink : public QObject {
 
  signals:
   void changed();
+  // The user, here or on the phone, wants no link any more.
+  void ended();
   void pageReceived(const QString& url, const QString& title);
 
  private:
@@ -72,6 +74,7 @@ class PhoneLink : public QObject {
   void receive(const QByteArray& body);
   void handle(const QJsonObject& message, const QByteArray& id);
   void hello();
+  void sendTabs();
 
   void send(const QJsonObject& message, bool until_read = false);
   void postNext();

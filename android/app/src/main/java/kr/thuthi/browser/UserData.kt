@@ -286,7 +286,7 @@ class UserData(context: Context) {
     companion object {
         private const val DEFAULTS = """{"searchEngine":"bing","theme":"system","restoreTabs":true,
             "addressBottom":false,"fixToolbar":true,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"desktopSites":false,"blockPopups":false,
-            "askDownload":false,"savePasswords":true,"lockVault":15,"translateTo":"ko",
+            "askDownload":false,"savePasswords":true,"linkComputer":true,"lockVault":15,"translateTo":"ko",
             "offerTranslation":true,"remote":false}"""
         private val CHOICES = mapOf(
             "searchEngine" to listOf("bing", "google", "naver"),

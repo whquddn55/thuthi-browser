@@ -24,7 +24,10 @@
     display: flex; align-items: center; justify-content: center;
     color: var(--text);
     position: relative;
+    transition: background var(--fast);
   }
+  .icon-btn svg { transition: transform var(--fast); }
+  .icon-btn:active:not(:disabled) svg { transform: scale(.86); }
   .icon-btn.small { width: var(--h2); height: var(--h2); }
   .icon-btn:hover { background: var(--hover); }
   .icon-btn:active, .icon-btn.open { background: var(--pressed); }
@@ -58,6 +61,7 @@
     border-radius: var(--r3) var(--r3) 0 0;
     position: relative;
     white-space: nowrap;
+    transition: background var(--fast);
   }
   /* hairline between two inactive tabs */
   .tab::before {
@@ -117,6 +121,15 @@
   .ready .tab { animation: tab-in var(--fast); }
   .ready .vtab { animation: fade-in var(--fast); }
   @keyframes fade-in { from { opacity: 0; } }
+  .tab.leaving, .vtab.leaving { position: fixed; z-index: 1; min-width: 0; margin: 0; overflow: hidden; pointer-events: none; }
+  /* what comes into the toolbar, or changes there */
+  .ready .toolbar-right > .icon-btn, .ready .address-wrap > .icon-btn, .ready .badge { animation: thb-pop var(--slow); }
+  .ready #navReload svg, .ready .group-chip { animation: thb-fade var(--slow); }
+  .ready #addressStar.active svg { animation: thb-bounce var(--slow); }
+  .ready .findbar > *, .ready .favbar > * { animation: thb-drop var(--slow); }
+  .sidebar-header, .sidebar-list { animation: thb-aside var(--slow); }
+  .ready .vgroup-members, .ready .vgroup-header { animation: thb-drop var(--fast); }
+  .titlebar, .toolbar, .favbar, .findbar, .sidebar { transition: background-color var(--slow); }
   .tab.dragging, .vtab.dragging { z-index: 2; background: var(--surface); box-shadow: var(--shadow); }
   .tearing { opacity: .45; }
 
@@ -447,18 +460,37 @@
     const t = document.createElement('template');
     t.innerHTML = html;
     const before = new Map();
-    for (const el of parent.querySelectorAll('[data-tab]')) before.set(el, el.getBoundingClientRect());
+    // The button behind the last tab moves with them.
+    const button = parent.parentNode.querySelector('#newTabBtn');
+    for (const el of [...parent.querySelectorAll('[data-tab]'), ...(button ? [button] : [])]) before.set(el, el.getBoundingClientRect());
     morphChildren(parent, t.content);
     // Slide tabs from where they were instead of jumping.
     for (const [el, old] of before) {
+      if (!el.isConnected) leave(el, old);
       if (!el.isConnected || (drag && drag.started && drag.id === el.dataset.tab)) continue;
       const now = el.getBoundingClientRect();
       const dx = old.left - now.left, dy = old.top - now.top;
       if (Math.abs(dx) + Math.abs(dy) < 2) continue;
       el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }],
-                 { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 120, easing: 'cubic-bezier(.2,0,0,1)' });
+                 { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180, easing: 'cubic-bezier(.3,0,.3,1)' });
     }
     followPointer();
+  }
+
+  // A closed tab shrinks away over the others, which have moved up already: the
+  // next click is for what is there now.
+  function leave(el, at) {
+    if (!document.body.classList.contains('ready') || !at.width || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const group = el.closest('[style*="--gc"]');
+    const ghost = el.cloneNode(true);
+    for (const n of [ghost, ...ghost.querySelectorAll('*')]) for (const name of Object.keys(n.dataset)) delete n.dataset[name];
+    ghost.classList.add('leaving');
+    ghost.setAttribute('aria-hidden', 'true');
+    if (group) ghost.style.setProperty('--gc', group.style.getPropertyValue('--gc'));
+    Object.assign(ghost.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, animation: 'none' });
+    document.body.append(ghost);
+    ghost.animate(PART === 'sidebar' ? [{}, { height: 0, opacity: 0 }] : [{}, { width: 0, paddingLeft: 0, paddingRight: 0, opacity: 0 }],
+      { duration: 180, easing: 'cubic-bezier(.3,0,.3,1)' }).onfinish = () => ghost.remove();
   }
 
   function renderTopTabs(s) {

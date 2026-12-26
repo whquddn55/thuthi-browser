@@ -60,6 +60,15 @@ function later(op, args, then) {
 
 // ---- the views: { title, sheet, html }
 
+const SYSTEMS = { linux: '리눅스', windows: 'Windows', macOS: 'macOS', android: '안드로이드', iOS: 'iOS' };
+/** The user's devices, which only the computer can see. */
+function tailnet(net) {
+  if (!net.address) return '';
+  const line = (d, about, on) => `<div class="row"><span class="dot ${on ? 'on' : ''}"></span><span class="text"><span class="name">${esc(d.name)}</span><span class="desc">${about} · ${esc(d.address)}</span></span></div>`;
+  return `<h2>Tailscale 기기 (켜짐 ${net.devices.filter((d) => d.online).length + 1}대)</h2><div class="card">${line(net, 'PC', true)}${net.devices.map((d) =>
+    line(d, d.address === S.nearby.address ? '이 폰' : `${SYSTEMS[d.os] || esc(d.os)}, ${d.online ? '켜져 있음' : '꺼져 있음'}`, d.online)).join('')}</div>`;
+}
+
 const VIEWS = {
   menu() {
     const p = S.page;
@@ -290,14 +299,24 @@ const VIEWS = {
   pc(v) {
     const l = S.link;
     const wrong = message ? `<div class="note wrong">${esc(message)}</div>` : '';
-    if (l.state === 'none') return { title: 'PC 연결', html: `
+    if (l.state === 'none') {
+      if (!v.looked) { v.looked = true; setTimeout(() => call('linkLook')); }
+      const near = S.nearby;
+      return { title: 'PC 연결', html: `
       <div class="note" style="margin-top:0">PC용 thuthi-browser와 연결하면 보던 페이지를 서로 보내고, PC에 열린 탭을 보고, 즐겨찾기를 함께 씁니다. 같은 와이파이가 아니어도 됩니다.</div>
+      <h2>Tailscale로 저절로 연결</h2>
+      ${near.address ? `<div class="empty small"><div class="spinner"></div>${near.asking ? 'PC를 찾았습니다.' : 'PC를 찾는 중입니다. 같은 Tailscale 계정의 PC에서 thuthi-browser를 켜 두면 곧 물어봅니다. 1분이 지나도 못 찾으면 PC 설정의 휴대폰 연결에서 스위치가 켜져 있는지 확인하세요.'}</div>
+      <div class="note">이 폰의 Tailscale 주소 ${esc(near.address)}</div>`
+        : `<div class="note" style="margin-top:0">이 폰에서 Tailscale이 꺼져 있습니다. 켜면 코드 없이 연결됩니다.</div><div class="actions"><button class="btn primary" data-op="openTailscale">Tailscale 열기</button></div>`}
+      <div class="card"><button class="row wide" role="switch" aria-checked="${near.auto}" data-op="linkAuto"><span class="text"><span class="name">언제나 찾기</span><span class="desc">이 화면을 열지 않아도 앱을 쓰는 동안 PC를 찾습니다</span></span><span class="switch"></span></button></div>
+      <h2>QR 코드로 연결</h2>
       <ol class="steps"><li>PC에서 thuthi-browser의 설정 → 휴대폰 연결을 엽니다.</li><li>연결하기를 누르면 QR 코드가 나옵니다.</li><li>아래 버튼을 누르고 그 코드를 비춥니다.</li></ol>
-      <div class="actions"><button class="btn primary" data-op="linkScan">QR 코드 찍기</button></div>
+      <div class="actions"><button class="btn" data-op="linkScan">QR 코드 찍기</button></div>
       <h2>찍을 수 없을 때</h2>
       <label class="field">PC에 나온 글자<input class="input" id="code" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="THB1-…" data-last></label>${wrong}
       <div class="actions"><button class="btn" data-op="linkPair" data-enter>연결</button></div>
-      <div class="note">두 기기는 인터넷의 중계 서버(ntfy.sh)에서 만납니다. 내용은 PC 화면의 코드로만 풀 수 있게 암호화하므로 서버는 읽지 못합니다.</div>` };
+      <div class="note">두 기기는 인터넷의 중계 서버(ntfy.sh)에서 만납니다. 내용은 두 기기만 아는 열쇠로 암호화하므로 서버는 읽지 못합니다.</div>` };
+    }
     if (l.state === 'pairing') return { title: 'PC 연결', html: `<div class="empty"><div class="spinner"></div>${l.problem === 'offline' ? '서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.' : l.late ? 'PC가 아직 답하지 않습니다. PC에 코드가 그대로 떠 있는지 확인하고, 아니면 새 코드로 다시 하세요.' : 'PC를 기다리는 중입니다.'}</div>
       <div class="actions"><button class="btn" data-op="linkEnd">취소</button></div>` };
     if (!v.asked) { v.asked = true; setTimeout(() => call('linkAsk')); }
@@ -307,7 +326,8 @@ const VIEWS = {
       ${l.vault ? `<div class="card">${row('linkVault', '', icon('key'), 'PC가 보낸 비밀번호 금고 가져오기', 'PC에서 쓰는 금고 비밀번호로 엽니다')}</div>` : ''}
       <div class="actions"><button class="btn primary" data-op="linkSend" ${S.page.web && !S.page.private ? '' : 'disabled'}>보고 있는 페이지를 PC로 보내기</button></div>
       <h2>PC에 열린 탭</h2>
-      ${l.tabs.map((t) => row('openNew', `data-url="${esc(t.url)}"`, site('', t.title), t.title, host(t.url))).join('') || `<div class="note">${l.tabsKnown ? '열린 탭이 없습니다.' : 'PC에서 브라우저가 켜져 있으면 곧 나옵니다.'}</div>`}` };
+      ${l.tabs.map((t) => row('openNew', `data-url="${esc(t.url)}"`, site('', t.title), t.title, host(t.url))).join('') || `<div class="note">${l.tabsKnown ? '열린 탭이 없습니다.' : 'PC에서 브라우저가 켜져 있으면 곧 나옵니다.'}</div>`}
+      ${tailnet(l.tailnet)}` };
   },
   pcMenu: () => S.link.state === 'linked' ? { sheet: true, title: S.link.name, html: `
       <button class="row wide" role="switch" aria-checked="${S.link.favorites}" data-op="linkFavorites"><span class="text"><span class="name">즐겨찾기 함께 쓰기</span><span class="desc">한쪽에서 추가하거나 지우면 다른 쪽에도 반영됩니다</span></span><span class="switch"></span></button>
@@ -387,6 +407,9 @@ function render(fresh = false) {
   const kept = fresh ? null : { scroll: panel.querySelector('main')?.scrollTop, focus: document.activeElement?.id,
     values: [...panel.querySelectorAll('input[id], select[id]')].map((e) => [e.id, e.value, e.selectionStart]) };
   const before = fresh && way ? null : places();
+  const switches = () => [...panel.querySelectorAll('[role=switch]')];
+  const were = before && switches().map((el) => el.getAttribute('aria-checked'));
+  const title = panel.querySelector('h1')?.textContent;
   const scrim = $('scrim').hidden;
   const wasSheet = !panel.hidden && panel.classList.contains('sheet');
   panel.className = what.sheet ? 'sheet' : '';
@@ -394,6 +417,16 @@ function render(fresh = false) {
   panel.hidden = false;
   $('scrim').hidden = !what.sheet;
   if (before) {
+    // These are new elements, so they start from what the old ones showed.
+    const now = switches();
+    if (now.length === were.length) now.forEach((el, i) => {
+      const is = el.getAttribute('aria-checked');
+      if (is === were[i]) return;
+      el.setAttribute('aria-checked', were[i]);
+      el.querySelector('.switch')?.getBoundingClientRect();
+      el.setAttribute('aria-checked', is);
+    });
+    if (title !== panel.querySelector('h1')?.textContent) move(panel.querySelector('main'), { opacity: 0, transform: 'translateY(12px)' });
     // What moved goes there, and what is new comes up.
     for (const [name, at] of places()) {
       const was = before.get(name);

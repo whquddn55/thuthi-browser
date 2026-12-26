@@ -67,6 +67,8 @@ set(VIEWS_SRCS
   site_data.h
   suggestions.cpp
   suggestions.h
+  tailnet.cpp
+  tailnet.h
   thb_scheme.h
   views_window.cpp
   views_window.h

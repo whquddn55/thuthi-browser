@@ -45,6 +45,7 @@ struct Settings {
   QString download_dir;      // empty: ~/Downloads
   bool ask_download = false;
   bool save_passwords = true;
+  bool link_phone = true;  // without a code, over Tailscale
   int lock_vault = 15;  // minutes without use; 0 is not before the end
   QString translate_to = "ko";
 };

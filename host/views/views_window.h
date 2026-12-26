@@ -5,6 +5,7 @@
 #include <QList>
 #include <QObject>
 #include <QStringList>
+#include <QTimer>
 #include <atomic>
 #include <functional>
 
@@ -140,6 +141,7 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   void sendOverlayOpen();
   void placeOverlay(int height);
   void closeOverlay();
+  void foldOverlay();
   void setOverlayKeys(bool navigation, bool escape);
   void syncPrompt();
 
@@ -208,6 +210,7 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   bool overlay_focused_ = false;  // the user clicked into it
   bool overlay_keeps_focus_ = false;  // the page is still being typed into
   QElapsedTimer overlay_opened_;
+  QTimer overlay_fade_;  // until the closed one is out of sight
   QElapsedTimer chrome_asked_;  // when focus was last sent to the chrome UI
   int overlay_x_ = 0;
   int overlay_y_ = 0;

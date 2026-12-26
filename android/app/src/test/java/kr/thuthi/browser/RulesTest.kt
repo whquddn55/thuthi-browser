@@ -96,6 +96,12 @@ class RulesTest {
         assertEquals(theirs, SharedFavorites.of(now))
     }
 
+    @Test fun tailscaleAddresses() {
+        val own = { text: String -> Nearby.isTailscale(java.net.InetAddress.getByName(text)) }
+        for (good in listOf("100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1")) assertTrue(good, own(good))
+        for (bad in listOf("100.63.0.1", "100.128.0.1", "10.0.0.1", "192.168.0.2", "127.0.0.1", "fd7a:115c:a1e1::1", "::1")) assertFalse(bad, own(bad))
+    }
+
     @Test fun toolbars() {
         assertTrue(Toolbar.valid("back,forward,newTab,tabs,menu"))
         assertTrue(Toolbar.valid("menu"))

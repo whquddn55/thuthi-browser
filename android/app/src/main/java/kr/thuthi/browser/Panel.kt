@@ -141,6 +141,7 @@ class Panel(private val app: MainActivity) {
 
     fun close() {
         if (!isOpen && !suggesting) return
+        app.nearby.setLooking(false)
         val had = view.hasFocus()
         val moves = isOpen && android.animation.ValueAnimator.areAnimatorsEnabled()
         isOpen = false
@@ -207,6 +208,7 @@ class Panel(private val app: MainActivity) {
             .put("workspaces", app.data.workspacesJson())
             .put("canBePrivate", app.canBePrivate)
             .put("link", app.link.json())
+            .put("nearby", app.nearby.json())
             .put("mostButtons", Toolbar.MOST)
             .put("buttons", JSONObject().apply { for ((id, b) in Toolbar.BUTTONS) put(id, JSONObject().put("icon", b.icon).put("label", b.label)) })
             .put("isDefault", app.isDefault)
@@ -329,7 +331,16 @@ class Panel(private val app: MainActivity) {
 
             "linkScan" -> app.scanCode({ run("thbTyped()") }) { code -> pair(code) }
             "linkPair" -> return JSONObject().put("wrong", app.link.pair(a.getString("code")).orEmpty())
-            "linkEnd" -> app.link.end(true)
+            "linkEnd" -> {
+                if (app.link.linked) data.set("linkComputer", false) // or it would be back in a moment
+                app.link.end(true)
+            }
+            "linkLook" -> app.nearby.setLooking(true)
+            "linkAuto" -> {
+                data.set("linkComputer", !data.flag("linkComputer"))
+                app.nearby.update()
+            }
+            "openTailscale" -> app.openTailscale()
             "linkAsk" -> app.link.askForTabs()
             "linkFavorites" -> app.link.setSyncFavorites(!app.link.syncFavorites)
             "linkSend" -> tab?.takeIf { !it.private }?.let { close(); app.sendToComputer(it.url, it.title) }

@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import re
+import socket
 import struct
 import sys
 import threading
@@ -137,6 +138,41 @@ class Relay(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+# ---- the app at the phone's Tailscale address
+
+class Door:
+    """Waits for the computer to knock. |answer| is what the user presses."""
+    def __init__(self, port, answer):
+        self.answer, self.heard, self.code = answer, [], None
+        self.socket = socket.create_server(("127.0.0.1", port))
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        try:
+            while True:
+                guest = self.socket.accept()[0]
+                with guest, guest.makefile("rw") as talk:
+                    say = lambda what: (talk.write(json.dumps({"k": what}) + "\n"), talk.flush())
+                    self.heard.append(json.loads(talk.readline()))
+                    say("wait")
+                    self.answer.wait()
+                    say(self.answer.what)
+                    line = talk.readline()
+                    if line:
+                        self.code = json.loads(line)["code"]
+        except OSError:
+            pass
+
+    def close(self):
+        self.socket.close()
+
+
+class Answer(threading.Event):
+    def give(self, what):
+        self.what = what
+        self.set()
 
 
 # ---- the phone
