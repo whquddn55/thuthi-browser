@@ -271,7 +271,7 @@ void Tailnet::knock(const Device& phone) {
   socket->setProperty("device", phone.id);
   socket->setProxy(QNetworkProxy::NoProxy);
   socket->setReadBufferSize(2 * kLongestLine);
-  connect(socket, &QTcpSocket::connected, this, [this, socket]() {
+  connect(socket, &QTcpSocket::connected, this, [socket]() {
     const QJsonObject hi{{"app", "thuthi-browser"},
                          {"k", "hi"},
                          {"name", QSysInfo::machineHostName()}};
