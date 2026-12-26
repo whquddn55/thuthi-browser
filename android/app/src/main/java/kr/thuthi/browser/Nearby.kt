@@ -17,10 +17,10 @@ import java.net.ServerSocket
 import java.net.Socket
 
 /**
- * Linking with the computer without a code, over Tailscale (host/views/tailnet.*,
+ * Linking with the computer over Tailscale (host/views/tailnet.*,
  * which says how it works). The computer looks for the phone; here somebody has
  * to answer. That is only so at the phone's Tailscale address, while the app is
- * in front and has no computer yet.
+ * in front and has no computer yet, or cannot reach it and the user is looking.
  */
 class Nearby(private val app: MainActivity, private val link: Link) {
     private val handler = Handler(Looper.getMainLooper())
@@ -50,6 +50,9 @@ class Nearby(private val app: MainActivity, private val link: Link) {
         update()
     }
 
+    /** The computer may have forgotten the phone, and look for it again. */
+    private fun free() = link.state == "none" || link.linked && !link.connected
+
     /** Opens or closes the door, whichever is right by now. */
     fun update() {
         watch(front)
@@ -59,7 +62,7 @@ class Nearby(private val app: MainActivity, private val link: Link) {
             address = shown
             app.changed()
         }
-        val open = now != null && link.state == "none" && (looking || app.data.flag("linkComputer"))
+        val open = now != null && free() && (looking || app.data.flag("linkComputer") && link.state == "none")
         if (open && server?.inetAddress == now) return
         close()
         if (open) listen(now!!)
@@ -72,7 +75,7 @@ class Nearby(private val app: MainActivity, private val link: Link) {
         watching = null
         if (!on) return
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = again()
+            override fun onAvailable(network: Network) = again().also { handler.postDelayed({ link.retry() }, 700) }
             override fun onLost(network: Network) = again()
             private fun again() {
                 handler.removeCallbacks(soon)
@@ -90,7 +93,7 @@ class Nearby(private val app: MainActivity, private val link: Link) {
         server?.let { runCatching { it.close() } }
         server = null
         // Not one that is being linked right now: that is how it ends.
-        if (!asking && link.state == "none") hangUp()
+        if (!asking && free()) hangUp()
     }
 
     private fun hangUp() {
@@ -140,24 +143,29 @@ class Nearby(private val app: MainActivity, private val link: Link) {
         // What Tailscale calls it, which nobody else can claim.
         val known = from.canonicalHostName.takeIf { it.endsWith(".ts.net") || it.endsWith(".ts.net.") }?.substringBefore('.')
         val name = known ?: SharedFavorites.clean(hi.optString("name")).take(60).ifBlank { "PC" }
-        say(socket, JSONObject().put("k", "wait"))
+        say(socket, JSONObject().put("k", "wait").put("v", VERSION))
         handler.post { ask(socket, name, from.hostAddress.orEmpty()) }
-        // The user takes the time they need. The answer to "yes" is the code.
+        // The user takes the time they need. The answer to "yes" is the key.
         socket.soTimeout = 3 * 60_000
         val answer = JSONObject(line(lines) ?: return)
-        if (answer.optString("k") != "code") return
-        val code = answer.optString("code")
-        handler.post { if (agreed === socket && link.state == "none") link.pair(code)?.let { app.notice(it) } }
+        if (answer.optString("k") != "link") {
+            // An older version answers with a code.
+            handler.post { app.notice("PC의 thuthi-browser를 새 버전으로 바꾸세요") }
+            return
+        }
+        val key = android.util.Base64.decode(answer.optString("secret"), android.util.Base64.DEFAULT)
+        // To where the knock came from, whatever else it says.
+        handler.post { if (agreed === socket && free()) link.begin(key, from.hostAddress.orEmpty(), answer.optInt("port")) }
     }
 
     @Volatile private var agreed: Socket? = null
 
     private fun ask(socket: Socket, name: String, address: String) {
-        if (guest !== socket || socket.isClosed || link.state != "none" || !front) return
+        if (guest !== socket || socket.isClosed || !free() || !front) return
         asking = true
         app.changed()
         dialog = app.ask("$name 와(과) 연결할까요?",
-            "같은 Tailscale에 있는 PC입니다 ($address). 연결하면 즐겨찾기를 함께 쓰고, 서로의 열린 탭을 보고, 페이지를 주고받습니다. 비밀번호와 시크릿 탭은 보내지 않습니다.",
+            "같은 Tailscale에 있는 PC입니다 ($address). 연결하면 즐겨찾기를 함께 쓰고, 서로의 열린 탭을 보고, 페이지를 주고받습니다. 모두 두 기기 사이에서만 오갑니다. 비밀번호와 시크릿 탭은 보내지 않습니다.",
             "안 함", "연결", {
                 asking = false
                 dialog = null
@@ -194,6 +202,7 @@ class Nearby(private val app: MainActivity, private val link: Link) {
 
     companion object {
         private const val PORT = 47815 // tailnet.cpp
+        private const val VERSION = 2
 
         /** 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
         fun isTailscale(address: InetAddress): Boolean {

@@ -15,6 +15,7 @@
 namespace {
 
 constexpr quint16 kPhonePort = 47815;  // Nearby.kt
+constexpr int kVersion = 2;  // of what the two say to each other
 constexpr int kConnectTime = 4000;
 constexpr int kAnswerTime = 3 * 60 * 1000;  // the user may be asked first
 constexpr int kReadTime = 5000;
@@ -116,6 +117,7 @@ void Tailnet::read(std::function<void()> done) {
   if (process_) return;
   const auto finish = [this]() {
     read_at_.start();
+    emit wasRead();
     for (const auto& call : std::exchange(waiting_, {})) call();
   };
   const QString program = Program();
@@ -198,13 +200,22 @@ void Tailnet::take(const QByteArray& status) {
 
 // ------------------------------------------------------------------ the phone
 
+bool Tailnet::isPhone(const QString& address) const {
+  return std::any_of(devices_.begin(), devices_.end(),
+                     [&address](const Device& device) {
+                       return device.os == "android" &&
+                              device.address == address;
+                     });
+}
+
 bool Tailnet::wanted() const {
   return !over_ && UserData::instance()->settings().link_phone &&
-         PhoneLink::instance()->json()["state"].toString() == "none";
+         PhoneLink::instance()->idle() && !old_app_;
 }
 
 void Tailnet::look() {
   since_.start();
+  old_app_ = false;
   read([this]() {
     if (wanted()) tick();
   });
@@ -299,9 +310,16 @@ void Tailnet::knock(const Device& phone) {
 
 void Tailnet::hear(QTcpSocket* socket) {
   while (socket->canReadLine()) {
-    const QString said = QJsonDocument::fromJson(socket->readLine(kLongestLine))
-                             .object()["k"]
-                             .toString();
+    const QJsonObject line =
+        QJsonDocument::fromJson(socket->readLine(kLongestLine)).object();
+    const QString said = line["k"].toString();
+    if (said == "wait" && line["v"].toInt() != kVersion) {
+      hangUp();
+      old_app_ = true;  // until the user looks at it again
+      timer_.stop();
+      setPhone("old");
+      return;
+    }
     if (said == "wait") {
       setPhone("asked");
     } else if (said == "no") {
@@ -309,8 +327,11 @@ void Tailnet::hear(QTcpSocket* socket) {
       setPhone("refused");
       return;
     } else if (said == "yes" && wanted()) {
-      const QString code = PhoneLink::instance()->pair(QString());
-      const QJsonObject reply{{"k", "code"}, {"code", code}};
+      const QJsonObject reply = PhoneLink::instance()->begin();
+      if (reply.isEmpty()) {
+        socket->abort();
+        return;
+      }
       socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
       setPhone(QString());
       return;

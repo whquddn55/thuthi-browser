@@ -1571,35 +1571,47 @@ def test_vault_file_survives(b):
     b.expect("the damaged file is kept", kept, [old_file[:200]], 10)
 
 
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return s.getsockname()[1]
+
+
+def tailnet(phone_online=True):
+    def node(name, system, address, user=7, **more):
+        return {"ID": name, "HostName": name, "OS": system, "UserID": user, "Online": True,
+                "TailscaleIPs": [address], **more}
+    return {"BackendState": "Running", "Self": node("desk", "linux", "127.0.0.1"), "Peer": {
+        "a": node("my phone", "android", "127.0.0.1", Online=phone_online),
+        # Not the user's own: nobody may knock there.
+        "b": node("theirs", "android", "127.0.0.2", user=8),
+        "c": node("shared", "android", "127.0.0.3", ShareeNode=True),
+        "d": node("tagged", "android", "127.0.0.4", Tags=["tag:x"]),
+        "e": node("laptop", "windows", "100.64.0.3", Active=True, CurAddr="192.0.2.1:1")}}
+
+
+def with_phone():
+    return {"FILES": {"tailscale.json": tailnet()}, "CB_PHONE_PORT": str(free_port()), "CB_LINK_PORT": str(free_port())}
+
+
 def link_phone(b):
-    """Pairs a stand-in for the phone, the way a user would without a camera."""
-    relay = phone.serve()
+    """The settings open in a tab of their own, and a phone that said yes."""
+    answer = phone.Answer()
+    answer.give("yes")
+    door = phone.Door(int(b.env["CB_PHONE_PORT"]), answer)
     b.key("ctrl+t")
     time.sleep(.5)
     b.type("thb://chrome/settings.html#phone\n")
     b.expect("the settings", lambda: b.active()["title"], "설정")
-    time.sleep(1)
-    b.click(1100, 387)  # another server
+    b.wait(lambda: door.key, "the key", 20)
+    door.close()
+    other = phone.Phone(door.key)
+    assert other.port == int(b.env["CB_LINK_PORT"]), door.key
+    assert other.call("Phone 1")["name"]
     time.sleep(.5)
-    b.type(f"http://127.0.0.1:{relay.server_port}")
-    b.click(1095, 307)
-    time.sleep(1)
-    for _ in range(3):
-        b.run("xdotool", "mousemove", "800", "343", "click", "1")
-    b.key("ctrl+c", "ctrl+1")
-    b.click(400, 158)
-    time.sleep(.5)
-    b.key("ctrl+a", "ctrl+v")
-    b.wait(lambda: b.active()["title"].startswith("v:THB1"), "the code")
-    other = phone.Phone(b.active()["title"][2:])
-    assert other.relay.endswith(str(relay.server_port)), "not to the real one"
-    other.server = relay
-    other.send({"k": "hello", "name": "Phone 1"})
-    assert other.expect("hello")[1]["name"]
     return other
 
 
-@test("type.html", "a.html")
+@test("type.html", "a.html", **with_phone())
 def test_phone(b):
     other = link_phone(b)
     b.key("ctrl+2")
@@ -1621,19 +1633,33 @@ def test_phone(b):
     other.expect("ack")
     b.expect("a page behind this one", b.names, "type a settings#phone *b guide")
     other.send(body, first)
-    other.send(body, at=1)
     other.send({**body, "url": "file:///etc/passwd"})
     other.expect("ack")
-    other.post(b"nonsense")
-    secret, other.secret = other.secret, bytes(16)  # to the right place with a wrong key
-    sealed = base64.b64encode(phone.seal(other.sub("key to computer"), b"12345678\0\1" + b"x"))
-    other.secret = secret
-    other.post(sealed)
+    # Whoever does not know the key gets nothing, not even a word.
+    strangers = [b"nonsense", b"GET / HTTP/1.1\r\n\r", b"x" * 5000]
+    for line in strangers:
+        stranger = phone.Phone({"k": "link", "secret": base64.b64encode(bytes(16)), "port": other.port})
+        stranger.call(None)
+        stranger.say(line)
+        assert stranger.hung_up() and not stranger.got, line
+    stranger.call(None)
+    stranger.send({"k": "hello", "name": "stranger"})
+    assert stranger.hung_up() and not stranger.got
+    stranger.secret = other.secret
+    stranger.call(None)
+    stranger.send({"k": "hello", "name": "from long ago"}, at=1)
+    assert stranger.hung_up() and not stranger.got
+    stranger.call(None)
+    stranger.send({"k": "askTabs"})  # the right key, but no hello
+    assert stranger.hung_up() and not stranger.got
+    other.say(b"")
+    other.expect("still here")
     other.send({"k": "askTabs"})
     tabs = [t["u"].split("/")[-1] for t in other.expect("tabs")[1]["tabs"]]
     assert tabs == ["type.html", "a.html", "b.html", "guide.html"], tabs
 
     # Favorites come together, and then follow what either side does.
+    b.expect("its title", lambda: b.active()["title"], "b")
     b.key("ctrl+d")
     time.sleep(.5)
     b.key("Escape")
@@ -1657,65 +1683,53 @@ def test_phone(b):
     other.send({"k": "favorites", "from": [renamed], "items": wire})
     b.expect("two is gone", lambda: sorted(titles()), ["News", "a", "b", "uno"], 6)
     time.sleep(1)
-    other.receive()
-    other.got.clear()
+    other.forget()
     # A phone that lost everything takes nothing away.
     other.send({"k": "favorites", "from": [phone.favorites_hash(wire)], "items": []})
     assert len(other.expect("favorites")[1]["items"]) == 4
     assert len(titles()) == 4
 
-    # It stays linked over a restart, and hears what came meanwhile.
+    # It stays linked over a restart. What is sent while the phone is away
+    # stays here until it comes back, and until it says that it has it.
     b.quit()
-    other.send({**body, "url": b.url("welcome.html")})
+    assert other.hung_up()
     b.start()
-    b.expect("the page sent meanwhile", lambda: "welcome" in b.names(), True, 8)
-    other.server.refuse = 429
+    time.sleep(1)
     b.click(1236, 117)
-    b.expect("the panel asked for the tabs", lambda: other.server.refused > 0, True)
-    time.sleep(1)
+    time.sleep(.6)
     b.click(1000, 209)
-    time.sleep(1)
-    other.server.refuse = 0
+    time.sleep(.5)
+    waiting = json.loads((b.profile / "thuthi-link.json").read_text())["outbox"]
+    assert [o["message"]["k"] for o in waiting] == ["page"], waiting
     other.got.clear()
-    other.expect("page", 20)
-    other.send({"k": "bye"})
+    other.call()
+    other.expect("page")
+    outbox = lambda: json.loads((b.profile / "thuthi-link.json").read_text())["outbox"]
+    b.expect("nothing is left to send", outbox, [])
+    # The newer of two connections is the phone.
+    again = phone.Phone({"k": "link", "secret": base64.b64encode(other.secret), "port": other.port})
+    again.call()
+    assert other.hung_up()
+    again.send({"k": "bye"})
     b.expect("the end", lambda: (b.profile / "thuthi-link.json").exists(), False)
+    try:
+        socket.create_connection(("127.0.0.1", other.port), timeout=2).close()
+        raise AssertionError("the port is still open")
+    except ConnectionRefusedError:
+        pass
 
 
-def free_port():
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        return s.getsockname()[1]
-
-
-DOOR, RELAY = free_port(), free_port()
-
-
-def tailnet(phone_online):
-    def node(name, system, address, user=7, **more):
-        return {"ID": name, "HostName": name, "OS": system, "UserID": user, "Online": True,
-                "TailscaleIPs": [address], **more}
-    return {"BackendState": "Running", "Self": node("desk", "linux", "100.64.0.1"), "Peer": {
-        "a": node("my phone", "android", "127.0.0.1", Online=phone_online),
-        # Not the user's own: nobody may knock there.
-        "b": node("theirs", "android", "127.0.0.2", user=8),
-        "c": node("shared", "android", "127.0.0.3", ShareeNode=True),
-        "d": node("tagged", "android", "127.0.0.4", Tags=["tag:x"]),
-        "e": node("laptop", "windows", "100.64.0.3", Active=True, CurAddr="192.0.2.1:1")}}
-
-
-@test("type.html", FILES={"tailscale.json": tailnet(False)},
-      CB_PHONE_PORT=str(DOOR), CB_LINK_RELAY=f"http://127.0.0.1:{RELAY}")
+@test("type.html", **{**with_phone(), "FILES": {"tailscale.json": tailnet(False)}})
 def test_phone_over_tailscale(b):
-    """Nothing to scan and nothing to type: only a yes on the phone."""
-    relay = phone.serve(RELAY)
+    """Nothing to type: only a yes on the phone."""
     first = phone.Answer()
-    door = phone.Door(DOOR, first)
+    door = phone.Door(int(b.env["CB_PHONE_PORT"]), first)
     b.key("ctrl+t")
     time.sleep(.5)
     b.type("thb://chrome/settings.html#phone\n")
     time.sleep(2)
     assert not door.heard, "the phone is not there yet"
-    (b.dir / "tailscale.json").write_text(json.dumps(tailnet(True)))
+    (b.dir / "tailscale.json").write_text(json.dumps(tailnet()))
     switch = lambda: b.click(1108, 230)
     setting = lambda: b.data().get("settings", {}).get("linkPhone", True)
     switch()
@@ -1732,10 +1746,9 @@ def test_phone_over_tailscale(b):
     door.answer = second = phone.Answer()
     second.give("yes")
     switch()
-    b.wait(lambda: door.code, "the code", 8)
-    other = phone.Phone(door.code)
-    other.send({"k": "hello", "name": "my phone"})
-    assert other.expect("hello")[1]["favorites"]
+    b.wait(lambda: door.key, "the key", 8)
+    other = phone.Phone(door.key)
+    assert other.call()["favorites"]
     b.expect("the link", lambda: (b.profile / "thuthi-link.json").exists(), True)
     other.send({"k": "askTabs"})
     told = other.expect("tabs")[1]
@@ -1750,10 +1763,9 @@ def test_phone_over_tailscale(b):
     time.sleep(1)
     assert len(door.heard) == knocks
     door.close()
-    relay.shutdown()
 
 
-@test("type.html")
+@test("type.html", **with_phone())
 def test_vault_to_the_phone(b):
     make_vault(b)
     b.key("ctrl+l")

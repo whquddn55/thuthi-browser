@@ -512,13 +512,11 @@
         <div class="footer"><span class="note grow">${esc(tailnetNote(net))}</span><button class="btn primary" data-op="openSettings" data-section="phone">연결하기</button></div>`;
     }
     const tab = (s.tabs || []).find((t) => t.active);
-    const note = phone.problem === 'offline' ? '서버에 연결하지 못해 다시 시도하는 중입니다'
-      : phone.problem === 'limit' ? '서버가 하루에 받는 양을 넘어 나중에 보냅니다'
-      : phone.waiting ? `휴대폰이 받기를 기다리는 것 ${phone.waiting}개` : '';
+    const note = phone.waiting ? `휴대폰이 받기를 기다리는 것 ${phone.waiting}개` : '';
     const tabs = phone.tabs || [];
     return panelHeader('휴대폰', phone.name) +
       `<div class="list">
-        <button class="item" data-op="linkSend" ${tab && isWeb(tab.url) && !SENT ? '' : 'disabled'}><span class="ico">${SENT ? I.check : I.phone}</span><span class="label">${SENT ? '보냈습니다. 휴대폰에서 앱을 열면 나옵니다' : '이 페이지를 휴대폰으로 보내기'}</span></button>
+        <button class="item" data-op="linkSend" ${tab && isWeb(tab.url) && !SENT ? '' : 'disabled'}><span class="ico">${SENT ? I.check : I.phone}</span><span class="label">${SENT ? (phone.connected ? '보냈습니다' : '휴대폰에서 앱을 열면 나옵니다') : '이 페이지를 휴대폰으로 보내기'}</span></button>
         <div class="divider"></div>
         ${tabs.map((t) => `<div class="row clickable" data-op="newTab" data-url="${esc(t.url)}" title="${esc(t.url)}"><span class="fav">${I.globe}</span>
           <span class="body"><span class="name">${esc(t.title)}</span><span class="url">${esc(t.url.replace(/^https?:\/\//, ''))}</span></span></div>`).join('')

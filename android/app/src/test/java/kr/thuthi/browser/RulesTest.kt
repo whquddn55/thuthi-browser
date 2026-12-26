@@ -64,20 +64,6 @@ class RulesTest {
         assertNull(Vault.weakness("correct horse"))
     }
 
-    @Test fun linkCodes() {
-        // The computer made this one; the last byte of it is a sum over the others.
-        val code = "THB1-GBU2-VSEE-EILA-UJNK-XSLQ-6O4M-XDHA"
-        val sum = { _: ByteArray -> 206.toByte() }
-        val (secret, relay) = Link.parse(code, sum)!!
-        assertEquals("3069aac88422160a25aabc970f3b8cb8", secret.joinToString("") { "%02x".format(it) })
-        assertEquals("https://ntfy.sh", relay)
-        assertEquals("http://10.0.2.2:80", Link.parse(" thb1 gbu2 vsee eila ujnk xslq 604m xdha HTTP://10.0.2.2:80/ ", sum)!!.second)
-        assertNull(Link.parse(code) { 0 })
-        assertNull(Link.parse(code.dropLast(1), sum))
-        assertNull(Link.parse("https://example.com", sum))
-        assertNull(Link.parse("$code javascript://x", sum))
-    }
-
     @Test fun sharedFavorites() {
         val mine = listOf(Favorite(5, 0, true, "News"), Favorite(3, 5, false, "BBC", "https://bbc.com/", "icon"),
             Favorite(4, 0, false, "", "https://b.com/"), Favorite(9, 5, false, "again", "https://bbc.com/"))

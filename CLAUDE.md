@@ -9,6 +9,7 @@ HTML/CSS 크롬 UI, 자체 에이전트/CDP 계층을 얹는다. parallel-browse
   Windows named pipe만 쓴다. CEF `remote_debugging_port = 0`.
   - Linux/macOS: `/tmp/thuthi-browser-control-<uid>`, `/tmp/thuthi-browser-cdp-<uid>`
   - Windows: `\\.\pipe\thuthi-browser-control`, `\\.\pipe\thuthi-browser-cdp`
+  - 예외는 휴대폰 연결 하나다. 사용자가 정했다. 자기 Tailscale 주소에서만, 연결된 폰이 있을 때만 듣는다(`phone_link.*`).
 - **크래시 격리 기본 유지.** 멀티프로세스가 기본이다. `single-process`/`no-zygote`는
   `CB_SINGLE_PROCESS=1` 실험용 옵션으로만 두고 기본값으로 쓰지 않는다.
 - **GPU 가속 기본 켬.** `CB_DISABLE_GPU=1`은 GPU 없는 서버/디버깅용 옵션이다.
@@ -91,15 +92,16 @@ scripts/strip-runtime.sh
     stdin 파이프가 닫히면 브리지가 스스로 끝난다. stdout의 `[pb-bridge] status {json}` 줄을 읽어 설정 화면에 보여 준다.
   - `agent_files.*`: 그 파일들을 풀고, Node를 찾고, `~/.local/bin/parallel-browser` 명령과 Claude Code용 사용법을 설치·삭제한다.
     `installed-by: thuthi-browser`가 없는 파일은 우리 것이 아니므로 덮어쓰거나 지우지 않는다.
-  - `phone_link.*`: 휴대폰 연결. ntfy 중계 서버로 나가는 연결만 쓴다(포트를 열지 않는다). 규약은 `phone_link.h`에 있고
+  - `phone_link.*`: 휴대폰 연결. Tailscale로만 직접 주고받는다. 다른 서버와 QR 코드는 쓰지 않는다. 규약은 `phone_link.h`에 있고
     폰의 `Link.kt`와 같아야 한다. 한쪽을 바꾸면 다른 쪽과 `tests/phone.py`도 바꾼다.
+    - 폰이 연결된 동안만 자기 Tailscale 주소의 47815에서 듣는다. 같은 계정의 안드로이드 기기만 받고, 열쇠로 푼 `hello`가 먼저 와야 한다. 제어 소켓·CDP로 이어지는 길을 만들지 않는다.
+    - 꼭 가야 하는 것은 `ack`가 올 때까지 보낸 쪽에 둔다(`keep`). 다시 이어지면 같은 번호로 다시 보낸다.
     - 열쇠는 `thuthi-link.json`(0600)에만 둔다. 상태 JSON·URL·로그에 넣지 않는다. 에이전트가 다루는 탭에는 연결 상태도 숨긴다.
-    - 중계 서버는 아무나 쓸 수 있다. 풀리지 않거나 이미 본 것, 하루 지난 것은 버린다.
-  - `tailnet.*`: 같은 Tailscale 계정의 기기 목록과, QR 없이 폰과 연결하기. PC가 폰을 찾아가고 폰의 `Nearby.kt`가 답한다. 연결 코드를 건넨 뒤는 `phone_link.*`가 맡는다.
-    - PC는 여기서도 포트를 열지 않는다. 폰 앱만 자기 Tailscale 주소의 47815에서 듣고, 앱이 화면에 있고 연결된 PC가 없을 때만 듣는다.
+  - `tailnet.*`: 같은 Tailscale 계정의 기기 목록과, 폰과 연결하기. PC가 폰을 찾아가고 폰의 `Nearby.kt`가 답한다. 열쇠를 건넨 뒤는 `phone_link.*`가 맡는다.
+    - 폰 앱은 자기 Tailscale 주소의 47815에서 듣는다. 앱이 화면에 있고 연결된 PC가 없을 때(또는 PC에 닿지 않는데 연결 화면을 보고 있을 때)만이다.
     - 내 계정의 기기만 찾아간다(같은 `UserID`, 공유받은 것과 태그 기기 제외). 폰은 계정을 확인할 길이 없으므로 사용자에게 한 번 묻는다. 묻지 않고 연결하게 바꾸지 않는다.
     - 연결되면 찾기를 멈춘다. 폰을 깨우는 일이므로 간격을 점점 늘린다. 사용자가 끊거나 거절하면 양쪽 다 자동 연결을 끈다.
-    - 시험은 가짜 `tailscale`(PATH, `CB_TAILSCALE`)로 한다. 진짜를 쓰면 사용자의 폰을 두드린다. `CB_PHONE_PORT`, `CB_LINK_RELAY`도 시험용이다.
+    - 시험은 가짜 `tailscale`(PATH, `CB_TAILSCALE`)로 한다. 진짜를 쓰면 사용자의 폰을 두드린다. `CB_PHONE_PORT`, `CB_LINK_PORT`도 시험용이다.
   - `favorites_merge.*`: 즐겨찾기 합치기. PC에서만 하고 폰은 결과를 받는다. 정리·해시는 폰의 `SharedFavorites.kt`와 같아야 한다.
   - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
@@ -134,7 +136,7 @@ scripts/strip-runtime.sh
   - `android/signing.*`은 git에 넣지 않는다. 공개 저장소다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
-- `tests/phone.py` — 시험용 중계 서버와 폰. `python3 tests/phone.py 포트`로 서버만 띄울 수도 있다.
+- `tests/phone.py` — 시험용 폰.
 - `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).
 - `.github/workflows/build.yml` — Linux/Windows/macOS(x64·arm64) 빌드·패키징, 리눅스에서 UI 시험.
 

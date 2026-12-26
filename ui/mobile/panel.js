@@ -303,28 +303,24 @@ const VIEWS = {
       if (!v.looked) { v.looked = true; setTimeout(() => call('linkLook')); }
       const near = S.nearby;
       return { title: 'PC 연결', html: `
-      <div class="note" style="margin-top:0">PC용 thuthi-browser와 연결하면 보던 페이지를 서로 보내고, PC에 열린 탭을 보고, 즐겨찾기를 함께 씁니다. 같은 와이파이가 아니어도 됩니다.</div>
-      <h2>Tailscale로 저절로 연결</h2>
+      <div class="note" style="margin-top:0">PC용 thuthi-browser와 연결하면 보던 페이지를 서로 보내고, PC에 열린 탭을 보고, 즐겨찾기를 함께 씁니다. Tailscale로 두 기기끼리만 주고받습니다.</div>
       ${near.address ? `<div class="empty small"><div class="spinner"></div>${near.asking ? 'PC를 찾았습니다.' : 'PC를 찾는 중입니다. 같은 Tailscale 계정의 PC에서 thuthi-browser를 켜 두면 곧 물어봅니다. 1분이 지나도 못 찾으면 PC 설정의 휴대폰 연결에서 스위치가 켜져 있는지 확인하세요.'}</div>
       <div class="note">이 폰의 Tailscale 주소 ${esc(near.address)}</div>`
-        : `<div class="note" style="margin-top:0">이 폰에서 Tailscale이 꺼져 있습니다. 켜면 코드 없이 연결됩니다.</div><div class="actions"><button class="btn primary" data-op="openTailscale">Tailscale 열기</button></div>`}
+        : `<div class="note" style="margin-top:0">이 폰에서 Tailscale이 꺼져 있습니다. 켜면 저절로 연결됩니다.</div><div class="actions"><button class="btn primary" data-op="openTailscale">Tailscale 열기</button></div>`}
       <div class="card"><button class="row wide" role="switch" aria-checked="${near.auto}" data-op="linkAuto"><span class="text"><span class="name">언제나 찾기</span><span class="desc">이 화면을 열지 않아도 앱을 쓰는 동안 PC를 찾습니다</span></span><span class="switch"></span></button></div>
-      <h2>QR 코드로 연결</h2>
-      <ol class="steps"><li>PC에서 thuthi-browser의 설정 → 휴대폰 연결을 엽니다.</li><li>연결하기를 누르면 QR 코드가 나옵니다.</li><li>아래 버튼을 누르고 그 코드를 비춥니다.</li></ol>
-      <div class="actions"><button class="btn" data-op="linkScan">QR 코드 찍기</button></div>
-      <h2>찍을 수 없을 때</h2>
-      <label class="field">PC에 나온 글자<input class="input" id="code" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="THB1-…" data-last></label>${wrong}
-      <div class="actions"><button class="btn" data-op="linkPair" data-enter>연결</button></div>
-      <div class="note">두 기기는 인터넷의 중계 서버(ntfy.sh)에서 만납니다. 내용은 두 기기만 아는 열쇠로 암호화하므로 서버는 읽지 못합니다.</div>` };
+` };
     }
-    if (l.state === 'pairing') return { title: 'PC 연결', html: `<div class="empty"><div class="spinner"></div>${l.problem === 'offline' ? '서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.' : l.late ? 'PC가 아직 답하지 않습니다. PC에 코드가 그대로 떠 있는지 확인하고, 아니면 새 코드로 다시 하세요.' : 'PC를 기다리는 중입니다.'}</div>
+    if (l.state === 'linking') return { title: 'PC 연결', html: `<div class="empty"><div class="spinner"></div>PC와 연결하는 중입니다.</div>
       <div class="actions"><button class="btn" data-op="linkEnd">취소</button></div>` };
     if (!v.asked) { v.asked = true; setTimeout(() => call('linkAsk')); }
-    const note = { offline: '서버에 연결하지 못해 다시 시도하는 중입니다', limit: '서버가 하루에 받는 양을 넘어 나중에 보냅니다' }[l.problem] || (l.waiting ? `PC가 받기를 기다리는 것 ${l.waiting}개` : '연결됨');
+    // Also looks for the computer again, should it have forgotten this phone.
+    if (!l.connected && !v.looked) { v.looked = true; setTimeout(() => call('linkLook')); }
+    const note = l.connected ? '연결됨' : (S.nearby.address ? 'PC에 연결하는 중입니다. PC에서 Tailscale과 thuthi-browser가 켜져 있어야 합니다' : '이 폰에서 Tailscale이 꺼져 있습니다') + (l.waiting ? `. 보낼 것 ${l.waiting}개는 연결되면 갑니다` : '');
     return { title: l.name, right: button('more', '연결 설정', 'view', 'data-view="pcMenu"'), html: `
-      <div class="status ${l.problem ? 'bad' : ''}">${note}</div>
+      <div class="status ${l.connected ? '' : 'bad'}">${note}</div>
       ${l.vault ? `<div class="card">${row('linkVault', '', icon('key'), 'PC가 보낸 비밀번호 금고 가져오기', 'PC에서 쓰는 금고 비밀번호로 엽니다')}</div>` : ''}
       <div class="actions"><button class="btn primary" data-op="linkSend" ${S.page.web && !S.page.private ? '' : 'disabled'}>보고 있는 페이지를 PC로 보내기</button></div>
+      ${l.connected || S.nearby.address ? '' : '<div class="actions"><button class="btn" data-op="openTailscale">Tailscale 열기</button></div>'}
       <h2>PC에 열린 탭</h2>
       ${l.tabs.map((t) => row('openNew', `data-url="${esc(t.url)}"`, site('', t.title), t.title, host(t.url))).join('') || `<div class="note">${l.tabsKnown ? '열린 탭이 없습니다.' : 'PC에서 브라우저가 켜져 있으면 곧 나옵니다.'}</div>`}
       ${tailnet(l.tailnet)}` };
@@ -504,11 +500,6 @@ const TAPS = {
   toolAdd: (d) => setTools([...S.settings.toolbar.split(','), d.id]),
   toolRemove: (d) => setTools(S.settings.toolbar.split(',').filter((id) => id !== d.id)),
   toolReset: () => setTools(['back', 'forward', 'newTab', 'tabs', 'menu']),
-  linkPair() {
-    message = call('linkPair', { code: value('code') }).wrong || '';
-    render();
-    if (message) $('code')?.select();
-  },
   linkEnd: () => { call('linkEnd'); if (top_()?.view === 'pcMenu') back(); },
   kind: (d) => { top_().private = !!d.private; render(true); },
   newTab: () => call('newTab', { private: top_().private }),
@@ -667,5 +658,5 @@ window.thbHide = () => {
   leaving = setTimeout(clear, 160);
 };
 // There is no scanner on this phone: the code has to be typed.
-window.thbTyped = () => { message = '이 폰에서는 찍을 수 없습니다. PC에 나온 글자를 넣으세요.'; render(); $('code')?.focus(); };
+
 window.thbRefresh = () => { refresh(); if (stack.length) render(); };

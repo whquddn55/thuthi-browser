@@ -329,13 +329,11 @@ class Panel(private val app: MainActivity) {
             }
             "removeWorkspace" -> data.removeWorkspace(id)
 
-            "linkScan" -> app.scanCode({ run("thbTyped()") }) { code -> pair(code) }
-            "linkPair" -> return JSONObject().put("wrong", app.link.pair(a.getString("code")).orEmpty())
             "linkEnd" -> {
                 if (app.link.linked) data.set("linkComputer", false) // or it would be back in a moment
                 app.link.end(true)
             }
-            "linkLook" -> app.nearby.setLooking(true)
+            "linkLook" -> { app.nearby.setLooking(true); app.link.retry() }
             "linkAuto" -> {
                 data.set("linkComputer", !data.flag("linkComputer"))
                 app.nearby.update()
@@ -355,8 +353,6 @@ class Panel(private val app: MainActivity) {
         app.changed()
         return null
     }
-
-    private fun pair(code: String) = app.link.pair(code)?.let { app.notice(it); close() }
 
     private fun agent(op: String, a: JSONObject): Any? {
         if (!app.data.flag("remote")) return JSONObject().put("off", true)

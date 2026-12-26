@@ -2756,10 +2756,6 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     const QString error = data->setSetting(paramString(params, "key"),
                                            paramString(params, "value"));
     if (!error.isEmpty()) return errorReply(error);
-  } else if (op == "linkPair") {
-    const QString code = PhoneLink::instance()->pair(paramString(params, "relay"));
-    if (code.isEmpty()) return errorReply(QStringLiteral("서버 주소가 아닙니다"));
-    reply["code"] = code;
   } else if (op == "linkEnd") {
     const bool was_linked = PhoneLink::instance()->linked();
     PhoneLink::instance()->unlink();

@@ -1156,19 +1156,6 @@ class MainActivity : ComponentActivity() {
         else ask("금고를 바꿀까요?", "이 폰에 이미 금고가 있습니다. PC의 금고로 바꾸면 이 폰에만 저장한 비밀번호는 사라집니다.", "취소", "바꾸기", {}, take)
     }
 
-    /** The camera belongs to Google's scanner; the app only gets the text. */
-    fun scanCode(typed: () -> Unit, then: (String) -> Unit) {
-        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
-        try {
-            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, options).startScan()
-                .addOnSuccessListener { code -> code.rawValue?.let(then) }
-                .addOnFailureListener { typed() }
-        } catch (_: Exception) {
-            typed()
-        }
-    }
-
     fun openTailscale() {
         val app = packageManager.getLaunchIntentForPackage(TAILSCALE)
             ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$TAILSCALE"))

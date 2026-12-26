@@ -10,8 +10,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.zip.DeflaterOutputStream
@@ -19,18 +19,18 @@ import java.util.zip.InflaterInputStream
 
 /**
  * The browser on the user's computer (host/views/phone_link.*, which says how
- * it works). The two meet at a relay that reads nothing of what they send, so
- * they need not be in the same network. The phone listens while the app is in
- * front; the relay keeps for some hours what comes meanwhile.
+ * it works). While the app is in front it stays connected to the computer's
+ * Tailscale address, and to nothing else. Nearby.kt is how the two get to know
+ * each other.
  */
 class Link(private val app: MainActivity) {
-    private class Outgoing(val id: String, val message: JSONObject, val untilRead: Boolean, var posted: Long = 0)
+    private class Outgoing(val id: String, val message: JSONObject)
 
     private val file = File(app.filesDir, FILE)
     private val handler = Handler(Looper.getMainLooper())
     private val sender = Executors.newSingleThreadExecutor()
 
-    var state = "none" // none, pairing, linked
+    var state = "none" // none, linking, linked
         private set(value) {
             if (field == value) return
             field = value
@@ -38,24 +38,26 @@ class Link(private val app: MainActivity) {
         }
     val linked get() = state == "linked"
     private var name = ""
-    private var problem = "" // "", offline, limit
     private var secret = ByteArray(0)
-    private var relay = ""
-    private var pairedAt = 0L
+    private var address = ""
+    private var port = 0
 
     private var front = false
     private var generation = 0 // what an older connection still says is not for us
-    @Volatile private var stream: HttpURLConnection? = null
+    private var trying = false
+    private var socket: Socket? = null
     private var failures = 0
-    private var since = ""
-    private var lastSeen = ""
-    private var lastHeard = 0L
-    private val parts = HashMap<String, HashMap<Int, ByteArray>>()
     private val known = ArrayDeque<String>()
+    private val outbox = mutableListOf<Outgoing>() // until the computer has it
 
-    private val outbox = mutableListOf<Outgoing>()
-    private var posting = false
-    private var postFailures = 0
+    /** The computer has answered. */
+    var connected = false
+        private set(value) {
+            if (field == value) return
+            field = value
+            handler.post { app.nearby.update() }
+            app.changed()
+        }
 
     // The computer puts changes of both sides together; the phone only takes
     // over a state that was made from the one it has.
@@ -67,7 +69,6 @@ class Link(private val app: MainActivity) {
 
     private var tabs: JSONArray? = null
     private var tailnet: JSONObject? = null // what the computer sees in Tailscale
-    private var tabsSent = 0L
     private var tabsTold = ""
     private var vault = "" // an encrypted file that waits for the user
 
@@ -82,13 +83,14 @@ class Link(private val app: MainActivity) {
             return
         }
         secret = Base64.decode(o.optString("secret"), Base64.DEFAULT)
-        relay = o.optString("relay")
-        if (secret.size != SECRET || !Urls.isWeb(relay)) return
+        address = o.optString("address")
+        port = o.optInt("port")
+        if (o.optInt("version") != 2 || secret.size != SECRET || address.isEmpty()) {
+            app.data.erase(FILE) // from when the two met at a server on the internet
+            return
+        }
         state = "linked"
         name = o.optString("name")
-        since = o.optString("since")
-        lastSeen = since
-        lastHeard = o.optLong("heard")
         syncFavorites = o.optBoolean("favorites", true)
         agreed = o.optString("agreed")
         told = o.optString("told")
@@ -98,67 +100,62 @@ class Link(private val app: MainActivity) {
         vault = o.optString("vault")
         o.optJSONArray("known")?.let { all -> for (i in 0 until all.length()) known += all.getString(i) }
         for (out in o.optJSONArray("outbox").objects()) {
-            outbox += Outgoing(out.getString("id"), out.getJSONObject("message"), out.optBoolean("untilRead"), out.optLong("posted"))
+            outbox += Outgoing(out.getString("id"), out.getJSONObject("message"))
         }
     }
 
     private fun save() {
         if (!linked) return
-        val o = JSONObject().put("secret", to64(secret)).put("relay", relay).put("name", name).put("since", since)
-            .put("heard", lastHeard).put("favorites", syncFavorites).put("agreed", agreed).put("told", told).put("begun", begun)
+        val o = JSONObject().put("version", 2).put("secret", to64(secret)).put("address", address).put("port", port).put("name", name)
+            .put("favorites", syncFavorites).put("agreed", agreed).put("told", told).put("begun", begun)
             .put("known", JSONArray(known.toList())).put("vault", vault)
-            .put("outbox", JSONArray(outbox.map {
-                JSONObject().put("id", it.id).put("message", it.message).put("untilRead", it.untilRead).put("posted", it.posted)
-            }))
+            .put("outbox", JSONArray(outbox.map { JSONObject().put("id", it.id).put("message", it.message) }))
         tabs?.let { o.put("tabs", it) }
         tailnet?.let { o.put("tailnet", it) }
         app.data.write(FILE, o.toString())
     }
 
     /** Not the key: this goes to the panel. */
-    fun json(): JSONObject = JSONObject().put("state", state).put("name", name).put("problem", problem)
-        .put("favorites", syncFavorites).put("waiting", outbox.count { it.untilRead }).put("tabs", tabs ?: JSONArray())
-        .put("tailnet", tailnet ?: JSONObject()).put("tabsKnown", tabs != null).put("vault", vault.isNotEmpty()).put("relay", Urls.host(relay))
-        .put("late", state == "pairing" && System.currentTimeMillis() - pairedAt > 15_000)
+    fun json(): JSONObject = JSONObject().put("state", state).put("name", name).put("connected", connected)
+        .put("favorites", syncFavorites).put("waiting", outbox.count { it.message.optString("k") == "page" }).put("tabs", tabs ?: JSONArray())
+        .put("tailnet", tailnet ?: JSONObject()).put("tabsKnown", tabs != null).put("vault", vault.isNotEmpty())
 
     // ---- beginning and end
 
-    /** What the QR code of the computer says, or what was typed. Returns what is wrong with it. */
-    fun pair(code: String): String? {
-        val given = parse(code) ?: return "연결 코드가 아닙니다. PC 설정의 휴대폰 연결에 나온 코드를 넣으세요"
-        if (state != "none") end(true)
-        secret = given.first
-        relay = given.second
-        state = "pairing"
-        pairedAt = System.currentTimeMillis()
-        listen()
-        send(JSONObject().put("k", "hello").put("name", phoneName()))
-        handler.postDelayed({ if (state == "pairing") app.changed() }, 15_500)
+    /** The user said yes to the computer at |address|, and it answered with a key. */
+    fun begin(key: ByteArray, address: String, port: Int) {
+        if (key.size != SECRET || port !in 1..65535) return
+        end(true)
+        secret = key
+        this.address = address
+        this.port = port
+        state = "linking"
+        connect()
+        val mine = secret
+        handler.postDelayed({
+            if (state == "linking" && secret === mine) {
+                end(false)
+                app.notice("PC에 연결하지 못했습니다. PC의 방화벽이 막고 있을 수 있습니다")
+            }
+        }, 30_000)
         app.changed()
-        return null
     }
 
     private fun phoneName() = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
     fun end(tell: Boolean) {
         if (state == "none") return
-        if (tell) {
-            val body = pack(Crypto.random(ID), JSONObject().put("k", "bye")).first()
-            val url = topic("computer")
-            sender.execute { post(url, body) }
-        }
+        if (tell && connected) send(JSONObject().put("k", "bye"))
         stop()
         state = "none"
         secret.fill(0)
         outbox.clear()
         known.clear()
-        since = ""; lastSeen = ""; name = ""; problem = ""; agreed = ""; told = ""; vault = ""; tabsTold = ""
+        address = ""; name = ""; agreed = ""; told = ""; vault = ""; tabsTold = ""
         begun = false
         syncFavorites = true
         tabs = null
         tailnet = null
-        failures = 0
-        postFailures = 0
         app.data.erase(FILE)
         app.changed()
     }
@@ -167,135 +164,129 @@ class Link(private val app: MainActivity) {
     fun setFront(on: Boolean) {
         if (front == on) return
         front = on
-        if (state == "none") return
-        if (!on) {
-            tellTabs()
+        if (on) retry() else {
+            if (connected && openTabs().toString() != tabsTold) sendTabs() // to be seen there while the app is away
             stop()
-            return
         }
+    }
+
+    /** Now, and not when it would be time again. */
+    fun retry() {
         failures = 0
-        listen()
-        // The relay has forgotten by now what it kept when the two last met.
-        if (linked && syncFavorites && begun && System.currentTimeMillis() - lastHeard > 10 * HOUR) {
-            send(JSONObject().put("k", "check").put("now", hash(mine())))
-        }
-        postNext()
+        if (!connected) connect()
     }
 
     // ---- encryption
 
     private fun key(use: String) = Crypto.hash(use.toByteArray(), Crypto.KEY, secret)
-    private fun topic(to: String) = "$relay/thb" + Crypto.hash("topic to $to".toByteArray(), 16, secret).hex()
 
-    /** One message as the texts that the relay takes. */
-    private fun pack(id: ByteArray, message: JSONObject): List<String> {
-        val plain = message.put("at", System.currentTimeMillis()).toString().toByteArray()
-        val zipped = ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(plain) } }.toByteArray()
-        val whole = ByteBuffer.allocate(4 + zipped.size).putInt(plain.size).put(zipped).array()
-        val count = (whole.size + PART - 1) / PART
-        if (count > PARTS) return emptyList()
-        val key = key("key to computer")
-        return (0 until count).map { i ->
-            val part = whole.copyOfRange(i * PART, minOf(whole.size, (i + 1) * PART))
-            to64(Crypto.seal(key, id + byteArrayOf(i.toByte(), count.toByte()) + part, ABOUT))
-        }
+    private fun pack(out: Outgoing): ByteArray? {
+        val plain = JSONObject(out.message.toString()).put("at", System.currentTimeMillis()).toString().toByteArray()
+        if (plain.size > MOST) return null
+        val zipped = ByteArrayOutputStream().also { to -> DeflaterOutputStream(to).use { it.write(plain) } }.toByteArray()
+        val whole = ByteBuffer.allocate(ID + 4 + zipped.size).put(out.id.unhex()).putInt(plain.size).put(zipped).array()
+        return (to64(Crypto.seal(key("key to computer"), whole, ABOUT)) + "\n").toByteArray()
     }
 
-    // ---- listening
+    // ---- the connection
 
     private fun stop() {
         ++generation
-        parts.clear() // they come again: |since| is still in front of them
-        val open = stream
-        stream = null
-        if (open != null) Thread { open.disconnect() }.start()
+        trying = false
+        handler.removeCallbacks(ask)
+        val open = socket
+        socket = null
+        connected = false
+        // After what is still to be written.
+        if (open != null) sender.execute { runCatching { open.close() } }
     }
 
-    private fun listen() {
+    private fun connect() {
+        if (trying) return
         stop()
         if (state == "none" || !front) return
+        trying = true
         val mine = generation
-        val url = topic("phone") + "/json?since=" + since.ifEmpty { "all" }
+        val to = address
+        val at = port
         Thread({
-            var status = 0
+            val socket = Socket()
             try {
-                val connection = URL(url).openConnection() as HttpURLConnection
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 15_000
-                // The relay says that it is still there every 45 seconds.
-                connection.readTimeout = 130_000
-                stream = connection
-                status = connection.responseCode
-                if (status == 200) connection.inputStream.bufferedReader().useLines { lines ->
-                    for (line in lines) {
-                        if (generation != mine) break
-                        handler.post { if (generation == mine) heard(line) }
+                socket.connect(InetSocketAddress(to, at), 8000)
+                // It answers when asked, every 30 seconds.
+                socket.soTimeout = 75_000
+                handler.post { if (generation == mine) reached(socket) else Thread { runCatching { socket.close() } }.start() }
+                val input = socket.getInputStream().buffered()
+                val line = ByteArrayOutputStream()
+                while (true) {
+                    val c = input.read()
+                    if (c < 0) break
+                    if (c != '\n'.code) {
+                        if (line.size() > LONGEST) break
+                        line.write(c)
+                        continue
+                    }
+                    if (line.size() > 0) {
+                        val text = line.toString("ISO-8859-1")
+                        line.reset()
+                        handler.post { if (generation == mine) heard(text) }
                     }
                 }
             } catch (_: Exception) {
-                status = if (status == 429) 429 else 0
+                // It is off, or away.
             }
-            handler.post { if (generation == mine) again(status) }
+            runCatching { socket.close() }
+            handler.post { if (generation == mine) again() }
         }, "link").start()
     }
 
-    private fun again(status: Int) {
-        val fine = status == 200
-        if (!fine) {
-            ++failures
-            trouble(if (status == 429) "limit" else "offline")
-        }
-        val mine = generation
-        handler.postDelayed({ if (generation == mine) listen() }, if (fine) 1000 else wait(failures, status))
+    private fun reached(to: Socket) {
+        socket = to
+        send(JSONObject().put("k", "hello").put("name", phoneName()))
+        handler.postDelayed(ask, ASK)
     }
 
-    private fun wait(times: Int, status: Int) = (2000L shl minOf(times, 8)).coerceAtMost(if (status == 429) 300_000 else 60_000)
+    private fun again() {
+        stop()
+        val mine = generation
+        handler.postDelayed({ if (generation == mine) connect() }, (1000L shl minOf(failures++, 6)).coerceAtMost(60_000))
+    }
 
-    private fun trouble(what: String) {
-        if (problem == what) return
-        problem = what
-        app.changed()
+    private val ask = object : Runnable {
+        override fun run() {
+            write("\n".toByteArray())
+            handler.postDelayed(this, ASK)
+        }
+    }
+
+    private fun write(line: ByteArray) {
+        val to = socket ?: return
+        sender.execute {
+            try {
+                to.getOutputStream().write(line)
+            } catch (_: Exception) {
+                runCatching { to.close() } // the reader notices
+            }
+        }
     }
 
     private fun heard(line: String) {
-        val event = try { JSONObject(line) } catch (_: Exception) { return }
-        when (event.optString("event")) {
-            "open" -> {
-                failures = 0
-                if (postFailures == 0) trouble("") else postNext()
-            }
-            "message" -> {
-                lastSeen = event.optString("id")
-                try {
-                    receive(Base64.decode(event.optString("message"), Base64.DEFAULT))
-                } catch (_: Exception) {
-                    // Anybody may write to the relay.
-                }
-                if (state == "none") return
-                if (parts.isEmpty()) since = lastSeen
-                save()
-            }
+        try {
+            receive(Base64.decode(line, Base64.DEFAULT))
+        } catch (_: Exception) {
+            return
         }
+        save()
     }
 
     private fun receive(body: ByteArray) {
         val plain = Crypto.open(key("key to phone"), body, ABOUT) ?: return
-        if (plain.size < ID + 2) return
+        if (plain.size < ID + 4) return
         val id = plain.copyOf(ID).hex()
-        val at = plain[ID].toInt() and 255
-        val count = plain[ID + 1].toInt() and 255
-        if (id in known || at >= count || count > PARTS) return
-        val have = parts.getOrPut(id) { HashMap() }
-        have[at] = plain.copyOfRange(ID + 2, plain.size)
-        if (have.size < count) return
-        parts.remove(id)
-        known += id
-        while (known.size > 400) known.removeFirst()
-        val whole = ByteArrayOutputStream().also { out -> for (i in 0 until count) out.write(have[i]!!) }.toByteArray()
-        val size = ByteBuffer.wrap(whole).int
+        val size = ByteBuffer.wrap(plain, ID, 4).int
         if (size !in 1..MOST) return
         val text = ByteArray(size)
-        InflaterInputStream(ByteArrayInputStream(whole, 4, whole.size - 4)).use { zip ->
+        InflaterInputStream(ByteArrayInputStream(plain, ID + 4, plain.size - ID - 4)).use { zip ->
             var got = 0
             while (got < size) {
                 val n = zip.read(text, got, size - got)
@@ -304,25 +295,31 @@ class Link(private val app: MainActivity) {
             }
         }
         val message = JSONObject(text.decodeToString())
-        // The relay could keep a message and hand it on again some day.
-        if (System.currentTimeMillis() - message.optLong("at") > 24 * HOUR) return
-        lastHeard = System.currentTimeMillis()
-        handle(message, id)
+        val new = id !in known
+        if (new) {
+            known += id
+            while (known.size > 400) known.removeFirst()
+            handle(message)
+        }
+        // It keeps these until it knows that they are here.
+        if (linked && message.optString("k") in KEPT) send(JSONObject().put("k", "ack").put("of", id))
     }
 
-    private fun handle(message: JSONObject, id: String) {
+    private fun handle(message: JSONObject) {
         val kind = message.optString("k")
         if (kind == "hello") {
-            val new = state == "pairing"
+            val new = state == "linking"
             state = "linked"
+            failures = 0
+            connected = true
             name = SharedFavorites.clean(message.optString("name")).take(60).ifBlank { "PC" }
-            syncFavorites = message.optBoolean("favorites", true)
-            if (new) {
-                app.notice("$name 와(과) 연결했습니다")
-                sync()
-                sendTabs()
-                askForTabs()
-            }
+            if (new) app.notice("$name 와(과) 연결했습니다")
+            // What changed there meanwhile comes as a message of its own.
+            if (new) syncFavorites = message.optBoolean("favorites", true)
+            for (out in outbox) pack(out)?.let(::write)
+            sync()
+            sendTabs()
+            askForTabs()
             app.changed()
             return
         }
@@ -335,12 +332,10 @@ class Link(private val app: MainActivity) {
             }
             "ack" -> outbox.removeAll { it.id == message.optString("of") }
             "page" -> {
-                acknowledge(id)
                 val url = message.optString("url")
                 if (Urls.isWeb(url)) app.openFromComputer(url, message.optString("title"))
             }
             "vault" -> {
-                acknowledge(id)
                 vault = message.optString("file")
                 app.notice("$name 에서 비밀번호 금고를 보냈습니다", "가져오기") { takeVault() }
             }
@@ -355,81 +350,35 @@ class Link(private val app: MainActivity) {
                 syncFavorites = message.optBoolean("favorites")
                 if (syncFavorites) sync(true)
             }
-            "askFavorites" -> sync(true)
             "favorites" -> takeFavorites(message)
         }
         app.changed()
     }
 
-    private fun acknowledge(id: String) = send(JSONObject().put("k", "ack").put("of", id))
-
     // ---- sending
 
-    private fun send(message: JSONObject, untilRead: Boolean = false) {
-        outbox += Outgoing(Crypto.random(ID).hex(), message, untilRead)
+    /** Now or never. */
+    private fun send(message: JSONObject) {
+        pack(Outgoing(Crypto.random(ID).hex(), message))?.let(::write)
+    }
+
+    /** Until the computer has it, however long that takes. */
+    private fun keep(message: JSONObject) {
+        val out = Outgoing(Crypto.random(ID).hex(), message)
+        outbox += out
         save()
-        postNext()
-    }
-
-    private fun postNext() {
-        if (posting || state == "none") return
-        val now = System.currentTimeMillis()
-        val out = outbox.find { it.posted == 0L || now - it.posted > 11 * HOUR } ?: return
-        val bodies = pack(out.id.unhex(), JSONObject(out.message.toString()))
-        if (bodies.isEmpty()) { // too much for the relay
-            outbox -= out
-            return postNext()
-        }
-        posting = true
-        val url = topic("computer")
-        val with = secret
-        sender.execute {
-            var status = 200
-            for (body in bodies) if (status == 200) status = post(url, body)
-            handler.post {
-                posting = false
-                if (secret !== with) return@post postNext() // that link is over
-                if (status == 200) {
-                    postFailures = 0
-                    if (failures == 0) trouble("")
-                    out.posted = System.currentTimeMillis()
-                    if (!out.untilRead) outbox -= out
-                    save()
-                    postNext()
-                } else {
-                    ++postFailures
-                    trouble(if (status == 429) "limit" else "offline")
-                    handler.postDelayed({ if (front) postNext() }, wait(postFailures, status))
-                }
-            }
-        }
-    }
-
-    private fun post(url: String, body: String): Int = try {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 15_000
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "text/plain")
-        connection.setRequestProperty("Firebase", "no") // not on to Google's servers
-        connection.outputStream.use { it.write(body.toByteArray()) }
-        val status = connection.responseCode
-        (if (status == 200) connection.inputStream else connection.errorStream)?.use { it.readBytes() }
-        status
-    } catch (_: Exception) {
-        0
+        if (connected) pack(out)?.let(::write)
     }
 
     fun sendPage(url: String, title: String): Boolean {
         if (!linked || !Urls.isWeb(url)) return false
-        send(JSONObject().put("k", "page").put("url", url).put("title", title.take(300)), true)
+        keep(JSONObject().put("k", "page").put("url", url).put("title", title.take(300)))
         app.changed()
         return true
     }
 
     fun askForTabs() {
-        if (linked) send(JSONObject().put("k", "askTabs"))
+        if (connected) send(JSONObject().put("k", "askTabs"))
     }
 
     private fun openTabs() = JSONArray(app.tabs.all.filter { !it.private && !it.agent && Urls.isWeb(it.url) && !Urls.isOwn(it.url) }.take(200).map {
@@ -439,13 +388,7 @@ class Link(private val app: MainActivity) {
     private fun sendTabs() {
         val now = openTabs()
         tabsTold = now.toString()
-        tabsSent = System.currentTimeMillis()
         send(JSONObject().put("k", "tabs").put("tabs", now))
-    }
-
-    /** So that the computer can show them while the app is away. */
-    private fun tellTabs() {
-        if (linked && System.currentTimeMillis() - tabsSent > 5 * 60_000 && openTabs().toString() != tabsTold) sendTabs()
     }
 
     // ---- the vault: an encrypted file, taken over only by the user
@@ -474,7 +417,7 @@ class Link(private val app: MainActivity) {
     fun setSyncFavorites(on: Boolean) {
         if (!linked || on == syncFavorites) return
         syncFavorites = on
-        send(JSONObject().put("k", "sync").put("favorites", on))
+        keep(JSONObject().put("k", "sync").put("favorites", on))
         if (on) sync(true)
     }
 
@@ -487,8 +430,8 @@ class Link(private val app: MainActivity) {
         val from = JSONArray(listOf(told, agreed).filter { it.isNotEmpty() }.distinct())
         begun = true
         told = now
-        outbox.removeAll { it.message.optString("k") == "favorites" && it.posted == 0L }
-        send(JSONObject().put("k", "favorites").put("from", from).put("items", SharedFavorites.toWire(items)))
+        outbox.removeAll { it.message.optString("k") == "favorites" }
+        keep(JSONObject().put("k", "favorites").put("from", from).put("items", SharedFavorites.toWire(items)))
     }
 
     private fun takeFavorites(message: JSONObject) {
@@ -509,44 +452,16 @@ class Link(private val app: MainActivity) {
 
     companion object {
         const val FILE = "thuthi-link.json"
-        private const val DEFAULT_RELAY = "https://ntfy.sh"
         private const val SECRET = 16
         private const val ID = 8
-        private const val PART = 2990 // what fits into 4096 characters of the relay
-        private const val PARTS = 120
         private const val MOST = 4 shl 20
-        private const val HOUR = 3_600_000L
-        private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-        private val ABOUT = "thuthi-browser link 1".toByteArray()
+        private const val LONGEST = 6 shl 20
+        private const val ASK = 30_000L
+        private val KEPT = setOf("page", "vault", "favorites", "sync")
+        private val ABOUT = "thuthi-browser link 2".toByteArray()
 
         private fun to64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
         private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
         private fun String.unhex() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-
-        /** The bytes of a code and where to meet; null if a letter is wrong or missing. */
-        fun parse(code: String, check: (ByteArray) -> Byte = { Crypto.hash(it, 1)[0] }): Pair<ByteArray, String>? {
-            val words = code.trim().split(Regex("\\s+(?=[a-zA-Z]+://)"), 2)
-            val letters = words[0].uppercase().filter { it.isLetterOrDigit() }
-            if (!letters.startsWith("THB1")) return null
-            val text = letters.drop(4).replace('0', 'O').replace('1', 'I').replace('8', 'B')
-            if (text.length != 28 || text.any { it !in ALPHABET }) return null
-            var held = 0
-            var bits = 0
-            val bytes = mutableListOf<Byte>()
-            for (c in text) {
-                held = (held shl 5 or ALPHABET.indexOf(c)) and 0xffff
-                bits += 5
-                if (bits >= 8) {
-                    bits -= 8
-                    bytes += (held shr bits).toByte()
-                }
-            }
-            val secret = bytes.take(SECRET).toByteArray()
-            if (bytes.size != SECRET + 1 || bytes[SECRET] != check(secret)) return null
-            val relay = words.getOrNull(1)?.trim()?.trimEnd('/')
-                // A keyboard may write all of it in capitals.
-                ?.replace(Regex("^[a-zA-Z]+://[^/]*")) { it.value.lowercase() } ?: DEFAULT_RELAY
-            return if (Urls.isWeb(relay)) secret to relay else null
-        }
     }
 }

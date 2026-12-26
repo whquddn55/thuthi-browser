@@ -7,18 +7,28 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QTcpServer>
 #include <QTimer>
 
 #include "favorites_merge.h"
-#include "include/cef_urlrequest.h"
 
-// The browser on the user's phone (android/, Link.kt).
+class QTcpSocket;
+
+// The browser on the user's phone (android/, Link.kt), over Tailscale and
+// nothing else. Tailnet finds the phone and hands it a key; from then on the
+// phone calls here whenever its app is in front.
 //
-// The two meet at a relay that both connect to from inside, so it works from
-// anywhere and nothing here listens. The relay speaks the protocol of ntfy: it
-// hands on short texts, and keeps them for some hours for who is not there. It
-// sees when something is sent and how much, but not what: everything is
-// encrypted with a key that only goes from this screen to the phone's camera.
+// This is the only port the browser opens: at the Tailscale address of this
+// computer, while there is a phone, and only for devices of the same account.
+// A caller has to know the key before anything it says is read. The port knows
+// the messages below and leads to nothing else, least of all to the control
+// socket or CDP.
+//
+// Each line is base64(nonce 24, mac 16, XChaCha20-Poly1305 of (id 8, size 4,
+// zlib(JSON {k, at, ...}))), with a key for each direction. An empty line asks
+// whether the other side is still there, and is answered with one. The first
+// line of the phone is hello. What must not get lost is kept until its ack, and
+// sent again with the same id when the phone comes back.
 //
 // Passwords are only sent as the encrypted file of the vault, and only when the
 // user says so.
@@ -29,15 +39,17 @@ class PhoneLink : public QObject {
   static PhoneLink* instance();
 
   void start();
-  void shutdown();  // before CefShutdown()
+  void shutdown();
 
-  // {state: none | pairing | linked, name, problem, waiting, favorites, relay,
+  // {state: none | linking | linked, name, connected, waiting, favorites,
   // tabs}. Not the key: this goes to every page of ours.
   QJsonObject json() const;
+  bool idle() const { return state_ == "none"; }
   bool linked() const { return state_ == "linked"; }
 
   // Starts over with a new key, and returns what the phone has to be told.
-  QString pair(const QString& relay);
+  // Empty if this computer cannot be called.
+  QJsonObject begin();
   void unlink();
   void setSyncFavorites(bool on);
 
@@ -56,8 +68,6 @@ class PhoneLink : public QObject {
   struct Outgoing {
     QByteArray id;
     QJsonObject message;
-    qint64 posted = 0;        // when the relay took it; 0: not yet
-    bool until_read = false;  // kept until the phone says that it has it
   };
 
   PhoneLink();
@@ -65,51 +75,35 @@ class PhoneLink : public QObject {
   void save();
   void forget();
   void makeKeys();
-  QByteArray subKey(const char* use, int size) const;
 
-  void listen();
-  void listenAgain(int status);
-  void stopListening();
-  void heard(const QByteArray& data);
-  void receive(const QByteArray& body);
-  void handle(const QJsonObject& message, const QByteArray& id);
-  void hello();
+  bool listen();
+  void called();
+  void admit(QTcpSocket* socket);
+  void hear(QTcpSocket* socket);
+  bool receive(QTcpSocket* socket, const QByteArray& line);
+  void handle(const QJsonObject& message);
+  void hello(QTcpSocket* socket, const QJsonObject& message);
+
+  void write(const Outgoing& out);
+  void send(const QJsonObject& message);  // now or never
+  void keep(const QJsonObject& message);  // until the phone has it
   void sendTabs();
-
-  void send(const QJsonObject& message, bool until_read = false);
-  void postNext();
-  void posted(int status);
-  void setProblem(const QString& problem);
 
   void syncFavorites();
   void receiveFavorites(const QJsonObject& message);
   void rememberState(const QString& hash, const SharedFavorites& items);
 
   QString state_ = "none";
-  QString relay_;
-  QString name_;     // of the phone
-  QString problem_;  // "", offline, limit
-  QByteArray secret_;
-  QByteArray out_key_, in_key_;
-  QString out_topic_, in_topic_;
+  QString name_;  // of the phone
+  QByteArray secret_, out_key_, in_key_;
 
-  CefRefPtr<CefURLRequest> stream_;
-  int generation_ = 0;  // what an older request still says is not for us
-  QByteArray line_;
-  QString since_;      // the last message of the relay we are done with
-  QString last_seen_;  // and the last one at all
-  QTimer retry_, silence_, pairing_;
-  int failures_ = 0;
+  QTcpServer server_;
+  QList<QTcpSocket*> callers_;  // who has not said anything right yet
+  QTcpSocket* phone_ = nullptr;
+  QTimer retry_, silence_, linking_;
 
-  QHash<QByteArray, QHash<int, QByteArray>> parts_;
   QList<QByteArray> known_;  // ids of messages that were here already
-
   QList<Outgoing> outbox_;
-  CefRefPtr<CefURLRequest> post_;
-  QByteArray posting_;        // the message whose chunks these are
-  QList<QByteArray> chunks_;  // still to be posted
-  QTimer post_retry_;
-  int post_failures_ = 0;
 
   // The phone takes a state of the favorites from here if it was made from the
   // one it has. Changes on both sides come together here, never there.

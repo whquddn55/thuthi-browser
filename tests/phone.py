@@ -1,23 +1,17 @@
 #!/usr/bin/env python3
-"""Stands in for the phone, and for the relay between it and the browser.
-
-  tests/phone.py PORT        a relay (the part of ntfy that is used) on its own
-"""
+"""Stands in for the phone: its door at the Tailscale address, and the app."""
 import base64
 import hashlib
-import http.server
 import json
 import os
-import re
+import select
 import socket
 import struct
-import sys
 import threading
 import time
-import urllib.request
 import zlib
 
-ABOUT = b"thuthi-browser link 1"
+ABOUT = b"thuthi-browser link 2"
 
 
 # ---- XChaCha20-Poly1305, which Python does not have
@@ -81,71 +75,13 @@ def unseal(key, sealed):
     return _xor(*sub, sealed[40:])
 
 
-# ---- the relay
-
-class Relay(http.server.BaseHTTPRequestHandler):
-    topics = {}
-    news = threading.Condition()
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        if self.server.refuse:
-            self.server.refused += 1
-            return self.send_error(self.server.refuse)
-        assert len(body) <= 4096
-        with Relay.news:
-            event = {"id": base64.b32encode(os.urandom(10)).decode(), "time": int(time.time()),
-                     "event": "message", "topic": self.path[1:], "message": body}
-            Relay.topics.setdefault(self.path[1:], []).append(event)
-            Relay.news.notify_all()
-        answer = json.dumps(event).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(answer)))
-        self.end_headers()
-        self.wfile.write(answer)
-
-    def do_GET(self):
-        found = re.fullmatch(r"/(\w+)/json\?(poll=1&)?since=(\w+)", self.path)
-        if not found or self.server.refuse:
-            return self.send_error(self.server.refuse or 404)
-        topic, poll, since = found.groups()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson")
-        self.end_headers()
-        say = lambda event: (self.wfile.write(json.dumps(event).encode() + b"\n"), self.wfile.flush())
-        with Relay.news:
-            events = Relay.topics.setdefault(topic, [])
-            at = next((i + 1 for i, e in enumerate(events) if e["id"] == since), 0)
-        try:
-            if not poll:
-                say({"id": "x", "event": "open", "topic": topic})
-            quiet = time.monotonic()
-            while not self.server.refuse:
-                with Relay.news:
-                    if at >= len(events) and not poll:
-                        Relay.news.wait(1)
-                    new = events[at:]
-                for event in new:
-                    say(event)
-                    at += 1
-                if poll:
-                    return
-                if time.monotonic() - quiet > 20:
-                    quiet = time.monotonic()
-                    say({"id": "x", "event": "keepalive", "topic": topic})
-        except OSError:
-            pass  # it hung up
-
-    def log_message(self, *args):
-        pass
-
-
 # ---- the app at the phone's Tailscale address
 
 class Door:
     """Waits for the computer to knock. |answer| is what the user presses."""
     def __init__(self, port, answer):
-        self.answer, self.heard, self.code = answer, [], None
+        self.answer, self.heard, self.key = answer, [], None
+        self.version = 2
         self.socket = socket.create_server(("127.0.0.1", port))
         threading.Thread(target=self.serve, daemon=True).start()
 
@@ -154,15 +90,15 @@ class Door:
             while True:
                 guest = self.socket.accept()[0]
                 with guest, guest.makefile("rw") as talk:
-                    say = lambda what: (talk.write(json.dumps({"k": what}) + "\n"), talk.flush())
+                    say = lambda what, **more: (talk.write(json.dumps({"k": what, **more}) + "\n"), talk.flush())
                     self.heard.append(json.loads(talk.readline()))
-                    say("wait")
+                    say("wait", v=self.version)
                     self.answer.wait()
                     say(self.answer.what)
                     line = talk.readline()
                     if line:
-                        self.code = json.loads(line)["code"]
-        except OSError:
+                        self.key = json.loads(line)
+        except (OSError, ValueError):
             pass
 
     def close(self):
@@ -178,52 +114,72 @@ class Answer(threading.Event):
 # ---- the phone
 
 class Phone:
-    def __init__(self, code):
-        found = re.fullmatch(r"THB1((?:-[A-Z2-7]{4}){7})(?: (\S+))?", code.strip())
-        assert found, f"no code: {code!r}"
-        raw = base64.b32decode(found[1].replace("-", "") + "====")
-        self.secret, check = raw[:16], raw[16:17]
-        assert hashlib.blake2b(self.secret, digest_size=1).digest() == check
-        self.relay = found[2] or "https://ntfy.sh"
-        self.seen, self.parts = set(), {}
-        self.got = []
+    """Has the key of a link and calls the computer."""
+    def __init__(self, key):
+        assert key["k"] == "link", key
+        self.secret, self.port = base64.b64decode(key["secret"]), key["port"]
+        self.got, self.buffer = [], b""
 
-    def sub(self, use, size=32):
-        return hashlib.blake2b(use.encode(), key=self.secret, digest_size=size).digest()
+    def sub(self, use):
+        return hashlib.blake2b(use.encode(), key=self.secret, digest_size=32).digest()
+
+    def call(self, name="my phone"):
+        self.socket = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.buffer = b""
+        if name:
+            self.send({"k": "hello", "name": name})
+            return self.expect("hello")[1]
+
+    def hang_up(self):
+        self.socket.close()
 
     def send(self, message, message_id=None, at=None):
-        message = {**message, "at": at or int(time.time() * 1000)}
-        plain = json.dumps(message).encode()
-        whole = struct.pack(">I", len(plain)) + zlib.compress(plain)
+        plain = json.dumps({**message, "at": at or int(time.time() * 1000)}).encode()
         message_id = message_id or os.urandom(8)
-        parts = [whole[i:i + 2990] for i in range(0, len(whole), 2990)]
-        for i, part in enumerate(parts):
-            sealed = seal(self.sub("key to computer"), message_id + bytes([i, len(parts)]) + part)
-            self.post(base64.b64encode(sealed))
+        self.say(base64.b64encode(seal(self.sub("key to computer"),
+                                       message_id + struct.pack(">I", len(plain)) + zlib.compress(plain))))
         return message_id
 
-    def post(self, body):
-        topic = "thb" + self.sub("topic to computer", 16).hex()
-        urllib.request.urlopen(urllib.request.Request(f"{self.relay}/{topic}", body), timeout=5)
+    def say(self, line):
+        self.socket.sendall(line + b"\n")
 
-    def receive(self):
-        """What came since the last time, as (id, message)."""
-        topic = "thb" + self.sub("topic to phone", 16).hex()
-        new = []
-        with urllib.request.urlopen(f"{self.relay}/{topic}/json?poll=1&since=all", timeout=5) as answer:
-            for line in answer:
-                event = json.loads(line)
-                if event["event"] != "message" or event["id"] in self.seen:
-                    continue
-                self.seen.add(event["id"])
-                plain = unseal(self.sub("key to phone"), base64.b64decode(event["message"]))
-                parts = self.parts.setdefault(plain[:8], {})
-                parts[plain[8]] = plain[10:]
-                if len(parts) == plain[9]:
-                    whole = b"".join(parts[i] for i in range(plain[9]))
-                    new.append((plain[:8].hex(), json.loads(zlib.decompress(whole[4:]))))
-        self.got += new
-        return new
+    def receive(self, seconds=.2):
+        """Reads one line, if there is one. False once the computer has hung up."""
+        if b"\n" not in self.buffer:
+            if not select.select([self.socket], [], [], seconds)[0]:
+                return True
+            data = self.socket.recv(1 << 16)
+            if not data:
+                return False
+            self.buffer += data
+            if b"\n" not in self.buffer:
+                return True
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        if line.strip():
+            plain = unseal(self.sub("key to phone"), base64.b64decode(line))
+            message = json.loads(zlib.decompress(plain[12:]))
+            self.got.append((plain[:8].hex(), message))
+            if message["k"] in ("page", "vault", "favorites", "sync"):
+                self.send({"k": "ack", "of": plain[:8].hex()})
+        else:
+            self.got.append(("", {"k": "still here"}))
+        return True
+
+    def forget(self):
+        """Everything that has come so far."""
+        while self.buffer or select.select([self.socket], [], [], .2)[0]:
+            self.receive()
+        self.got.clear()
+
+    def hung_up(self, seconds=3):
+        end = time.monotonic() + seconds
+        try:
+            while time.monotonic() < end:
+                if not self.receive():
+                    return True
+        except OSError:
+            return True
+        return False
 
     def expect(self, kind, seconds=8):
         end = time.monotonic() + seconds
@@ -232,8 +188,8 @@ class Phone:
                 if item[1]["k"] == kind:
                     self.got.remove(item)
                     return item
-            self.receive()
-            time.sleep(.1)
+            if not self.receive():
+                break
         raise AssertionError(f"the phone waits for {kind!r}, got {[m['k'] for _, m in self.got]}")
 
 
@@ -245,17 +201,3 @@ def favorites_hash(items):
         text += f"{path}\n{item['t']}\n{item.get('u', '')}\n"
         paths.append(path + item["t"] + "\x1f" if "u" not in item else path)
     return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
-
-
-def serve(port=0):
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Relay)
-    server.daemon_threads = True
-    server.refuse = 0  # a status to answer with instead
-    server.refused = 0
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
-
-
-if __name__ == "__main__":
-    print(serve(int(sys.argv[1])).server_port, flush=True)
-    threading.Event().wait()
