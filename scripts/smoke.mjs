@@ -71,15 +71,20 @@ if (fine && process.platform !== 'linux') {
   const enter = async () => { if (mac) run('osascript', ['-e', 'tell application "System Events" to key code 36']); else type('{ENTER}'); await sleep(2500); };
   const second = `${url}second`;
   const count = async () => { last = await tabs() || last; return last.filter((tab) => tab.url === second && tab.title === 'ran 42').length; };
-  await sleep(1500);
-  await key('t'); type(second); await enter();
-  const typed = await count();
-  await key('l'); await key('c'); await key('t'); await key('v'); await enter();
-  const pasted = await count();
-  await key('w');
-  const closed = await count();
-  console.log(`keys: typed ${typed}, pasted ${pasted}, closed ${closed}`);
-  if (typed !== 1 || pasted !== 2 || closed !== 1) { wrong = 'the keys do something else'; }
+  for (let again = mac; ; again = false) {
+    await sleep(1500);
+    await key('t'); type(second); await enter();
+    const typed = await count();
+    await key('l'); await key('c'); await key('t'); await key('v'); await enter();
+    const pasted = await count();
+    await key('w');
+    const closed = await count();
+    console.log(`keys: typed ${typed}, pasted ${pasted}, closed ${closed}`);
+    if (typed === 1 && pasted === 2 && closed === 1) break;
+    if (!again || typed || pasted) { wrong = 'the keys do something else'; break; }
+    // A build machine may have a question of its own open, and that got the keys.
+    run('killall', ['UserNotificationCenter']);
+  }
 }
 if (picture) {
   await sleep(2000);
