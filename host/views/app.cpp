@@ -40,6 +40,8 @@ bool CanUseCefMessageLoop() {
   const QAbstractEventDispatcher* dispatcher =
       QAbstractEventDispatcher::instance();
   return dispatcher && dispatcher->inherits("QEventDispatcherGlib");
+#elif defined(Q_OS_MACOS)
+  return true;  // the same with the main CFRunLoop, see main.cpp
 #else
   return false;
 #endif
@@ -47,12 +49,16 @@ bool CanUseCefMessageLoop() {
 
 int RunCefMessageLoop() {
   // Run inside exec() so deleteLater() and quit() keep their usual semantics.
-  QTimer::singleShot(0, QCoreApplication::instance(), []() {
-    g_cef_loop_running = true;
-    CefRunMessageLoop();
-    g_cef_loop_running = false;
-    QCoreApplication::quit();
-  });
+  // Not from a timer: on macOS no other timer would fire inside of it.
+  QMetaObject::invokeMethod(
+      QCoreApplication::instance(),
+      []() {
+        g_cef_loop_running = true;
+        CefRunMessageLoop();
+        g_cef_loop_running = false;
+        QCoreApplication::quit();
+      },
+      Qt::QueuedConnection);
   return QCoreApplication::exec();
 }
 

@@ -45,6 +45,8 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
                        bool is_private);
   // Closes every window and with the last one the browser.
   static void quit();
+  // Of the menu bar on macOS: does what the shortcut |name| does.
+  static void shortcut(const QString& name);
   // What a page of ours asks for, by the browser it runs in.
   static QJsonObject answer(int browser_id, const QString& path,
                             const QJsonObject& params);

@@ -48,6 +48,12 @@ if (picture) {
   try { execSync(picture, { stdio: 'inherit' }); } catch { /* the page is what counts */ }
 }
 if (fine && ended) fine = false;
+if (fine && process.platform !== 'win32') {
+  // Asked to end, it closes its windows and saves.
+  browser.kill('SIGTERM');
+  for (let i = 0; i < 40 && !ended; i++) await sleep(250);
+  if (ended !== 'it ended: 0') { console.log(`does not end by itself: ${ended}`); fine = false; ended ||= 'still running'; }
+}
 console.log(fine ? 'ok: a page runs' : `failed: ${ended || 'no page'}; tabs: ${JSON.stringify(last)}`);
 browser.kill('SIGKILL');
 process.exit(fine ? 0 : 1);

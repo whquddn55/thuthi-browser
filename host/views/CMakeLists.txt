@@ -139,7 +139,9 @@ elseif(OS_MAC)
   set(EXECUTABLE_NAME "${CEF_APP_TARGET}")
   set(PRODUCT_NAME "thuthi-browser")
 
-  add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS})
+  set_source_files_properties(mac/application_mac.mm PROPERTIES SKIP_AUTOMOC ON)
+  add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS}
+    mac/application_mac.h mac/application_mac.mm)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
   target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE

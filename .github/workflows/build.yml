@@ -178,7 +178,11 @@ jobs:
           mkdir shots && ditto -x -k "${{ matrix.artifact }}.zip" "$RUNNER_TEMP/try"
           codesign --verify --deep "$RUNNER_TEMP/try/thuthi-browser.app"
           node scripts/smoke.mjs "$RUNNER_TEMP/try/thuthi-browser.app/Contents/MacOS/thuthi_browser_views" \
-            "screencapture -x shots/${{ matrix.cef }}.png"
+            "screencapture -x shots/${{ matrix.cef }}.png" || {
+              sleep 15  # the report is written after the end
+              for f in ~/Library/Logs/DiagnosticReports/*.ips; do head -c 9000 "$f"; echo; done
+              exit 1
+            }
 
       - uses: actions/upload-artifact@v4
         if: always()

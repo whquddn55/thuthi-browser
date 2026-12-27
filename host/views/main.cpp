@@ -34,6 +34,7 @@
 #endif
 #if defined(OS_MAC)
 #include "include/wrapper/cef_library_loader.h"
+#include "mac/application_mac.h"
 #endif
 
 #if defined(Q_OS_UNIX)
@@ -73,6 +74,9 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   if (!library_loader.LoadInMain()) {
     return 1;
   }
+  StartMacApplication();
+  // One loop for Cocoa, CEF and Qt: this makes Qt join the main CFRunLoop.
+  qputenv("QT_EVENT_DISPATCHER_CORE_FOUNDATION", "1");
 #endif
   QCoreApplication qt_app(argc, argv);
   qt_app.setApplicationName("thuthi-browser");
@@ -113,6 +117,9 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   RegisterChromeSchemeHandler(CefRequestContext::GetGlobalContext());
   SetChromeApiHandler(&ViewsWindow::answer);
   SetRelaunchHandler(&ViewsWindow::relaunch);
+#if defined(OS_MAC)
+  ShowMacMenu();
+#endif
 
   ControlServer control_server;
   QString controlName = qEnvironmentVariable("CB_CONTROL_SOCKET");
@@ -208,6 +215,10 @@ NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
 #else
 NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
   CefMainArgs main_args(argc, argv);
+#if defined(OS_MAC)
+  // The other processes are the Helper apps, and CEF is not loaded yet.
+  return RunApp(main_args, argc, argv);
+#else
   int exit_code = 0;
   {
     CefRefPtr<BrowserApp> subprocess_app(new BrowserApp());
@@ -217,5 +228,6 @@ NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
     return exit_code;
   }
   return RunApp(main_args, argc, argv);
+#endif
 }
 #endif

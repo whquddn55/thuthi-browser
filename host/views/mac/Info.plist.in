@@ -20,6 +20,22 @@
 	<string>${VERSION_SHORT}</string>
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION_SHORT}</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web site</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>웹사이트가 카메라를 쓰려고 합니다.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>웹사이트가 마이크를 쓰려고 합니다.</string>
 	<key>LSEnvironment</key>
 	<dict>
 		<key>MallocNanoZone</key>

@@ -115,7 +115,18 @@ class ChromeResourceHandler : public CefResourceHandler {
     const QString path = parsed.path();
 
     if (const Asset* asset = FindAsset(path)) {
+#if defined(Q_OS_MACOS)
+      // The keys of the menu in mac/application_mac.mm.
+      QByteArray text(asset->data, static_cast<qsizetype>(asset->size));
+      for (const auto& [key, mac] :
+           {std::pair{"Ctrl+H", "⌘Y"}, {"Ctrl+M", "⌥⌘M"},
+            {"Ctrl+Shift+", "⇧⌘"}, {"Ctrl+", "⌘"}}) {
+        text.replace(key, mac);
+      }
+      SetBody(text.toStdString(), asset->mime);
+#else
       SetBody(std::string(asset->data, asset->size), asset->mime);
+#endif
     } else if (path.startsWith("/api/") &&
                request->GetResourceType() != RT_XHR) {
       // Only for scripts of our pages. An address can be opened by a redirect

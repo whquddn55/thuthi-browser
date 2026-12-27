@@ -1002,7 +1002,7 @@
       case 'takeOffer': {
         const o = OFFERS[d.index];
         if (o.kind === 'tab') act('activate', { id: o.tabId });
-        else act('navigate', { url: o.url, newTab: ev.ctrlKey ? '1' : '0' });
+        else act('navigate', { url: o.url, newTab: ev.ctrlKey || ev.metaKey ? '1' : '0' });
         break;
       }
       case 'unfold':
@@ -1010,7 +1010,7 @@
         render();
         break;
       case 'enterFolder': FOLDER = Number(d.id); render(); break;
-      case 'openFavorite': run(op, { id: d.id, where: d.where || (ev.ctrlKey ? 'tab' : '') }); break;
+      case 'openFavorite': run(op, { id: d.id, where: d.where || (ev.ctrlKey || ev.metaKey ? 'tab' : '') }); break;
       case 'editFavorite': act(op); break;
       case 'editFavoriteItem': act('openOverlay', { type: 'favedit', id: d.id }); break;
       case 'removeFavoriteItem': run('removeFavorite', { id: d.id }); break;

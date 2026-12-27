@@ -367,6 +367,20 @@ void ViewsWindow::quit() {
   }
 }
 
+void ViewsWindow::shortcut(const QString& name) {
+  ViewsWindow* front = nullptr;
+  for (ViewsWindow* window : std::as_const(g_windows)) {
+    if (!window->window_ || window->shutting_down_) continue;
+    if (!front || window->window_->IsActive()) front = window;
+  }
+  if (!front) return;
+  if (name == "settings") {
+    front->tabs_->createTab(kSettingsUrl);
+  } else {
+    front->runShortcut(name);
+  }
+}
+
 QJsonObject ViewsWindow::answer(int browser_id, const QString& path,
                                 const QJsonObject& params) {
   for (ViewsWindow* window : std::as_const(g_windows)) {
@@ -816,6 +830,15 @@ void ViewsWindow::OnWindowBoundsChanged(CefRefPtr<CefWindow> window,
 void ViewsWindow::registerAccelerators() {
   int id = 1;
   for (const Shortcut& s : kShortcuts) {
+#if defined(Q_OS_MACOS)
+    // Control and Option with a letter edit text there. The menu has these with
+    // Command.
+    if (s.alt || s.key > 0xB0 || (s.key >= '0' && s.key <= 'Z') ||
+        (s.key >= 0x60 && s.key < 0x70)) {
+      ++id;
+      continue;
+    }
+#endif
     // An open menu owns the keyboard, so nothing goes to the page first.
     window_->SetAccelerator(id++, s.key, s.shift, s.ctrl, s.alt,
                             s.reserved || (!overlay_type_.isEmpty() &&
