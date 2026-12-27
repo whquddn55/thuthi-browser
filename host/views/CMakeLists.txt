@@ -134,7 +134,10 @@ elseif(OS_MAC)
   set(CEF_APP "${CEF_TARGET_OUT_DIR}/${CEF_APP_TARGET}.app")
   set(CEF_HELPER_TARGET "${CEF_APP_TARGET}_Helper")
   set(CEF_HELPER_OUTPUT_NAME "thuthi_browser_views Helper")
-  set(VERSION_SHORT "0.1.0")
+  set(VERSION_SHORT "0.4.0")
+  # For Info.plist.in. Without a name macOS guesses it from that of the folder.
+  set(EXECUTABLE_NAME "${CEF_APP_TARGET}")
+  set(PRODUCT_NAME "thuthi-browser")
 
   add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS})
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
