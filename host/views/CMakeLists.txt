@@ -198,7 +198,7 @@ elseif(OS_MAC)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)
   target_link_libraries(${CEF_APP_TARGET} PRIVATE
     Qt6::Core Qt6::Network
-    libcef_dll_wrapper ${CEF_STANDARD_LIBS}
+    libcef_dll_wrapper ${CEF_STANDARD_LIBS} "-framework Security"
   )
   set_target_properties(${CEF_APP_TARGET} PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/mac/Info.plist.in
