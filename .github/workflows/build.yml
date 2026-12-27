@@ -114,12 +114,22 @@ jobs:
           # The binary looks for Qt next to itself (RPATH $ORIGIN).
           cp -L "$QT_ROOT_DIR"/lib/libQt6{Core,Network}.so.6 .
           cp -L "$QT_ROOT_DIR"/lib/libicu{data,i18n,uc}.so.[0-9]* . || true
-          tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" \
+          tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" --transform 's,^,thuthi-browser/,' \
             thuthi_browser_views libcef.so chrome-sandbox \
             $(ls libQt6*.so.6 libicu*.so.* 2>/dev/null) \
             chrome_100_percent.pak chrome_200_percent.pak resources.pak \
             icudtl.dat v8_context_snapshot.bin libvk_swiftshader.so \
             libvulkan.so.1 vk_swiftshader_icd.json locales
+
+      - name: Start what was packaged (Linux)
+        if: runner.os == 'Linux'
+        env:
+          CB_DISABLE_GPU: "1"
+          LD_LIBRARY_PATH: ""
+        run: |
+          mkdir "$RUNNER_TEMP/try" shots && tar xzf thuthi-browser-linux64.tar.gz -C "$RUNNER_TEMP/try"
+          xvfb-run -a -s "-screen 0 1300x900x24" node scripts/smoke.mjs "$RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views" \
+            'ffmpeg -v error -f x11grab -video_size 1300x900 -i "$DISPLAY" -frames:v 1 shots/linux64.png'
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -127,8 +137,27 @@ jobs:
         run: |
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations `
             build/host/views/Release/thuthi_browser_views.exe
-          Compress-Archive -Path build/host/views/Release/* `
-            -DestinationPath thuthi-browser-windows64.zip
+          # Qt needs these, and a PC may not have them.
+          $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT" -Directory |
+            Sort-Object FullName | Select-Object -Last 1
+          Copy-Item "$crt/*.dll" build/host/views/Release/
+          Remove-Item build/host/views/Release/vc_redist*.exe, build/host/views/Release/*.lib, build/host/views/Release/*.exp -ErrorAction SilentlyContinue
+          Move-Item build/host/views/Release thuthi-browser
+          Compress-Archive -Path thuthi-browser -DestinationPath thuthi-browser-windows64.zip
+          Get-ChildItem thuthi-browser | Format-Table Name, Length
+
+      - name: Start what was packaged (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CB_DISABLE_GPU: "1"
+        run: |
+          New-Item shots -ItemType Directory | Out-Null
+          Expand-Archive thuthi-browser-windows64.zip "$env:RUNNER_TEMP/try"
+          # Not with the Qt of the build machine.
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Qt' }) -join ';'
+          node scripts/smoke.mjs "$env:RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views.exe" "powershell -NoProfile -File scripts/picture.ps1 shots/windows64.png"
+          exit $LASTEXITCODE
 
       - name: Sign and package (macOS)
         if: runner.os == 'macOS'
@@ -137,8 +166,27 @@ jobs:
           APP="build/host/views/Release/thuthi_browser_views.app"
           "$QT_ROOT_DIR/bin/macdeployqt" "$APP"
           codesign --force --deep --sign - "$APP"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" \
-            "${{ matrix.artifact }}.zip"
+          mv "$APP" thuthi-browser.app
+          ditto -c -k --sequesterRsrc --keepParent thuthi-browser.app "${{ matrix.artifact }}.zip"
+
+      - name: Start what was packaged (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CB_DISABLE_GPU: "1"
+        run: |
+          mkdir shots && ditto -x -k "${{ matrix.artifact }}.zip" "$RUNNER_TEMP/try"
+          codesign --verify --deep "$RUNNER_TEMP/try/thuthi-browser.app"
+          node scripts/smoke.mjs "$RUNNER_TEMP/try/thuthi-browser.app/Contents/MacOS/thuthi_browser_views" \
+            "screencapture -x shots/${{ matrix.cef }}.png"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: started-${{ matrix.cef }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 14
 
       - uses: actions/upload-artifact@v4
         with:
