@@ -6,7 +6,22 @@ CEF(Chromium 158) 위에 네이티브 창과 HTML/CSS 크롬 UI, 자체 제어 A
 - 엔진: CEF 158.0.7 (Chromium 158.0.8127.108) minimal
 - 창: CEF Views. 화면은 `thb://chrome` 페이지(HTML/CSS/JS). Qt는 Core/Network만 쓴다
 - 에이전트: parallel-browser를 내장했다. 플러그인·확장 없이 에이전트가 이 브라우저의 탭을 조작한다
+- 웹페이지는 샌드박스 안에서 돈다(리눅스는 사용자 네임스페이스를 쓸 수 있을 때). 설정 → 정보에 상태가 나온다
 - TCP 포트를 열지 않는다. 제어와 CDP 모두 유닉스 소켓 / Windows named pipe
+
+## 내려받기
+
+[Releases](https://github.com/whquddn55/thuthi-browser/releases)에 있다.
+
+| 컴퓨터 | 파일 | 여는 법 |
+| --- | --- | --- |
+| Windows 10·11 (64비트) | `thuthi-browser-windows64.zip` | 압축을 풀고 `thuthi_browser_views.exe`를 연다. "Windows의 PC 보호"가 나오면 **추가 정보 → 실행** |
+| Mac (M1 이후) | `thuthi-browser-macos-arm64.zip` | 압축을 풀어 **응용 프로그램**에 넣고 연다. 막히면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기** |
+| Mac (Intel) | `thuthi-browser-macos-x64.zip` | 위와 같다 |
+| Linux (64비트) | `thuthi-browser-linux64.tar.gz` | 압축을 풀고 `install.sh`를 한 번 실행하면 프로그램 목록에 생긴다 |
+| Android | `thuthi-browser-android.apk` | 폰에서 받아 연다 |
+
+Windows와 Mac에서 경고가 나오는 것은 유료 개발자 인증서로 서명하지 않았기 때문이다. 자동 업데이트는 없다. 새 버전은 다시 받는다.
 
 ## 빌드와 실행
 
@@ -23,9 +38,9 @@ scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거
 
 | 플랫폼 | 출력 | 상태 |
 | --- | --- | --- |
-| Linux x64 | `build/host/poc/Release/thuthi_browser_views` | 빌드·실행·UI 시험 통과 |
-| Windows | `build/host/views/Release/thuthi_browser_views.exe` | 코드와 CI 설정만 있음. 빌드·실행 미검증 |
-| macOS | `build/host/views/Release/thuthi_browser_views.app` | 코드와 CI 설정만 있음. 빌드·실행 미검증 |
+| Linux x64 | `build/host/poc/Release/thuthi_browser_views` | 빌드·실행·UI 시험 |
+| Windows | `build/host/views/Release/thuthi_browser_views.exe` | CI에서 빌드하고 켜서 페이지와 기본 키를 확인 |
+| macOS | `build/host/views/Release/thuthi_browser_views.app` | CI에서 빌드하고 켜서 페이지와 기본 키를 확인 |
 
 `fetch-cef.sh`는 검증한 CEF 버전을 고정해서 받는다. 최신판은 `fetch-cef.sh linux64 latest`.
 
@@ -135,7 +150,8 @@ Docker만 있으면 된다. 처음 한 번 `android/Dockerfile`로 빌드용 이
   인쇄·PDF, PC 화면, 사이트 권한, 팝업 차단, 어두운 테마, 주소 표시줄 아래로 옮기기, 번역(폰 안에서, ML Kit)
 - 비밀번호 금고는 PC와 파일 형식이 같다. 내보낸 파일을 서로 가져올 수 있다. 안드로이드 키 저장소를 쓰지 않는다
 - 하단 도구 모음: 버튼을 고르고 순서를 바꾼다(설정 → 하단 도구 모음 편집, 또는 메뉴 버튼을 길게 누르기).
-  **하단 도구 모음 고정**을 끄면 아래로 읽는 동안 숨고 위로 올리면 나온다
+  아래로 읽는 동안 막대가 숨고 위로 올리면 나온다. **주소 표시줄 고정**(기본 꺼짐)과 **하단 도구 모음 고정**(기본 켜짐)은 따로 정한다
+- 글자 크기: 메뉴 → **글자 크기**. 웹 페이지(50~200%)와 메뉴·설정·주소 표시줄(80~150%)을 5%씩 따로 정한다
 - 움직임: 메뉴·패널·탭 바꾸기·탭 닫기. 폰의 "애니메이션 삭제"를 켜면 모두 멈춘다
 - 에이전트: 폰을 USB로 연결하고 앱의 설정 → **USB로 연결한 컴퓨터에서 조종**을 켠 다음 컴퓨터에서 실행한다. TCP 포트는 열지 않는다.
   켜 둔 동안 금고는 잠기고 시크릿 탭은 닫힌다. 폰 화면보다 큰 화면 크기는 쓸 수 없다
@@ -190,6 +206,5 @@ tests/ui_test.py --shots /tmp/shots    # 실패한 화면 저장
 
 ## 남은 일
 
-- Windows/macOS 실제 빌드와 실행 확인. macOS는 Cocoa 이벤트 루프 통합 포함
-- Windows/macOS의 페이지 샌드박스. 리눅스는 켜져 있다(사용자 네임스페이스를 쓸 수 있을 때. 설정 → 정보에 상태가 나온다)
+- Windows/macOS에서 켜기와 기본 키 말고 나머지 기능 확인. 리눅스의 UI 시험은 X11용이라 거기서 돌지 않는다
 - Android: 실제 폰에서 확인(지금까지는 에뮬레이터 API 36). 자동 UI 시험

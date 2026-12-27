@@ -13,7 +13,7 @@ HTML/CSS 크롬 UI, 자체 에이전트/CDP 계층을 얹는다. parallel-browse
 - **크래시 격리 기본 유지.** 멀티프로세스가 기본이다. `single-process`/`no-zygote`는
   `CB_SINGLE_PROCESS=1` 실험용 옵션으로만 두고 기본값으로 쓰지 않는다.
 - **GPU 가속 기본 켬.** `CB_DISABLE_GPU=1`은 GPU 없는 서버/디버깅용 옵션이다.
-- **페이지 샌드박스 기본 켬(리눅스).** `SandboxActive()`가 정한다. `CB_NO_SANDBOX=1`은 디버깅용이다.
+- **페이지 샌드박스 기본 켬.** `SandboxActive()`가 정한다. `CB_NO_SANDBOX=1`은 디버깅용이다.
 - **비밀번호는 브라우저에 내장한 금고에만 둔다.** OS 키링을 쓰지 않는다. 사용자가 누르지 않으면 채우지 않는다. 아래 "비밀번호 금고" 규칙을 지킨다.
 - 이름은 전부 `thuthi-browser` / `thuthi_browser_*` / QML 모듈 `ThuthiBrowser`다.
 - 크로스플랫폼 기준 에디션은 `host/views`다. `host/app`(QML OSR)과 `host/poc`은 리눅스 전용 프로토타입.
@@ -127,7 +127,7 @@ scripts/strip-runtime.sh
   - 앱을 부르는 다리(`thbApp.call`)는 패널 WebView에만 있고 그 WebView는 우리 페이지 말고는 아무것도 열지 않는다. 웹 페이지가 뜨는 WebView에 다리를 달지 않는다.
   - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다.
   - `Vault.kt`는 `host/views/vault.*`와 파일 형식이 같다. 한쪽을 바꾸면 다른 쪽도 바꾼다. 안드로이드 키 저장소를 쓰지 않는다.
-  - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveToolbar`).
+  - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveBars`).
   - 움직임은 `Motion`(네이티브)과 `panel.js`의 `move()`로만 한다. 애니메이션을 끈 폰에서는 멈춘다. 끝나면 아무것도 그리지 않아야 한다.
   - 누르고 있는 동안 패널을 다시 그리면 탭이 사라진다. `render()`가 손을 뗄 때까지 미룬다(PC의 `popup.html`, `settings.html`도 같다).
   - `ui/mobile/inject.js`가 `ui/page/page.js`를 감싼다. `page.js`를 바꾸면 PC와 폰 둘 다 확인한다.
@@ -135,6 +135,7 @@ scripts/strip-runtime.sh
     받아 `agent/`가 아는 두 소켓(제어, CDP)으로 바꿔 준다. `agent/`는 폰을 모른다. 디버그 빌드는 WebView 디버깅이 늘 켜져 있다.
   - `android/signing.*`은 git에 넣지 않는다. 공개 저장소다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
+- `scripts/smoke.mjs <실행 파일>` — 묶은 브라우저를 따로 켜서 페이지가 도는지 본다. CI가 네 플랫폼에서 돌린다.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
 - `tests/phone.py` — 시험용 폰.
 - `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).
@@ -178,8 +179,10 @@ scripts/strip-runtime.sh
   `CefShutdown()` 전에 `PbBridge::shutdown()`과 `CdpServer::shutdown()`을 부른다.
 - 플러그인의 릴레이로 시험할 때는 사용자의 데몬(9333/9336)에 붙지 않게 전용 포트를 쓴다:
   `PC_RELAY_PORT=9433 PC_CTRL_PORT=9436` + `PB_RELAY_URL=ws://127.0.0.1:9433/ext`. 릴레이가 필요 없으면 `PB_RELAY_URL=ws://127.0.0.1:1/ext PC_CTRL_PORT=1`.
-- macOS는 Cocoa `NSApplication`/`CefAppProtocol` 이벤트 루프 통합이 아직 검증되지 않았다.
-  Windows 빌드도 이 리눅스 환경에서는 컴파일 검증 전이다.
+- macOS: `mac/application_mac.mm`이 `NSApplication`(`CefAppProtocol`)과 메뉴를 만든다. ⌘ 단축키는 메뉴에만 있다(CEF 단축키에는 ⌘이 없다).
+  `kShortcuts`를 바꾸면 메뉴도 바꾼다. Qt는 CoreFoundation 디스패처로 같은 루프에 붙는다. CEF 라이브러리를 불러오기 전에는 CEF 함수를 부르지 않는다.
+- Windows: 샌드박스 때문에 본체는 `thuthi_browser_views.dll`이고, 같은 이름의 exe는 CEF의 `bootstrap.exe`에 아이콘만 바꾼 것이다.
+- Windows·macOS는 이 PC에서 돌려 볼 수 없다. CI의 `scripts/smoke.mjs`(페이지, 샌드박스, 기본 키)와 화면 사진(`started-*`)으로 확인한다.
 
 ## 검증
 
