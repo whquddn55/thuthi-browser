@@ -105,6 +105,16 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
   CefString(&settings.root_cache_path)
       .FromString(QDir::toNativeSeparators(ProfileDir()).toStdString());
 
+#if defined(OS_MAC)
+  // By itself CEF looks for "<CFBundleName> Helper.app".
+  const QString helper = QStringLiteral("thuthi_browser_views Helper");
+  CefString(&settings.browser_subprocess_path)
+      .FromString(QDir::cleanPath(QCoreApplication::applicationDirPath() +
+                                  "/../Frameworks/" + helper +
+                                  ".app/Contents/MacOS/" + helper)
+                      .toStdString());
+#endif
+
   CefRefPtr<BrowserApp> cef_app(new BrowserApp());
   if (!CefInitialize(main_args, settings, cef_app.get(), nullptr)) {
     // The running browser took over the request: that is a success.
