@@ -104,6 +104,12 @@ scripts/strip-runtime.sh
     - 시험은 가짜 `tailscale`(PATH, `CB_TAILSCALE`)로 한다. 진짜를 쓰면 사용자의 폰을 두드린다. `CB_PHONE_PORT`, `CB_LINK_PORT`도 시험용이다.
   - `favorites_merge.*`: 즐겨찾기 합치기. PC에서만 하고 폰은 결과를 받는다. 정리·해시는 폰의 `SharedFavorites.kt`와 같아야 한다.
   - `url_util.*`: 주소창 입력 해석(주소/검색), 검색 URL.
+  - `updater.*`: 자동 업데이트. `update.json`(서명)을 보고 받아 확인한 뒤, 브라우저가 끝나고 나서 앱 폴더와 자리를 바꾼다.
+    - **앱의 자리와 서명을 바꾸지 않는다.** 방화벽·AppArmor·기본 브라우저·맥의 권한이 그것으로 앱을 알아본다. 바꾸면 사용자가 허용한 것이 모두 풀린다.
+    - CI의 묶음(`-DTHB_SELF_UPDATE=ON`)만 스스로 업데이트한다. 직접 빌드한 것은 `CB_UPDATE_URL`이 있을 때만. 시험용: `CB_UPDATE_KEY`, `CB_UPDATE_EVERY_MS`, `CB_UPDATE_RESTART`.
+    - 버전은 `VERSION` 파일 하나다. PC와 폰이 같이 쓴다.
+    - 윈도우는 켜진 프로그램을 바꿀 수 없어서 `windows/update_helper.cpp`가 브라우저가 끝나기를 기다렸다가 바꾼다.
+    - 맥의 키체인은 똑같은 빌드에만 쿠키 열쇠를 준다. 그래서 옛 버전이 지우고 새 버전이 다시 넣는다(`mac/cookie_key.*`).
 - `ui/chrome/` — `scripts/embed-assets.py`가 C++ 헤더로 넣는다
   - `tokens.css`: 색·간격·모서리·높이·글자 크기·움직임(`--fast`, `--slow`, `thb-*`). 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
     - 움직임은 보이는 것만 바꾼다. 클릭할 자리는 바로 최종 위치여야 한다(닫히는 탭은 `leave()`의 복제본이 줄어든다). 끝나면 멈춘다.
@@ -130,10 +136,15 @@ scripts/strip-runtime.sh
   - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveBars`).
   - 움직임은 `Motion`(네이티브)과 `panel.js`의 `move()`로만 한다. 애니메이션을 끈 폰에서는 멈춘다. 끝나면 아무것도 그리지 않아야 한다.
   - 누르고 있는 동안 패널을 다시 그리면 탭이 사라진다. `render()`가 손을 뗄 때까지 미룬다(PC의 `popup.html`, `settings.html`도 같다).
+  - `Updater.kt`: 같은 `update.json`을 본다. 설치 결과는 밖에서 부를 수 없는 `Updater$Answer`·`Updater$Report`만 받는다. `MainActivity`는 아무 앱이나 부를 수 있으므로 거기서 받지 않는다.
   - `ui/mobile/inject.js`가 `ui/page/page.js`를 감싼다. `page.js`를 바꾸면 PC와 폰 둘 다 확인한다.
   - 원격 조종은 `remote` 설정을 켰을 때만 되고, 그동안 금고는 잠긴다. `scripts/android-agents.mjs`가 adb로 WebView의 디버깅 소켓을
     받아 `agent/`가 아는 두 소켓(제어, CDP)으로 바꿔 준다. `agent/`는 폰을 모른다. 디버그 빌드는 WebView 디버깅이 늘 켜져 있다.
   - `android/signing.*`은 git에 넣지 않는다. 공개 저장소다.
+- `packaging/` — 설치 프로그램. `install.sh`(맥·리눅스 한 줄 설치), `windows.iss`(Inno Setup), `mac-requirement.txt`(맥이 앱을 알아보는 서명. 바뀌면 `sign-mac.sh`가 멈춘다).
+- `signing/` — 업데이트 서명 열쇠와 맥 인증서. git에 넣지 않는다. 잃어버리면 이미 설치한 사람에게 업데이트를 보낼 수 없다. `scripts/make-signing-keys.sh`가 만들었다.
+- `scripts/release.sh <바뀐 점 파일>` — 배포. `VERSION`을 올려 커밋·푸시하고 CI가 성공한 뒤에 돌린다. 데스크톱은 그 커밋의 CI 결과물을, 폰은 여기서 빌드한 것을 한 릴리스에 올린다.
+- `scripts/try-update.mjs` — 설치한 브라우저가 실제로 업데이트되는지 본다. `later-version.mjs`가 만든 다음 버전으로 CI가 세 운영체제에서 돌린다. 맥은 `mac-permission.sh`로 권한이 남는지도 본다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/smoke.mjs <실행 파일>` — 묶은 브라우저를 따로 켜서 페이지가 도는지 본다. CI가 네 플랫폼에서 돌린다.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.

@@ -212,6 +212,7 @@ class Panel(private val app: MainActivity) {
             .put("buttons", JSONObject().apply { for ((id, b) in Toolbar.BUTTONS) put(id, JSONObject().put("icon", b.icon).put("label", b.label)) })
             .put("isDefault", app.isDefault)
             .put("version", BuildConfig.VERSION_NAME)
+            .put("update", app.updater.json())
             .put("engine", app.engine())
             .put("closed", tabs.closed.size)
     }
@@ -338,6 +339,9 @@ class Panel(private val app: MainActivity) {
                 app.nearby.update()
             }
             "openTailscale" -> app.openTailscale()
+            "updateCheck" -> app.updater.look(true)
+            "updateInstall" -> app.updater.install()
+            "updateNotes" -> app.updater.next?.let { next -> close(); app.select(app.newTab(next.page, false)) }
             "linkAsk" -> app.link.askForTabs()
             "linkFavorites" -> app.link.setSyncFavorites(!app.link.syncFavorites)
             "linkSend" -> tab?.takeIf { !it.private }?.let { close(); app.sendToComputer(it.url, it.title) }

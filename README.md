@@ -9,19 +9,35 @@ CEF(Chromium 158) 위에 네이티브 창과 HTML/CSS 크롬 UI, 자체 제어 A
 - 웹페이지는 샌드박스 안에서 돈다(리눅스는 사용자 네임스페이스를 쓸 수 있을 때). 설정 → 정보에 상태가 나온다
 - TCP 포트를 열지 않는다. 제어와 CDP 모두 유닉스 소켓 / Windows named pipe
 
-## 내려받기
+## 설치
 
-[Releases](https://github.com/whquddn55/thuthi-browser/releases)에 있다.
+[Releases](https://github.com/whquddn55/thuthi-browser/releases/latest)에 있다.
 
-| 컴퓨터 | 파일 | 여는 법 |
+| 기기 | 파일 | 설치 |
 | --- | --- | --- |
-| Windows 10·11 (64비트) | `thuthi-browser-windows64.zip` | 압축을 풀고 `thuthi_browser_views.exe`를 연다. "Windows의 PC 보호"가 나오면 **추가 정보 → 실행** |
-| Mac (M1 이후) | `thuthi-browser-macos-arm64.zip` | 압축을 풀어 **응용 프로그램**에 넣고 연다. 막히면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기** |
-| Mac (Intel) | `thuthi-browser-macos-x64.zip` | 위와 같다 |
-| Linux (64비트) | `thuthi-browser-linux64.tar.gz` | 압축을 풀고 `install.sh`를 한 번 실행하면 프로그램 목록에 생긴다 |
-| Android | `thuthi-browser-android.apk` | 폰에서 받아 연다 |
+| Windows 10·11 (64비트) | `thuthi-browser-windows-setup.exe` | 받아서 연다. "Windows의 PC 보호"가 나오면 **추가 정보 → 실행** |
+| Mac (M1 이후) | `thuthi-browser-macos-arm64.dmg` | 열어서 **Applications**로 끌어 넣는다. 처음 열 때 막히면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기** |
+| Mac (Intel) | `thuthi-browser-macos-x64.dmg` | 위와 같다 |
+| Linux (64비트) | 아래 명령 한 줄 | 프로그램 목록에 생긴다 |
+| Android 10 이상 | `thuthi-browser-android.apk` | 폰에서 받아 연다 |
 
-Windows와 Mac에서 경고가 나오는 것은 유료 개발자 인증서로 서명하지 않았기 때문이다. 자동 업데이트는 없다. 새 버전은 다시 받는다.
+Mac과 Linux는 터미널에 이 한 줄이면 된다. Mac에서도 경고가 나오지 않는다. 지울 때는 끝의 `sh`를 `sh -s -- --remove`로 바꾼다.
+
+```bash
+curl -fsSL https://github.com/whquddn55/thuthi-browser/releases/latest/download/install.sh | sh
+```
+
+경고가 나오는 것은 유료 개발자 인증서로 서명하지 않았기 때문이다. 처음 설치할 때만 나온다.
+
+### 자동 업데이트
+
+새 버전이 나오면 뒤에서 미리 받아 두고, 브라우저를 닫거나 **업데이트 → 다시 시작**을 누를 때 바꾼다. 열린 탭은 돌아온다.
+설정 → 정보에서 지금 확인하거나 끌 수 있다.
+
+- 허용해 둔 권한은 업데이트해도 남는다. 항상 같은 자리, 같은 서명으로 바꾸기 때문이다(방화벽, 기본 브라우저, 마이크·카메라, 로그인 쿠키)
+- 폰은 와이파이에서 받아 두고, 밤에 충전하는 동안 바꾼다. 처음 한 번만 폰 설정에서 **이 출처 허용**을 켠다. Android 11 이하는 매번 한 번 누른다. 직접 **업데이트**를 누르면 앱이 닫히므로 다시 연다
+- 서명이 맞지 않는 파일은 쓰지 않는다. 서명 열쇠는 GitHub에 없다
+- Mac에서 0.4.0을 쓰고 있었다면 이번에 한 번만 권한을 다시 묻고 사이트에 다시 로그인해야 한다. 0.4.0은 서명이 없었다
 
 ## 빌드와 실행
 
@@ -55,6 +71,7 @@ scripts/strip-runtime.sh          # 리눅스: libcef.so 디버그 정보 제거
 | `CB_PARALLEL_BROWSER=0\|1` | parallel-browser를 이번 실행만 끄거나 켠다 |
 | `CB_TAB_DISCARD_MS` | 보지 않은 탭을 재울 때까지의 시간. `0`은 재우지 않음 |
 | `CB_DISABLE_GPU=1` | GPU 없는 환경용 |
+| `CB_UPDATE_URL` | 새 버전을 물어볼 곳. 직접 빌드한 것은 이것이 있을 때만 업데이트한다 |
 | `CB_NO_SANDBOX=1` | 페이지 샌드박스를 끈다. 문제를 찾을 때만 쓴다 |
 | `CB_SINGLE_PROCESS=1` | 실험용. 크래시 격리가 없어진다 |
 

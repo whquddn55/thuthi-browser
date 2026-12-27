@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
     lateinit var downloads: Downloads
     lateinit var link: Link
     lateinit var nearby: Nearby
+    lateinit var updater: Updater
+        private set
     val translator = Translator()
 
     /** What WebViews are made with: its theme is the colour scheme pages see. */
@@ -128,6 +130,8 @@ class MainActivity : ComponentActivity() {
         link = Link(this)
         nearby = Nearby(this, link)
         data.saved = { link.dataSaved() }
+        updater = Updater.of(this)
+        updater.changed = { changed(); offerUpdate() }
         forgetPrivate()
         applyRemote()
         build()
@@ -183,11 +187,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        front = true
+        updater.arrive(data.flag("autoUpdate"))
+        offerUpdate()
         link.setFront(true)
         nearby.setFront(true)
     }
 
     override fun onStop() {
+        front = false
+        inUse = { tabs.all.any { it.private || it.isPlaying || it.agent } || downloads.busy }
         nearby.setFront(false)
         link.setFront(false)
         super.onStop()
@@ -202,6 +211,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        updater.changed = null
+        inUse = { false }
         tabs.all.forEach { it.web?.destroy() }
         panel.view.destroy()
         vault.lock()
@@ -365,7 +376,10 @@ class MainActivity : ComponentActivity() {
                 Motion.press(this)
             } else button(icons[about.icon].orEmpty(), about.label) { press(id) }
             if (id == "tabs") view.setOnLongClickListener { press("newTab"); true }
-            if (id == "menu") view.setOnLongClickListener { panel.show("toolbar"); true }
+            if (id == "menu") {
+                view.setOnLongClickListener { panel.show("toolbar"); true }
+                view.foreground = updateDot
+            }
             toolbar[id] = view
             buttons.addView(view, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
@@ -627,7 +641,30 @@ class MainActivity : ComponentActivity() {
             if (tabCount.text.isNotEmpty()) pop(tabCount)
             tabCount.text = count
         }
+        updateDot.alpha = if (updater.state == "ready") 255 else 0
+        toolbar["menu"]?.contentDescription = if (updater.state == "ready") "메뉴, 새 버전 있음" else "메뉴"
         drawProgress(tab)
+    }
+
+    /** On the menu button: the new version is in there. */
+    private val updateDot = object : android.graphics.drawable.Drawable() {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private var shown = 0
+        override fun draw(canvas: android.graphics.Canvas) {
+            if (shown == 0) return
+            paint.color = color("accent")
+            canvas.drawCircle(bounds.exactCenterX() + dp(9), bounds.exactCenterY() - dp(9), dp(4).toFloat(), paint)
+        }
+        override fun setAlpha(alpha: Int) { if (shown != alpha) { shown = alpha; invalidateSelf() } }
+        override fun setColorFilter(filter: android.graphics.ColorFilter?) {}
+        @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
+    /** Once for each version, and not over something else that is offered. */
+    private fun offerUpdate() {
+        if (!front || !ready || noticeShown) return
+        if (updater.isNew()) return notice("${BuildConfig.VERSION_NAME} 버전으로 업데이트했습니다")
+        if (updater.tell()) notice("새 버전(${updater.next?.version})이 준비되었습니다", "업데이트") { panel.show("update") }
     }
 
     private fun icon(view: ImageButton, name: String) {
@@ -1361,6 +1398,7 @@ class MainActivity : ComponentActivity() {
             }
             "lockVault" -> vault.lockAfter = data.number(key)
             "remote" -> applyRemote()
+            "autoUpdate" -> updater.automatic(data.flag(key))
         }
         changed()
     }
@@ -1453,5 +1491,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val TAILSCALE = "com.tailscale.ipn"
         private const val ARRIVED = "pages from the computer"
+
+        private var front = false
+        private var inUse: () -> Boolean = { false }
+
+        /** Replacing the app now would take something from the user. */
+        val busy get() = front || inUse()
     }
 }

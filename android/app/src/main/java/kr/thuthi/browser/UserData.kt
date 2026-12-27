@@ -292,7 +292,7 @@ class UserData(context: Context) {
         private const val DEFAULTS = """{"searchEngine":"bing","theme":"system","restoreTabs":true,
             "addressBottom":false,"fixToolbar":true,"fixAddress":false,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"uiSize":100,"desktopSites":false,"blockPopups":false,
             "askDownload":false,"savePasswords":true,"linkComputer":true,"lockVault":15,"translateTo":"ko",
-            "offerTranslation":true,"remote":false}"""
+            "offerTranslation":true,"remote":false,"autoUpdate":true}"""
         private val CHOICES = mapOf(
             "searchEngine" to listOf("bing", "google", "naver"),
             "theme" to listOf("system", "light", "dark"),

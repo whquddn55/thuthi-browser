@@ -26,6 +26,9 @@ class Downloads(private val app: MainActivity) {
         @Volatile var cancelled = false
     }
 
+    /** One that ends with the app; the phone goes on with the others. */
+    val busy get() = items.any { it.state == "running" && it.system < 0 }
+
     private val manager = app.getSystemService(DownloadManager::class.java)
     private val worker = Executors.newCachedThreadPool()
     val items = mutableListOf<Item>()

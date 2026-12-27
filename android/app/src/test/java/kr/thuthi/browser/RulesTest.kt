@@ -93,4 +93,23 @@ class RulesTest {
         assertTrue(Toolbar.valid("menu"))
         for (bad in listOf("", "back,tabs", "menu,menu", "menu,nothing", "menu,back,forward,newTab,tabs,home,star,find")) assertFalse(Toolbar.valid(bad))
     }
+
+    @Test fun updates() {
+        assertTrue(Updater.later("0.10.0", "0.9.9"))
+        assertTrue(Updater.later("1.0", "0.9.9"))
+        assertFalse(Updater.later("0.6.0", "0.6.0"))
+        assertFalse(Updater.later("0.6", "0.6.0"))
+        assertFalse(Updater.later("0.5.9", "0.6.0"))
+
+        val file = org.json.JSONObject().put("url", "https://a.b/c.apk").put("size", 5).put("sha256", "a".repeat(64))
+        fun sealed(file: org.json.JSONObject) = org.json.JSONObject()
+            .put("data", """{"version":"0.7.0","page":"https://a.b/","files":{"android-arm64":$file}}""")
+            .put("signature", java.util.Base64.getEncoder().encodeToString(ByteArray(64))).toString()
+        assertEquals("0.7.0", Updater.parse(sealed(file), "android-arm64") { _, _ -> true }.version)
+        fun refused(text: String, platform: String, signed: Boolean) =
+            assertTrue(runCatching { Updater.parse(text, platform) { _, _ -> signed } }.isFailure)
+        refused(sealed(file), "android-arm64", false)
+        refused(sealed(file), "android-x64", true)
+        refused(sealed(file.put("sha256", "../x")), "android-arm64", true)
+    }
 }

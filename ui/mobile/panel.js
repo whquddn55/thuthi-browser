@@ -69,12 +69,32 @@ function tailnet(net) {
     line(d, d.address === S.nearby.address ? '이 폰' : `${SYSTEMS[d.os] || esc(d.os)}, ${d.online ? '켜져 있음' : '꺼져 있음'}`, d.online)).join('')}</div>`;
 }
 
+const megabytes = (n) => `${Math.max(1, Math.round(n / 1e6))}MB`;
+function updateStatus() {
+  const u = S.update;
+  return {
+    current: () => u.checked ? `최신 버전입니다. ${new Date(u.checked).toLocaleString('ko', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}에 확인함` : '새 버전이 있는지 곧 확인합니다',
+    checking: () => '새 버전이 있는지 확인하는 중입니다',
+    found: () => `새 버전(${u.next}, ${megabytes(u.size)})이 있습니다`,
+    loading: () => `새 버전(${u.next})을 받는 중입니다. ${u.percent}%`,
+    ready: () => `새 버전(${u.next})이 준비되었습니다`,
+    installing: () => `새 버전(${u.next})을 설치하는 중입니다`,
+    failed: () => u.error,
+  }[u.state]();
+}
+function updateButton() {
+  const { state, next } = S.update;
+  if (['found', 'ready'].includes(state) || (state === 'failed' && next)) return '<button class="btn primary" data-op="view" data-view="update">업데이트</button>';
+  return `<button class="btn" data-op="updateCheck" ${['current', 'failed'].includes(state) ? '' : 'disabled'}>${state === 'failed' ? '다시 하기' : '지금 확인'}</button>`;
+}
+
 const VIEWS = {
   menu() {
     const p = S.page;
     const off = p.web ? '' : 'disabled';
     const tool = (name, label, op, more = '') => `<button class="tool" data-op="${op}" ${more}>${icon(name)}<span>${label}</span></button>`;
-    return { sheet: true, html: `
+    const news = ['ready', 'found', 'loading'].includes(S.update.state) ? `<div class="card">${row('view', 'data-view="update"', '<span class="dot on"></span>', '업데이트', updateStatus())}</div>` : '';
+    return { sheet: true, html: `${news}
       <div class="tools">
         <button class="tool ${p.favorite ? 'on' : ''}" data-op="toggleFavorite" ${off}>${icon('star')}<span>${p.favorite ? '즐겨찾기됨' : '즐겨찾기 추가'}</span></button>
         ${tool('share', '공유', 'share', off)}
@@ -289,7 +309,22 @@ const VIEWS = {
         <button class="row" data-op="view" data-view="clear"><span class="text">인터넷 사용 기록 지우기</span></button></div>
       <h2>에이전트</h2><div class="card">
         ${flag('remote', 'USB로 연결한 컴퓨터에서 조종', '켜 둔 동안 그 컴퓨터가 이 브라우저의 모든 페이지를 볼 수 있습니다. 그래서 금고는 잠기고 시크릿 탭은 닫힙니다.')}</div>
-      <h2>정보</h2><div class="card"><div class="row wide"><span class="text"><span class="name">thuthi-browser ${esc(S.version)}</span><span class="desc">엔진: ${esc(S.engine)}</span></span></div></div>` };
+      <h2>정보</h2><div class="card"><div class="row wide"><span class="text"><span class="name">thuthi-browser ${esc(S.version)}</span><span class="desc">${esc(updateStatus())}</span></span>${updateButton()}</div>
+        ${flag('autoUpdate', '자동 업데이트', '와이파이에서 새 버전을 미리 받아 두고, 밤에 충전하는 동안 바꿉니다. 허용해 둔 권한은 그대로 남습니다.')}
+        <div class="row wide"><span class="text"><span class="name">엔진</span><span class="desc">${esc(S.engine)}</span></span></div></div>` };
+  },
+
+  update() {
+    const u = S.update;
+    if (!u.next) return { title: '업데이트', html: `<div class="empty">${esc(updateStatus())}</div>` };
+    const hidden = S.tabs.filter((t) => t.private).length;
+    return { title: '업데이트', html: `
+      <div class="note" style="margin-top:0">${esc(updateStatus())}</div>
+      ${u.state === 'failed' || !hidden ? '' : `<div class="note wrong">시크릿 탭 ${hidden}개가 닫힙니다.</div>`}
+      <div class="note">앱이 닫히고 몇 초 안에 바뀝니다. 그다음 다시 열어 주세요. 열린 탭, 비밀번호, 허용해 둔 권한은 그대로입니다.</div>
+      ${u.allowed ? '' : '<div class="note">처음 한 번만 휴대폰 설정이 열립니다. thuthi-browser의 "이 출처 허용"을 켜고 돌아오면 이어서 설치합니다. 다음부터는 묻지 않습니다.</div>'}
+      <div class="actions"><button class="btn" data-op="updateNotes">바뀐 점</button>
+        <button class="btn primary" data-op="updateInstall" ${['loading', 'installing', 'checking'].includes(u.state) ? 'disabled' : ''}>업데이트</button></div>` };
   },
 
   toolbar() {
