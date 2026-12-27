@@ -8,6 +8,7 @@
 #include "browser_tab.h"
 #include "all_tabs.h"
 #include "browser_tabs.h"
+#include "updater.h"
 
 ControlServer::ControlServer(QObject* parent) : QObject(parent) {
   connect(&server_, &QLocalServer::newConnection, this,
@@ -244,6 +245,8 @@ void ControlServer::handleRequest(QLocalSocket* socket,
       reply["ok"] = false;
       reply["error"] = "position must be top or left";
     }
+  } else if (method == "GET" && path == "/version") {
+    reply["update"] = Updater::instance()->json();
   } else if (method == "GET" && path == "/health") {
     reply["service"] = "thuthi-browser-control";
   } else {

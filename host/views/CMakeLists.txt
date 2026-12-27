@@ -78,16 +78,35 @@ set(VIEWS_SRCS
   url_util.h
   user_data.cpp
   user_data.h
+  updater.cpp
+  updater.h
   vault.cpp
   vault.h
+  version.cpp
+  version.h
   "${MONOCYPHER_DIR}/monocypher.c"
   "${MONOCYPHER_DIR}/monocypher.h"
+  "${MONOCYPHER_DIR}/monocypher-ed25519.c"
+  "${MONOCYPHER_DIR}/monocypher-ed25519.h"
   "${CHROME_ASSETS_H}"
 )
 set(CMAKE_AUTOMOC ON)
 # Not our code, so not our warnings.
-set_source_files_properties("${MONOCYPHER_DIR}/monocypher.c" PROPERTIES
+set_source_files_properties("${MONOCYPHER_DIR}/monocypher.c"
+  "${MONOCYPHER_DIR}/monocypher-ed25519.c" PROPERTIES
   SKIP_AUTOMOC ON COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
+
+# One version for every platform, the phone included.
+file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" THB_VERSION LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+set_source_files_properties(version.cpp PROPERTIES
+  COMPILE_DEFINITIONS "THB_VERSION=\"${THB_VERSION}\"")
+# On for what is packaged for others; see updater.h.
+option(THB_SELF_UPDATE "The browser replaces its own folder by new releases" OFF)
+if(THB_SELF_UPDATE)
+  set_source_files_properties(updater.cpp PROPERTIES
+    COMPILE_DEFINITIONS THB_SELF_UPDATE)
+endif()
 
 if(OS_LINUX)
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
@@ -142,6 +161,16 @@ elseif(OS_WINDOWS)
   set_target_properties(${CEF_APP_TARGET} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CEF_TARGET_OUT_DIR}
   )
+
+  # Puts the next version in place after the browser has ended.
+  add_executable(thuthi_browser_update WIN32 windows/update_helper.cpp
+    icon/thuthi-browser.rc)
+  set_target_properties(thuthi_browser_update PROPERTIES AUTOMOC OFF
+    MSVC_RUNTIME_LIBRARY MultiThreaded
+    RUNTIME_OUTPUT_DIRECTORY ${CEF_TARGET_OUT_DIR})
+  target_compile_definitions(thuthi_browser_update PRIVATE UNICODE _UNICODE)
+  add_dependencies(${CEF_APP_TARGET} thuthi_browser_update)
+
   COPY_FILES("${CEF_APP_TARGET}" "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "${CEF_TARGET_OUT_DIR}")
   COPY_FILES("${CEF_APP_TARGET}" "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "${CEF_TARGET_OUT_DIR}")
 
@@ -150,14 +179,16 @@ elseif(OS_MAC)
   set(CEF_APP "${CEF_TARGET_OUT_DIR}/${CEF_APP_TARGET}.app")
   set(CEF_HELPER_TARGET "${CEF_APP_TARGET}_Helper")
   set(CEF_HELPER_OUTPUT_NAME "thuthi_browser_views Helper")
-  set(VERSION_SHORT "0.4.0")
+  set(VERSION_SHORT "${THB_VERSION}")
   # For Info.plist.in. Without a name macOS guesses it from that of the folder.
   set(EXECUTABLE_NAME "${CEF_APP_TARGET}")
   set(PRODUCT_NAME "thuthi-browser")
 
-  set_source_files_properties(mac/application_mac.mm PROPERTIES SKIP_AUTOMOC ON)
+  set_source_files_properties(mac/application_mac.mm mac/cookie_key.mm
+    PROPERTIES SKIP_AUTOMOC ON)
   add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS}
-    mac/application_mac.h mac/application_mac.mm icon/thuthi-browser.icns)
+    mac/application_mac.h mac/application_mac.mm
+    mac/cookie_key.h mac/cookie_key.mm icon/thuthi-browser.icns)
   set_source_files_properties(icon/thuthi-browser.icns PROPERTIES
     MACOSX_PACKAGE_LOCATION Resources)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})

@@ -20,7 +20,8 @@ const server = http.createServer((request, answer) => {
 await new Promise((done) => server.once('listening', done));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
-const env = { ...process.env, CB_PROFILE_DIR: path.join(home, 'profile'), CB_CONTROL_SOCKET: control, CB_CDP_SOCKET: name('cdp') };
+const env = { ...process.env, CB_PROFILE_DIR: path.join(home, 'profile'), CB_CONTROL_SOCKET: control, CB_CDP_SOCKET: name('cdp'),
+  CB_UPDATE_URL: 'http://127.0.0.1:1/' };  // it is the version it is
 // The runners have no keychain that would answer.
 const browser = spawn(path.resolve(binary), ['--use-mock-keychain', url], { env, cwd: path.dirname(path.resolve(binary)), stdio: 'inherit' });
 let ended = null;
@@ -45,7 +46,7 @@ for (const end = Date.now() + 60_000; !fine && !ended && Date.now() < end; await
   fine = !!last?.some((tab) => tab.title === 'ran 42');
 }
 // Whether the pages run in the sandbox. Linux needs user namespaces for it, which
-// a build machine may not allow.
+// a build machine may not allow. SANDBOX=1 says that this one does.
 if (fine) {
   const lines = execFileSync(...(process.platform === 'win32'
     ? ['powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object CommandLine']]
@@ -53,7 +54,7 @@ if (fine) {
   const pages = lines.filter((line) => line.includes('--type=renderer') && line.includes('thuthi_browser_views'));
   const open = pages.filter((line) => line.includes('--no-sandbox')).length;
   console.log(`sandbox: ${pages.length} page processes, ${open} without`);
-  if (process.platform !== 'linux' && (open || !pages.length)) wrong = 'no sandbox';
+  if ((process.platform !== 'linux' || process.env.SANDBOX) && (open || !pages.length)) wrong = 'no sandbox';
 }
 
 // Real keys, where no other test presses any: a new tab, an address, copy and paste.

@@ -12,3 +12,4 @@ android/local.properties
 android/signing.*
 .docker-gradle-cache
 releases/
+signing/

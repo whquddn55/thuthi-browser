@@ -17,6 +17,7 @@
 #include "pb_bridge.h"
 #include "phone_link.h"
 #include "tailnet.h"
+#include "updater.h"
 #include "vault.h"
 #include "views_window.h"
 
@@ -36,6 +37,8 @@
 #if defined(OS_MAC)
 #include "include/wrapper/cef_library_loader.h"
 #include "mac/application_mac.h"
+#include "mac/cookie_key.h"
+#include <cstring>
 #endif
 
 #if defined(Q_OS_UNIX)
@@ -115,6 +118,8 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[],
                                   "/../Frameworks/" + helper +
                                   ".app/Contents/MacOS/" + helper)
                       .toStdString());
+  CefString(&settings.keychain_service_name) = kCookieKeyService;
+  CefString(&settings.keychain_account_name) = kCookieKeyAccount;
 #endif
 
   CefRefPtr<BrowserApp> cef_app(new BrowserApp());
@@ -173,19 +178,22 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[],
     pump_timer.start(16);
   }
 
-  ViewsWindow::start(initialUrls, args.contains("--private-window"));
+  ViewsWindow::start(initialUrls, args.contains("--private-window"),
+                     args.contains("--restore-tabs"));
   const int result = cef_loop ? RunCefMessageLoop() : qt_app.exec();
 
   Vault::instance()->shutdown();
   PbBridge::instance()->shutdown();
   Tailnet::instance()->shutdown();
   PhoneLink::instance()->shutdown();
+  Updater::instance()->shutdown();
   cdp_server.shutdown();
   if (!cef_loop) {
     pump_timer.stop();
     CefDoMessageLoopWork();
   }
   CefShutdown();
+  Updater::instance()->finish();
   return result;
 }
 
@@ -238,6 +246,9 @@ NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
 NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
   CefMainArgs main_args(argc, argv);
 #if defined(OS_MAC)
+  if (argc > 1 && strcmp(argv[1], kTakeCookieKeySwitch) == 0) {
+    return TakeCookieKey();
+  }
   // The other processes are the Helper apps, and CEF is not loaded yet.
   return RunApp(main_args, argc, argv);
 #else

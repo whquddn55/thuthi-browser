@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
-            -DUSE_SANDBOX=${{ runner.os == 'macOS' && 'ON' || 'OFF' }} \
+            -DUSE_SANDBOX=${{ runner.os == 'macOS' && 'ON' || 'OFF' }} -DTHB_SELF_UPDATE=ON \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" ${{ matrix.cmake_args }}
 
       - name: Build (Unix)
@@ -98,7 +98,7 @@ jobs:
         shell: pwsh
         run: |
           # Ninja would pick up MinGW here; CEF needs MSVC.
-          cmake -G "Visual Studio 17 2022" -A x64 -B build -DUSE_SANDBOX=ON `
+          cmake -G "Visual Studio 17 2022" -A x64 -B build -DUSE_SANDBOX=ON -DTHB_SELF_UPDATE=ON `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build (Windows)
@@ -116,7 +116,7 @@ jobs:
           cp -L "$QT_ROOT_DIR"/lib/libQt6{Core,Network}.so.6 .
           cp -L "$QT_ROOT_DIR"/lib/libicu{data,i18n,uc}.so.[0-9]* . || true
           cp "$GITHUB_WORKSPACE/host/views/icon/thuthi-browser.svg" .
-          cp "$GITHUB_WORKSPACE/scripts/install-linux.sh" install.sh
+          cp "$GITHUB_WORKSPACE/packaging/install.sh" .
           tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" --transform 's,^,thuthi-browser/,' \
             thuthi_browser_views install.sh thuthi-browser.svg libcef.so chrome-sandbox \
             $(ls libQt6*.so.6 libicu*.so.* 2>/dev/null) \
@@ -134,6 +134,19 @@ jobs:
           xvfb-run -a -s "-screen 0 1300x900x24" node scripts/smoke.mjs "$RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views" \
             'ffmpeg -v error -f x11grab -video_size 1300x900 -i "$DISPLAY" -frames:v 1 shots/linux64.png'
 
+      # As a later version of itself, which another number makes it.
+      - name: Install it and let it update itself (Linux)
+        if: runner.os == 'Linux'
+        env:
+          LD_LIBRARY_PATH: ""
+          HOME: ${{ runner.temp }}/home
+        run: |
+          mkdir "$HOME" && THB_RELEASES="file://$PWD" sh < packaging/install.sh
+          grep Exec "$HOME/.local/share/applications/thuthi-browser.desktop"
+          node scripts/later-version.mjs "$RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views"
+          tar czf "$RUNNER_TEMP/later.tar.gz" -C "$RUNNER_TEMP/try" thuthi-browser
+          xvfb-run -a -s "-screen 0 1300x900x24" node scripts/try-update.mjs "$HOME/.local/opt/thuthi-browser/thuthi_browser_views" "$RUNNER_TEMP/later.tar.gz"
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -146,8 +159,11 @@ jobs:
           Copy-Item "$crt/*.dll" build/host/views/Release/
           Remove-Item build/host/views/Release/vc_redist*.exe, build/host/views/Release/*.lib, build/host/views/Release/*.exp -ErrorAction SilentlyContinue
           Move-Item build/host/views/Release thuthi-browser
-          Compress-Archive -Path thuthi-browser -DestinationPath thuthi-browser-windows64.zip
+          7z a -tzip -mx=7 -bso0 thuthi-browser-windows64.zip thuthi-browser
           Get-ChildItem thuthi-browser | Format-Table Name, Length
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$((Get-Content VERSION).Trim())" "/DSource=$PWD\thuthi-browser" "/O$PWD" packaging\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem thuthi-browser-windows* | Format-Table Name, Length
 
       - name: Start what was packaged (Windows)
         if: runner.os == 'Windows'
@@ -162,15 +178,46 @@ jobs:
           node scripts/smoke.mjs "$env:RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views.exe" "powershell -NoProfile -File scripts/picture.ps1 shots/windows64.png"
           exit $LASTEXITCODE
 
+      - name: Install it and let it update itself (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Qt' }) -join ';'
+          $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          Start-Process ./thuthi-browser-windows-setup.exe -ArgumentList ($quiet + "/LOG=$env:RUNNER_TEMP\setup.log") -Wait
+          $place = "$env:LOCALAPPDATA\Programs\thuthi-browser"
+          if (-not (Test-Path "$place\app\thuthi_browser_views.exe")) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 60; exit 1 }
+          $later = node scripts/later-version.mjs thuthi-browser/thuthi_browser_views.dll
+          7z a -tzip -mx=1 -bso0 "$env:RUNNER_TEMP/later.zip" thuthi-browser
+          node scripts/try-update.mjs "$place\app\thuthi_browser_views.exe" "$env:RUNNER_TEMP/later.zip"
+          if ($LASTEXITCODE) { Get-ChildItem $place -Force; Get-ChildItem "$place\.app.update" -Force; exit $LASTEXITCODE }
+          $entry = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*_is1 | Where-Object DisplayName -eq thuthi-browser
+          "Windows lists version $($entry.DisplayVersion)"
+          if ($entry.DisplayVersion -ne $later) { exit 1 }
+          Get-ChildItem "$([Environment]::GetFolderPath('Programs'))", "$([Environment]::GetFolderPath('Desktop'))" -Filter *.lnk | Format-Table FullName
+          Start-Process "$place\unins000.exe" -ArgumentList $quiet -Wait
+          Start-Sleep 5
+          if (Test-Path $place) { Get-ChildItem $place -Recurse -Force | Select-Object -First 20; exit 1 }
+
       - name: Sign and package (macOS)
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
         run: |
-          APP="build/host/views/Release/thuthi_browser_views.app"
-          "$QT_ROOT_DIR/bin/macdeployqt" "$APP"
-          codesign --force --deep --sign - "$APP"
-          mv "$APP" thuthi-browser.app
+          "$QT_ROOT_DIR/bin/macdeployqt" build/host/views/Release/thuthi_browser_views.app
+          mv build/host/views/Release/thuthi_browser_views.app thuthi-browser.app
+          scripts/sign-mac.sh thuthi-browser.app
           ditto -c -k --sequesterRsrc --keepParent thuthi-browser.app "${{ matrix.artifact }}.zip"
+          mkdir "$RUNNER_TEMP/image" && cp -R thuthi-browser.app "$RUNNER_TEMP/image/" && ln -s /Applications "$RUNNER_TEMP/image/Applications"
+          for i in 1 2 3; do  # now and then something still looks at the files
+            hdiutil create -volname thuthi-browser -srcfolder "$RUNNER_TEMP/image" -ov -format ULFO "${{ matrix.artifact }}.dmg" && break
+            sleep 5
+          done
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/mounted" "${{ matrix.artifact }}.dmg"
+          codesign --verify --deep --strict "$RUNNER_TEMP/mounted/thuthi-browser.app" && ls -l "$RUNNER_TEMP/mounted"
+          hdiutil detach "$RUNNER_TEMP/mounted"
 
       - name: Start what was packaged (macOS)
         if: runner.os == 'macOS'
@@ -188,6 +235,32 @@ jobs:
               exit 1
             }
 
+      # With the keychain and the list of permissions of a real Mac.
+      - name: Install it and let it update itself (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          security create-keychain -p x items.keychain
+          security set-keychain-settings items.keychain
+          security unlock-keychain -p x items.keychain
+          security list-keychains -d user | tr -d '"' | xargs security list-keychains -d user -s items.keychain-db
+          security default-keychain -s items.keychain
+          THB_NO_START=1 THB_RELEASES="file://$PWD" sh < packaging/install.sh
+          later="$(node scripts/later-version.mjs thuthi-browser.app/Contents/MacOS/thuthi_browser_views)"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $later" thuthi-browser.app/Contents/Info.plist
+          scripts/sign-mac.sh thuthi-browser.app
+          ditto -c -k --sequesterRsrc --keepParent thuthi-browser.app "$RUNNER_TEMP/later.zip"
+          node scripts/try-update.mjs /Applications/thuthi-browser.app "$RUNNER_TEMP/later.zip" \
+            ${MAC_CERTIFICATE:+"scripts/mac-permission.sh /Applications/thuthi-browser.app"} || {
+              screencapture -x "shots/${{ matrix.cef }}-update.png"
+              ls -la /Applications/.thuthi-browser.app.update || true
+              exit 1
+            }
+          defaults read /Applications/thuthi-browser.app/Contents/Info CFBundleShortVersionString
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -202,8 +275,35 @@ jobs:
           path: |
             thuthi-browser-*.tar.gz
             thuthi-browser-*.zip
+            thuthi-browser-*.dmg
+            thuthi-browser-*.exe
           if-no-files-found: error
           retention-days: 14
+
+  # Ubuntu since 23.10 asks for a permission before pages can be in a sandbox.
+  # The installer gets it once, and an update must not lose it.
+  sandbox-on-ubuntu:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: thuthi-browser-linux64
+      - name: Install, start and update it
+        env:
+          CB_DISABLE_GPU: "1"
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          THB_RELEASES="file://$PWD" sh < packaging/install.sh
+          app="$HOME/.local/opt/thuthi-browser"
+          SANDBOX=1 xvfb-run -a node scripts/smoke.mjs "$app/thuthi_browser_views"
+          mkdir "$RUNNER_TEMP/try" && tar xzf thuthi-browser-linux64.tar.gz -C "$RUNNER_TEMP/try"
+          node scripts/later-version.mjs "$RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views"
+          tar czf "$RUNNER_TEMP/later.tar.gz" -C "$RUNNER_TEMP/try" thuthi-browser
+          xvfb-run -a node scripts/try-update.mjs "$app/thuthi_browser_views" "$RUNNER_TEMP/later.tar.gz"
+          SANDBOX=1 xvfb-run -a node scripts/smoke.mjs "$app/thuthi_browser_views"
 
   android:
     runs-on: ubuntu-24.04

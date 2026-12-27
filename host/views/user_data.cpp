@@ -15,6 +15,7 @@
 #include "app.h"
 #include "pb_bridge.h"
 #include "url_util.h"
+#include "updater.h"
 #include "vault.h"
 
 namespace {
@@ -146,6 +147,7 @@ void UserData::load() {
   flag("askDownload", settings_.ask_download);
   flag("savePasswords", settings_.save_passwords);
   flag("linkPhone", settings_.link_phone);
+  flag("autoUpdate", settings_.auto_update);
   settings_.lock_vault = saved.value("lockVault").toInt(settings_.lock_vault);
   settings_.download_dir = saved.value("downloadDir").toString();
   settings_.translate_to = saved.value("translateTo").toString("ko");
@@ -174,6 +176,7 @@ void UserData::applySettings() {
   AllTabs::instance()->setBlockPopups(settings_.block_popups);
   AllTabs::instance()->setTheme(settings_.theme);
   Vault::instance()->setLockAfter(settings_.lock_vault);
+  Updater::instance()->setAutomatic(settings_.auto_update);
 }
 
 QJsonObject UserData::settingsJson() const {
@@ -190,6 +193,7 @@ QJsonObject UserData::settingsJson() const {
   o["askDownload"] = settings_.ask_download;
   o["savePasswords"] = settings_.save_passwords;
   o["linkPhone"] = settings_.link_phone;
+  o["autoUpdate"] = settings_.auto_update;
   o["lockVault"] = settings_.lock_vault;
   o["translateTo"] = settings_.translate_to;
   return o;
@@ -206,6 +210,7 @@ QString UserData::setSetting(const QString& key, const QString& value) {
                      : key == "askDownload"     ? &settings_.ask_download
                      : key == "savePasswords"   ? &settings_.save_passwords
                      : key == "linkPhone"       ? &settings_.link_phone
+                     : key == "autoUpdate"      ? &settings_.auto_update
                                                 : nullptr;
   if (flag) {
     *flag = on;

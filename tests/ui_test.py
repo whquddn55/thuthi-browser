@@ -12,6 +12,7 @@ DejaVu Sans and Noto Sans CJK (clicks go to fixed places, and other fonts move t
 import argparse
 import base64
 import concurrent.futures
+import hashlib
 import http.client
 import http.server
 import json
@@ -252,6 +253,8 @@ class Browser:
             CB_CONTROL_SOCKET=str(self.dir / "ctl"), CB_CDP_SOCKET=str(self.dir / "cdp"),
             # Not the user's own daemon of the parallel-browser plugin.
             PB_RELAY_URL="ws://127.0.0.1:1/ext", PC_CTRL_PORT="1",
+            # No real updates; Releases below stands in for them.
+            CB_UPDATE_URL="http://127.0.0.1:1/update.json",
             PATH=f"{self.dir}/bin:{os.environ['PATH']}", **env)
         # Stands in for the desktop, and notes what it is asked to open.
         (self.dir / "bin").mkdir()
@@ -721,9 +724,9 @@ def test_the_command_for_agents(b):
     b.key("ctrl+l")
     b.type("thb://chrome/settings.html#agent\n")
     time.sleep(1.5)
-    b.click(1106, 583)
+    b.click(1106, 456)
     time.sleep(1.5)
-    install = (1100, 683)  # stays in the button when a line comes up beside it
+    install = (1100, 556)  # stays in the button when a line comes up beside it
     b.click(*install)
     time.sleep(.6)
     assert command.read_text() == "another one" and not guide.exists()
@@ -1812,6 +1815,207 @@ def test_translation(b):
     b.click(1190, 331)  # show the original
     b.expect("the original is back", lambda: text("p1.innerText"), before)
     b.expect("and its title", lambda: b.active()["title"], "Spring weather")
+
+
+ABOUT_BUTTON, UPDATE_BUTTON, RESTART_BUTTON = (1093, 644), (1209, 117), (1238, 285)
+
+
+class Releases:
+    """Stands in for GitHub: says what the latest version is, and has it.
+
+    The next version is this browser with another number in it. The large files
+    are links, so it is made in no time."""
+
+    def __init__(self, b, version=None):
+        self.app = b.dir / "programs/thuthi-browser"
+        self.copy(b.binary, self.app)
+        self.key = b.dir / "update.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", self.key], check=True)
+        public = subprocess.run(["openssl", "pkey", "-in", self.key, "-pubout", "-outform", "DER"],
+                                check=True, capture_output=True).stdout[-32:]
+        self.version = version or "9" + (ROOT / "VERSION").read_text().strip()[1:]
+        later = b.dir / "later/thuthi-browser"
+        self.copy(b.binary, later)
+        program = (later / "thuthi_browser_views").read_bytes()
+        words = b"thuthi-browser version " + (ROOT / "VERSION").read_text().strip().encode()
+        assert program.count(words) == 1
+        (later / "thuthi_browser_views").write_bytes(
+            program.replace(words, b"thuthi-browser version " + self.version.encode()))
+        archive = b.dir / "later.tar.gz"
+        subprocess.run(["tar", "czf", archive, "-C", later.parent, later.name], check=True)
+        self.archive = archive.read_bytes()
+        self.asked = []       # paths, and where in the file to start
+        self.breaks_at = 0    # bytes after which the connection ends
+        self.answers = {}
+        releases = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = releases.answers.get(self.path)
+                start = int((self.headers["Range"] or "bytes=0-")[6:-1])
+                releases.asked.append((self.path, start))
+                if body is None:
+                    return self.send_error(404)
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body) - start))
+                if start:
+                    self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+                self.end_headers()
+                end = len(body)
+                if releases.breaks_at and self.path == "/new.tar.gz":
+                    end, releases.breaks_at = releases.breaks_at, 0
+                self.wfile.write(body[start:end])
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.web = f"http://127.0.0.1:{self.server.server_port}"
+        b.env.update(CB_UPDATE_URL=self.web + "/update.json",
+                     CB_UPDATE_KEY=base64.b64encode(public).decode())
+        b.binary = self.app / "thuthi_browser_views"
+
+    @staticmethod
+    def copy(binary, into):
+        into.mkdir(parents=True)
+        for file in binary.resolve().parent.iterdir():
+            if file.name not in (binary.name, "cef_poc"):
+                (into / file.name).symlink_to(file)
+        shutil.copy(binary, into / "thuthi_browser_views")
+
+    def offer(self, archive=None, version=None, key=None):
+        """Publishes |archive| but says it is the good one."""
+        data = json.dumps({
+            "version": version or self.version, "page": self.web + "/notes",
+            "files": {"linux-x64": {"url": self.web + "/new.tar.gz", "size": len(self.archive),
+                                    "sha256": hashlib.sha256(self.archive).hexdigest()}}})
+        text = self.key.with_name("data")
+        text.write_text(data)
+        signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", key or self.key, "-rawin",
+                                    "-in", text], check=True, capture_output=True).stdout
+        self.answers = {"/new.tar.gz": archive or self.archive,
+                        "/update.json": json.dumps({
+                            "data": data, "signature": base64.b64encode(signature).decode()}).encode()}
+
+
+def update(b):
+    try:
+        return b.api("GET", "/version")["update"]
+    except OSError:  # between two browsers
+        return {"state": "gone"}
+
+
+def running(app):
+    """The browser itself, not the processes of its pages."""
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if os.readlink(entry / "exe") == str(app / "thuthi_browser_views") and \
+                    b"--type=" not in (entry / "cmdline").read_bytes():
+                return int(entry.name)
+        except OSError:
+            pass
+    return None
+
+
+@test("a.html")
+def test_update(b):
+    b.quit()
+    releases = Releases(b)
+    # Somebody else's key.
+    other = b.dir / "other.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", other], check=True)
+    releases.offer(key=other)
+    b.start(b.url("b.html"))
+    b.expect("looked", lambda: releases.asked, [("/update.json", 0)])
+    time.sleep(.5)
+    assert update(b)["state"] == "current" and "next" not in update(b), update(b)
+
+    b.key("ctrl+t")
+    b.type("thb://chrome/settings.html#about\n")
+    time.sleep(1.5)
+
+
+    def press_until(what, state):
+        """Presses the button, which asks the server for something."""
+        time.sleep(1.2)  # the page looks once a second
+        asked = len(releases.asked)
+        b.click(*ABOUT_BUTTON)
+        b.expect(what, lambda: len(releases.asked) > asked and update(b)["state"], state, 15)
+
+    press_until("refused again", "failed")
+    # The right key, but another file.
+    releases.offer(archive=releases.archive[:-9] + b"x" * 9)
+    press_until("not the file that was signed", "failed")
+    assert "올바르지" in update(b)["error"], update(b)
+    assert not (releases.app.parent / ".thuthi-browser.update/thuthi-browser").exists()
+    # The connection ends in the middle.
+    releases.offer()
+    releases.breaks_at = len(releases.archive) // 2
+    press_until("broken off", "failed")
+    press_until("fetched and unpacked", "ready")
+    assert releases.asked[-1] == ("/new.tar.gz", len(releases.archive) // 2), releases.asked
+    assert b.names().split()[-1].endswith("settings#about"), b.names()
+
+    # The toolbar offers it. The tabs come back even if the user does not want
+    # that otherwise.
+    b.api("GET", "/tabs")
+    b.click(*UPDATE_BUTTON)
+    time.sleep(.6)
+    before = running(releases.app)
+    b.click(*RESTART_BUTTON)
+    b.expect("the next version runs", lambda: update(b).get("version"), releases.version, 20)
+    assert running(releases.app) != before
+    b.expect("with the tabs", b.names, "a b *settings#about", 10)
+    b.expect("nothing is left behind",
+             lambda: [f.name for f in releases.app.parent.iterdir()], ["thuthi-browser"], 10)
+    assert update(b)["state"] == "current", update(b)
+    b.expect("its window has the keyboard", lambda: b.window() != "" and
+             b.run("xdotool", "getactivewindow").strip() == b.window(), True)
+    time.sleep(1)
+    b.key("ctrl+t")
+    b.type("again\n")
+    b.expect("typed", lambda: len(b.tabs()), 4)
+    os.kill(running(releases.app), signal.SIGTERM)
+    b.expect("ended", lambda: running(releases.app), None, 10)
+
+
+@test("a.html")
+def test_update_on_closing(b):
+    b.quit()
+    releases = Releases(b)
+    releases.offer()
+    b.start()
+    b.expect("fetched by itself", lambda: update(b)["state"], "ready", 15)
+    assert b.quit() == 0
+    b.expect("only the new one is there", lambda: (releases.app / "thuthi_browser_views").read_bytes().count(
+        releases.version.encode()) > 0, True)
+    b.start()
+    b.expect("the next version", lambda: update(b)["version"], releases.version)
+    # Without the wish for it, it only says that there is one.
+    b.quit()
+    state = b.data()
+    state["settings"]["autoUpdate"] = False
+    (b.profile / "thuthi-ui.json").write_text(json.dumps(state))
+    releases.offer(version="10.0.0")
+    fetched = len(releases.asked)
+    b.start()
+    b.expect("found", lambda: update(b)["state"], "found")
+    time.sleep(1)
+    assert [path for path, _ in releases.asked[fetched:]] == ["/update.json"], releases.asked
+    # An older one is none.
+    releases.offer(version="0.0.1")
+    b.quit()
+    b.start()
+    time.sleep(1)
+    assert update(b)["state"] == "current" and "next" not in update(b), update(b)
+    # A folder that belongs to somebody else is left alone.
+    releases.offer(version="10.0.0")
+    b.quit()
+    releases.app.parent.chmod(0o555)
+    b.start()
+    b.expect("only told", lambda: update(b)["state"], "manual")
+    releases.app.parent.chmod(0o755)
 
 
 def run(name, binary, web):

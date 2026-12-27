@@ -37,6 +37,7 @@
 #include "site_data.h"
 #include "suggestions.h"
 #include "tailnet.h"
+#include "updater.h"
 #include "url_util.h"
 #include "user_data.h"
 #include "vault.h"
@@ -136,7 +137,7 @@ int panelWidth(const QString& type) {
   if (type == "fullscreen") return 320;
   if (type == "print" || type == "prompt" || type == "favedit" ||
       type == "cleardata" || type == "logins" || type == "savelogin" ||
-      type == "translate") {
+      type == "translate" || type == "update") {
     return 360;
   }
   if (type == "favfolder") return 280;
@@ -294,7 +295,8 @@ qint64 Now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 }  // namespace
 
-void ViewsWindow::start(const QStringList& urls, bool is_private) {
+void ViewsWindow::start(const QStringList& urls, bool is_private,
+                        bool restore_tabs) {
   UserData* data = UserData::instance();
   data->load();
   data->applySettings();
@@ -316,12 +318,22 @@ void ViewsWindow::start(const QStringList& urls, bool is_private) {
           AllTabs::instance(), &ViewsWindow::showFromPhone);
   PhoneLink::instance()->start();
   Tailnet::instance()->start();
+  if (qEnvironmentVariableIsSet("CB_UPDATE_RESTART")) {
+    // For scripts/try-update.mjs: as if the user pressed the button at once.
+    connect(Updater::instance(), &Updater::changed, AllTabs::instance(), []() {
+      if (g_quitting || !Updater::instance()->ready()) return;
+      Updater::instance()->openAgain();
+      quit();
+    });
+  }
+  Updater::instance()->start();
 
   WindowOptions options;
   options.is_private = is_private;
-  const QJsonArray saved = data->settings().restore_tabs && !is_private
-                               ? data->savedWindows()
-                               : QJsonArray();
+  const QJsonArray saved =
+      (data->settings().restore_tabs || restore_tabs) && !is_private
+          ? data->savedWindows()
+          : QJsonArray();
   for (int i = 0; i < saved.size() - 1; ++i) {
     options.session = saved.at(i).toObject();
     open(options);
@@ -549,6 +561,8 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   connect(tabs, &BrowserTabs::loginShown, this, &ViewsWindow::offerToFill);
   connect(tabs, &BrowserTabs::loginMade, this, &ViewsWindow::offerToSave);
   connect(Vault::instance(), &Vault::changed, this, &ViewsWindow::notifyUi);
+  connect(Updater::instance(), &Updater::changed, this,
+          &ViewsWindow::notifyUi);
   connect(PhoneLink::instance(), &PhoneLink::changed, this,
           &ViewsWindow::notifyUi);
   connect(Tailnet::instance(), &Tailnet::changed, this,
@@ -2325,6 +2339,11 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
   if (!full) phone.remove("tabs");
   phone["tailnet"] = Tailnet::instance()->json();
   state["phone"] = phone;
+  QJsonObject update = Updater::instance()->json();
+  update["privateWindows"] = static_cast<int>(std::count_if(
+      g_windows.cbegin(), g_windows.cend(),
+      [](const ViewsWindow* window) { return window->tabs_->isPrivate(); }));
+  state["update"] = update;
   state["downloads"] = dl_array;
   state["settings"] = settings;
   state["favoritesRevision"] = data->favoritesRevision();
@@ -2859,6 +2878,14 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
       }
     }
     return reply;
+  } else if (op == "updateCheck") {
+    Updater::instance()->check();
+  } else if (op == "updateFetch") {
+    Updater::instance()->fetch();
+  } else if (op == "updateRestart") {
+    if (!Updater::instance()->ready()) return errorReply("no update");
+    Updater::instance()->openAgain();
+    quit();
   } else if (op == "quit") {
     quit();
   } else {

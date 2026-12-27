@@ -228,7 +228,16 @@
     <section id="about" data-name="정보">
     <h2>정보</h2>
     <div class="card">
-      <div class="row"><div class="info"><div>thuthi-browser</div><div class="ua" id="ua"></div>
+      <div class="row">
+        <div class="info"><div id="version">thuthi-browser</div>
+          <div class="status" id="updateStatus"></div></div>
+        <div class="buttons"><button class="btn" id="updateNotes" hidden>바뀐 점</button><button class="btn" id="updateGo"></button></div>
+      </div>
+      <div class="row" id="autoRow">
+        <div class="info"><div id="autoLabel">자동 업데이트</div><div class="desc">새 버전을 미리 받아 두었다가 브라우저를 닫거나 다시 시작할 때 바꿉니다. 허용해 둔 권한은 그대로 남습니다.</div></div>
+        <button class="switch" role="switch" data-key="autoUpdate" aria-labelledby="autoLabel"></button>
+      </div>
+      <div class="row"><div class="info"><div>엔진</div><div class="ua" id="ua"></div>
         <div class="status" id="sandbox"></div></div></div>
     </div>
     </section>
@@ -284,9 +293,36 @@
         $('pbStatus').textContent = (text || '') + (holder ? `. 따로 설치한 parallel-browser 플러그인은 지금 ${other}에 연결되어 있음` : '');
         $('sandbox').dataset.tone = settings.sandbox ? 'good' : 'bad';
         $('sandbox').textContent = settings.sandbox ? '페이지를 샌드박스 안에서 실행하는 중' : '이 시스템에서는 샌드박스를 쓸 수 없어 페이지를 격리하지 못합니다';
+        renderUpdate(s.update);
         renderVault(s.vault);
         renderLink(s.phone || {}, s.vault.state);
         renderTailnet((s.phone || {}).tailnet);
+      }
+      // What the button does depends on how far the update is.
+      const UPDATE = {
+        off: () => ['', '직접 만든 브라우저라 저절로 바뀌지 않습니다'],
+        current: (u) => ['good', u.checked ? `최신 버전입니다. ${new Date(u.checked).toLocaleString('ko', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}에 확인함` : '새 버전이 있는지 곧 확인합니다', '지금 확인', 'updateCheck'],
+        checking: () => ['wait', '확인하는 중', '지금 확인'],
+        found: (u) => ['wait', `새 버전(${u.next})이 있습니다`, '받기', 'updateFetch'],
+        manual: (u) => ['wait', `새 버전(${u.next})이 있습니다. 이 폴더는 바꿀 수 없어 직접 받아 설치해야 합니다`, '받는 곳 열기', 'page'],
+        loading: (u) => ['wait', `새 버전(${u.next})을 받는 중. ${u.percent}%`, '받기'],
+        preparing: (u) => ['wait', `새 버전(${u.next})을 준비하는 중`, '받기'],
+        ready: (u) => ['good', `새 버전(${u.next})이 준비되었습니다. 다시 시작하면 바뀝니다`, '다시 시작', 'panel'],
+        failed: (u) => ['bad', u.error, '다시 하기', 'updateCheck'],
+      };
+      let update = {};
+      function renderUpdate(u) {
+        update = u;
+        const [tone, text, label, op] = UPDATE[u.state](u);
+        $('version').textContent = `thuthi-browser ${u.version}`;
+        $('updateStatus').dataset.tone = tone;
+        $('updateStatus').textContent = text;
+        $('updateGo').hidden = !label;
+        $('updateGo').textContent = label || '';
+        $('updateGo').disabled = !op;
+        $('updateGo').classList.toggle('primary', op === 'panel');
+        $('updateNotes').hidden = !u.next || op === 'page';
+        $('autoRow').hidden = u.state === 'off';
       }
       let pressed = false;
       window.addEventListener('mousedown', () => { pressed = true; }, true);
@@ -598,14 +634,22 @@
       addEventListener('hashchange', () => { picked = location.hash.slice(1); mark(); });
       picked = location.hash.slice(1);
 
+      $('updateNotes').addEventListener('click', () => call('newTab', { url: update.page }));
+      $('updateGo').addEventListener('click', () => {
+        const op = UPDATE[update.state](update)[3];
+        if (op === 'page') call('newTab', { url: update.page });
+        else if (op === 'panel') call('openOverlay', { type: 'update' });
+        else if (op) act(op);
+      });
       $('ua').textContent = navigator.userAgent;
       const poll = () => { if (!document.hidden) { refresh().catch(() => {}); loadPermissions().catch(() => {}); } };
-      refresh().then(() => {
-        // The page was shorter when the browser went to the section.
+      // The page was shorter when the browser went to the section.
+      const arrive = () => {
         if (picked && $(picked)) $(picked).scrollIntoView({ behavior: 'instant' });
         mark();
-      });
-      loadPermissions();
+      };
+      refresh().then(arrive);
+      loadPermissions().then(arrive, () => {});
       setInterval(poll, 1000);
       document.addEventListener('visibilitychange', poll);
     })();

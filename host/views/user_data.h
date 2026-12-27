@@ -46,6 +46,7 @@ struct Settings {
   bool ask_download = false;
   bool save_passwords = true;
   bool link_phone = true;  // without a code, over Tailscale
+  bool auto_update = true;
   int lock_vault = 15;  // minutes without use; 0 is not before the end
   QString translate_to = "ko";
 };
