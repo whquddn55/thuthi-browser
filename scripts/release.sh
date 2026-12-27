@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Publishes the version in VERSION, for every platform at once:
 #   scripts/release.sh <file with what is new>
-# The desktop packages come from the build on GitHub of exactly this commit. The
-# Android app is built here, and update.json is signed here: the keys for both
-# (android/signing.*, signing/update.keystore) are on this PC only. So nobody
-# can send an update to the users with nothing but the GitHub account.
+# GitHub builds and tests exactly this commit and puts the desktop packages into
+# a draft of the release. The Android app is built here and update.json is signed
+# here: the keys for both (android/signing.*, signing/update.keystore) are on
+# this PC only. So nobody can send an update to the users with nothing but the
+# GitHub account.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 notes="$(realpath "${1:?which file says what is new?}")"
@@ -20,19 +21,22 @@ die() { echo "release: $*" >&2; exit 1; }
 commit="$(git rev-parse HEAD)"
 [[ -n "$(git branch -r --contains "${commit}")" ]] || die "this commit is not on GitHub"
 ! gh api "repos/${repo}/git/ref/tags/${tag}" >/dev/null 2>&1 || die "${tag} is already out; VERSION needs another number"
-run="$(gh api "repos/${repo}/actions/workflows/build.yml/runs?head_sha=${commit}&status=success" --jq '.workflow_runs[0].id // empty')"
-[[ -n "${run}" ]] || die "no successful build of ${commit} on GitHub: gh workflow run build --ref $(git branch --show-current)"
+draft() { gh api "repos/${repo}/releases" --jq ".[] | select(.draft and .tag_name == \"${tag}\" and .target_commitish == \"${commit}\") | $1"; }
+if [[ -z "$(draft .id)" ]]; then
+  gh workflow run build -R "${repo}" --ref "$(git branch --show-current)" -f release=true
+  echo "GitHub builds and tests ${commit}. That takes about 20 minutes."
+  sleep 20
+  run="$(gh api "repos/${repo}/actions/workflows/build.yml/runs?head_sha=${commit}&event=workflow_dispatch" --jq '.workflow_runs[0].id')"
+  while [[ "$(gh api "repos/${repo}/actions/runs/${run}" --jq .status)" != completed ]]; do sleep 30; done
+  [[ -n "$(draft .id)" ]] || die "the build did not make it: https://github.com/${repo}/actions/runs/${run}"
+fi
 
 rm -rf "${out}"
 mkdir -p "${out}"
-for name in linux64 windows64 macos-arm64 macos-x64; do
-  gh run download "${run}" -R "${repo}" -n "thuthi-browser-${name}" -D "${out}" &
-done
-wait
 scripts/build-android.sh release
 cp releases/thuthi-browser-release-arm64-v8a.apk "${out}/thuthi-browser-android.apk"
 cp releases/thuthi-browser-release-x86_64.apk "${out}/thuthi-browser-android-x64.apk"
-cp packaging/install.sh "${out}/"
+draft '.assets[] | [.name, .digest, .size] | @tsv' >"${out}/packages"
 
 node --input-type=module - "${out}" "${version}" "${repo}" <<'JS'
 import crypto from 'node:crypto';
@@ -49,12 +53,20 @@ const files = {
 };
 const releases = `https://github.com/${repo}/releases`;
 const about = { version, page: `${releases}/tag/v${version}`, files: {} };
-for (const [platform, name] of Object.entries(files)) {
+const packages = new Map(fs.readFileSync(path.join(out, 'packages'), 'utf8').trim().split('\n').map((line) => {
+  const [name, digest, size] = line.split('\t');
+  return [name, { size: Number(size), sha256: digest.replace(/^sha256:/, '') }];
+}));
+for (const name of ['thuthi-browser-android.apk', 'thuthi-browser-android-x64.apk']) {
   const bytes = fs.readFileSync(path.join(out, name));
-  about.files[platform] = {
-    url: `${releases}/download/v${version}/${name}`, size: bytes.length,
-    sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
-  };
+  packages.set(name, { size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+}
+for (const name of [...Object.values(files), 'install.sh', 'thuthi-browser-windows-setup.exe', 'thuthi-browser-macos-arm64.dmg', 'thuthi-browser-macos-x64.dmg']) {
+  const { size, sha256 } = packages.get(name) ?? {};
+  if (!(size > 0) || !/^[0-9a-f]{64}$/.test(sha256)) throw new Error(`${name} is missing`);
+}
+for (const [platform, name] of Object.entries(files)) {
+  about.files[platform] = { url: `${releases}/download/v${version}/${name}`, ...packages.get(name) };
 }
 const data = JSON.stringify(about);
 const key = crypto.createPrivateKey(fs.readFileSync('signing/update.keystore'));
@@ -69,12 +81,9 @@ for (const source of ['host/views/updater.cpp', 'android/app/src/main/java/kr/th
 }
 fs.writeFileSync(path.join(out, 'update.json'), JSON.stringify({ data, signature: signature.toString('base64') }));
 JS
+rm "${out}/packages"
 ls -lh "${out}"
-for name in thuthi-browser-windows-setup.exe thuthi-browser-macos-arm64.dmg thuthi-browser-macos-x64.dmg; do
-  [[ -s "${out}/${name}" ]] || die "${name} is missing"
-done
 
 # Hidden until everything is there: from then on the browsers look into it.
-gh release create "${tag}" -R "${repo}" --draft --target "${commit}" --title "thuthi-browser ${version}" --notes-file "${notes}" "${out}"/*
-id="$(gh api "repos/${repo}/releases" --jq ".[] | select(.draft and .tag_name == \"${tag}\") | .id")"
-gh api -X PATCH "repos/${repo}/releases/${id}" -F draft=false -f make_latest=true --jq .html_url
+gh release upload "${tag}" -R "${repo}" --clobber "${out}"/*
+gh api -X PATCH "repos/${repo}/releases/$(draft .id)" -F draft=false -f make_latest=true -F body=@"${notes}" --jq .html_url

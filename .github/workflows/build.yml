@@ -5,6 +5,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Put the packages into a draft of the release (scripts/release.sh)
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -206,6 +211,8 @@ jobs:
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
           MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
         run: |
+          # Signed any other way, everyone would lose what they allowed the app.
+          if [ -z "$MAC_CERTIFICATE" ] && [ "${{ inputs.release }}" = true ]; then echo "no certificate"; exit 1; fi
           "$QT_ROOT_DIR/bin/macdeployqt" build/host/views/Release/thuthi_browser_views.app
           mv build/host/views/Release/thuthi_browser_views.app thuthi-browser.app
           scripts/sign-mac.sh thuthi-browser.app
@@ -304,6 +311,27 @@ jobs:
           tar czf "$RUNNER_TEMP/later.tar.gz" -C "$RUNNER_TEMP/try" thuthi-browser
           xvfb-run -a node scripts/try-update.mjs "$app/thuthi_browser_views" "$RUNNER_TEMP/later.tar.gz"
           SANDBOX=1 xvfb-run -a node scripts/smoke.mjs "$app/thuthi_browser_views"
+
+  # Nobody sees a draft. scripts/release.sh signs what is in it and publishes it.
+  draft:
+    if: inputs.release
+    needs: [build, sandbox-on-ubuntu, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: thuthi-browser-*64
+          merge-multiple: true
+          path: packages
+      - run: |
+          tag="v$(tr -d '[:space:]' < VERSION)"
+          ls -l packages
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "thuthi-browser ${tag#v}" --notes "" packages/* packaging/install.sh
 
   android:
     runs-on: ubuntu-24.04

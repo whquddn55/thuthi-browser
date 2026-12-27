@@ -143,7 +143,7 @@ scripts/strip-runtime.sh
   - `android/signing.*`은 git에 넣지 않는다. 공개 저장소다.
 - `packaging/` — 설치 프로그램. `install.sh`(맥·리눅스 한 줄 설치), `windows.iss`(Inno Setup), `mac-requirement.txt`(맥이 앱을 알아보는 서명. 바뀌면 `sign-mac.sh`가 멈춘다).
 - `signing/` — 업데이트 서명 열쇠와 맥 인증서. git에 넣지 않는다. 잃어버리면 이미 설치한 사람에게 업데이트를 보낼 수 없다. `scripts/make-signing-keys.sh`가 만들었다.
-- `scripts/release.sh <바뀐 점 파일>` — 배포. `VERSION`을 올려 커밋·푸시하고 CI가 성공한 뒤에 돌린다. 데스크톱은 그 커밋의 CI 결과물을, 폰은 여기서 빌드한 것을 한 릴리스에 올린다.
+- `scripts/release.sh <바뀐 점 파일>` — 배포. `VERSION`을 올려 커밋·푸시하고 돌린다. CI가 그 커밋의 데스크톱 묶음을 초안에 올리면, 여기서 폰 앱을 빌드하고 `update.json`을 서명해 공개한다.
 - `scripts/try-update.mjs` — 설치한 브라우저가 실제로 업데이트되는지 본다. `later-version.mjs`가 만든 다음 버전으로 CI가 세 운영체제에서 돌린다. 맥은 `mac-permission.sh`로 권한이 남는지도 본다.
 - `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
 - `scripts/smoke.mjs <실행 파일>` — 묶은 브라우저를 따로 켜서 페이지가 도는지 본다. CI가 네 플랫폼에서 돌린다.
