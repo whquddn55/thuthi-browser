@@ -139,7 +139,7 @@ jobs:
         shell: pwsh
         run: |
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations `
-            build/host/views/Release/thuthi_browser_views.exe
+            build/host/views/Release/thuthi_browser_views.dll
           # Qt needs these, and a PC may not have them.
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT" -Directory |
             Sort-Object FullName | Select-Object -Last 1
