@@ -623,6 +623,7 @@ bool ViewsWindow::Release() const {
 
 void ViewsWindow::OnWindowCreated(CefRefPtr<CefWindow> window) {
   window_ = window;
+  SetAppIcon(window);
   buildUi();
   registerAccelerators();
   placeWindow();

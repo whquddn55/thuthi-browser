@@ -8,6 +8,7 @@
 #include "include/cef_browser.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_browser_view_delegate.h"
+#include "include/views/cef_window.h"
 #include "include/cef_client.h"
 #include "include/cef_drag_handler.h"
 #include "include/cef_permission_handler.h"
@@ -36,6 +37,9 @@ bool ChromeIsDark();
 void SetChromeIsDark(bool dark);
 cef_color_t ChromeStripColor(bool dark);
 cef_color_t ChromeSurfaceColor(bool dark);
+
+// What the taskbar shows. On macOS it comes from the bundle.
+void SetAppIcon(CefRefPtr<CefWindow> window);
 
 // The page with the user's settings and passwords. No other program gets to see
 // it, see BrowserTab::ofTheUser().

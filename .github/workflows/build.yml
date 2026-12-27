@@ -114,8 +114,10 @@ jobs:
           # The binary looks for Qt next to itself (RPATH $ORIGIN).
           cp -L "$QT_ROOT_DIR"/lib/libQt6{Core,Network}.so.6 .
           cp -L "$QT_ROOT_DIR"/lib/libicu{data,i18n,uc}.so.[0-9]* . || true
+          cp "$GITHUB_WORKSPACE/host/views/icon/thuthi-browser.svg" .
+          cp "$GITHUB_WORKSPACE/scripts/install-linux.sh" install.sh
           tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" --transform 's,^,thuthi-browser/,' \
-            thuthi_browser_views libcef.so chrome-sandbox \
+            thuthi_browser_views install.sh thuthi-browser.svg libcef.so chrome-sandbox \
             $(ls libQt6*.so.6 libicu*.so.* 2>/dev/null) \
             chrome_100_percent.pak chrome_200_percent.pak resources.pak \
             icudtl.dat v8_context_snapshot.bin libvk_swiftshader.so \

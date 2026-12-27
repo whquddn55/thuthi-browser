@@ -45,7 +45,7 @@ for (const end = Date.now() + 60_000; !fine && !ended && Date.now() < end; await
 }
 if (picture) {
   await sleep(2000);
-  try { execSync(picture, { stdio: 'inherit' }); } catch { /* the page is what counts */ }
+  try { execSync(picture, { stdio: 'inherit', timeout: 20_000 }); } catch { /* the page is what counts */ }
 }
 if (fine && ended) fine = false;
 if (fine && process.platform !== 'win32') {

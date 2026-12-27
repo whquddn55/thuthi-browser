@@ -10,6 +10,7 @@ add_custom_command(
   OUTPUT "${CHROME_ASSETS_H}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
           "${CHROME_ASSETS_H}"
+          "kIconPng=${CMAKE_CURRENT_SOURCE_DIR}/icon/thuthi-browser.png"
           "kChromeHtml=${CMAKE_SOURCE_DIR}/ui/chrome/chrome.html"
           "kNewTabHtml=${CMAKE_SOURCE_DIR}/ui/chrome/newtab.html"
           "kPopupHtml=${CMAKE_SOURCE_DIR}/ui/chrome/popup.html"
@@ -21,6 +22,7 @@ add_custom_command(
           "kAgentFiles=${CMAKE_SOURCE_DIR}/agent"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/scripts/embed-assets.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icon/thuthi-browser.png"
     "${CMAKE_SOURCE_DIR}/ui/chrome/chrome.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/newtab.html"
     "${CMAKE_SOURCE_DIR}/ui/chrome/popup.html"
@@ -113,7 +115,7 @@ elseif(OS_WINDOWS)
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
   SET_CEF_TARGET_OUT_DIR()
 
-  add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS})
+  add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS} icon/thuthi-browser.rc)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
   target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
@@ -141,7 +143,9 @@ elseif(OS_MAC)
 
   set_source_files_properties(mac/application_mac.mm PROPERTIES SKIP_AUTOMOC ON)
   add_executable(${CEF_APP_TARGET} MACOSX_BUNDLE ${VIEWS_SRCS}
-    mac/application_mac.h mac/application_mac.mm)
+    mac/application_mac.h mac/application_mac.mm icon/thuthi-browser.icns)
+  set_source_files_properties(icon/thuthi-browser.icns PROPERTIES
+    MACOSX_PACKAGE_LOCATION Resources)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
   target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE

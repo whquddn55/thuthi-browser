@@ -18,6 +18,7 @@
 #include <QDebug>
 
 #include "chrome_assets.h"
+#include "include/cef_image.h"
 #include "include/cef_parser.h"
 #include "include/cef_request.h"
 #include "include/cef_resource_handler.h"
@@ -324,6 +325,18 @@ cef_color_t ChromeStripColor(bool dark) {
 cef_color_t ChromeSurfaceColor(bool dark) {
   return dark ? CefColorSetARGB(255, 0x29, 0x2b, 0x2f)
               : CefColorSetARGB(255, 0xf7, 0xf8, 0xf9);
+}
+
+void SetAppIcon(CefRefPtr<CefWindow> window) {
+#if !defined(Q_OS_MACOS)
+  CefRefPtr<CefImage> icon = CefImage::CreateImage();
+  if (!icon->AddPNG(1.0f, thuthi_assets::kIconPng,
+                    thuthi_assets::kIconPngSize)) {
+    return;
+  }
+  window->SetWindowIcon(icon);
+  window->SetWindowAppIcon(icon);
+#endif
 }
 
 void SetChromeApiHandler(ChromeApiHandler handler) {
