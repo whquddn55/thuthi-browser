@@ -7,7 +7,7 @@ const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charC
 const COLORS = { blue: '#8ab4f8', red: '#f28b82', yellow: '#fdd663', green: '#81c995', pink: '#ff8bcb', purple: '#c58af9', cyan: '#78d9ec', orange: '#fcad70', grey: '#9aa0a6' };
 const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어', de: '독일어', it: '이탈리아어', pt: '포르투갈어', ru: '러시아어', vi: '베트남어', th: '태국어', id: '인도네시아어' };
 const PATHS = {
-  back: 'M11 4L6 9l5 5', close: 'M4 4l10 10M14 4L4 14', plus: 'M9 3.5v11M3.5 9h11', more: 'M9 4v.1M9 9v.1M9 14v.1',
+  back: 'M11 4L6 9l5 5', close: 'M4 4l10 10M14 4L4 14', plus: 'M9 3.5v11M3.5 9h11', minus: 'M3.5 9h11', more: 'M9 4v.1M9 9v.1M9 14v.1',
   star: 'M9 2.8l1.9 3.9 4.3.6-3.1 3 .7 4.2L9 12.6l-3.8 2 .7-4.2-3.1-3 4.3-.6z', history: 'M9 2.7a6.3 6.3 0 1 0 0 12.6a6.3 6.3 0 1 0 0-12.6M9 5.2V9l2.5 1.6',
   download: 'M9 3v8.2M5.8 8.4L9 11.6l3.2-3.2M3.5 14h11', key: 'M6 8.8a3 3 0 1 0 0 6a3 3 0 1 0 0-6M8.2 9.7l6.3-6.3M12 6l2.2 2.2',
   settings: 'M3 5.5h7M13.5 5.5H15M3 12.5h1.5M8 12.5h7M11.8 3.8a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4M6.2 10.8a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4',
@@ -21,7 +21,7 @@ const PATHS = {
   edit: 'M3.5 14.5l.7-3 7.8-7.8 2.3 2.3-7.8 7.8z', tab: 'M2.8 4h12.4v10H2.8zM2.8 7.2h12.4', up: 'M4.5 11L9 6.5l4.5 4.5', down: 'M4.5 7L9 11.5 13.5 7', fill: 'M4 14L13 5M7 5h6v6',
   forward: 'M7 4l5 5-5 5', menu: 'M3.5 5h11M3.5 9h11M3.5 13h11', reload: 'M14.2 9a5.2 5.2 0 1 1-1.5-3.7M13 2.5v3.1H9.9', grip: 'M4 7h10M4 11h10',
   favorites: 'M7.5 2.8l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6L2.3 6.6l3.6-.5zM12.5 11.5h3M12.5 14.5h3', top: 'M9 15V6M5 9.5L9 5.5l4 4M4 3h10',
-  computer: 'M4 3.8h10v7.4H4zM2 14.2h14', scan: 'M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5M3 9h12',
+  text: 'M2.5 14L6.5 4l4 10M3.9 10.6h5.2M11.3 14l2.2-5.6 2.2 5.6M12 12.2h3', computer: 'M4 3.8h10v7.4H4zM2 14.2h14', scan: 'M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5M3 9h12',
 };
 const icon = (name) => `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 const button = (name, label, op, data = '') => `<button class="icon" aria-label="${label}" data-op="${op}" ${data}>${icon(name)}</button>`;
@@ -83,6 +83,7 @@ const VIEWS = {
         <button class="tool ${p.desktop ? 'on' : ''}" data-op="desktop" ${off}>${icon('desktop')}<span>PC 화면</span></button>
         ${tool('home', '홈 화면에 추가', 'addToHome', off)}
         ${tool('print', '인쇄·PDF', 'print', off)}
+        ${tool('text', '글자 크기', 'view', 'data-view="textSize"')}
         ${tool('info', '사이트 정보', 'view', `data-view="site" ${off}`)}
       </div>
       <h2>브라우저</h2>
@@ -145,6 +146,14 @@ const VIEWS = {
       <div class="colors">${Object.entries(COLORS).map(([n, c]) => `<button data-op="color" data-color="${n}" aria-label="${n}" aria-pressed="${n === v.color}" style="background-color:${c}"></button>`).join('')}</div>
       <div class="actions">${v.id ? `<button class="btn" data-op="ungroup">그룹 풀기</button><button class="btn danger" data-op="groupClose">탭 모두 닫기</button>` : ''}
         <button class="btn primary" data-op="groupSave" data-enter>저장</button></div>` };
+  },
+
+  textSize() {
+    const size = (key, name, from, to) => `<div class="size"><div class="head"><span>${name}</span><button class="btn quiet" data-op="sizeReset" data-key="${key}" ${S.settings[key] === 100 ? 'disabled' : ''}>100%로</button></div>
+      <div class="slide">${button('minus', `${name} 작게`, 'size', `data-key="${key}" data-by="-5" ${S.settings[key] <= from ? 'disabled' : ''}`)}
+        <input type="range" min="${from}" max="${to}" step="5" value="${S.settings[key]}" data-size="${key}" aria-label="${name}">
+        ${button('plus', `${name} 크게`, 'size', `data-key="${key}" data-by="5" ${S.settings[key] >= to ? 'disabled' : ''}`)}<output>${S.settings[key]}%</output></div></div>`;
+    return { sheet: true, title: '글자 크기', html: size('textSize', '웹 페이지', 50, 200) + size('uiSize', '메뉴와 설정, 주소 표시줄', 80, 150) };
   },
 
   closeAll() {
@@ -261,8 +270,9 @@ const VIEWS = {
         ${flag('restoreTabs', '이전 탭 다시 열기')}</div>
       <h2>모양</h2><div class="card">
         ${pick('theme', '테마', [['system', '시스템'], ['light', '밝게'], ['dark', '어둡게']])}
-        ${pick('textSize', '페이지 글자 크기', [[85, '85%'], [100, '100%'], [115, '115%'], [130, '130%'], [150, '150%']])}
+        ${row('view', 'data-view="textSize"', '', '글자 크기', `웹 페이지 ${s.textSize}%, 메뉴와 설정 ${s.uiSize}%`)}
         ${flag('addressBottom', '주소 표시줄을 아래에')}
+        ${flag('fixAddress', '주소 표시줄 고정', '끄면 아래로 읽는 동안 숨고, 위로 올리면 다시 나옵니다')}
         ${flag('fixToolbar', '하단 도구 모음 고정', '끄면 아래로 읽는 동안 숨고, 위로 올리면 다시 나옵니다')}
         ${row('view', 'data-view="toolbar"', '', '하단 도구 모음 편집', '버튼을 고르고 순서를 바꿉니다')}</div>
       <h2>PC</h2><div class="card">
@@ -374,10 +384,12 @@ const VIEWS = {
 
 // What is under a finger stays the same until it is lifted, or the tap is lost.
 let touched = false;
+let picking = false;
 let drawLater = false;
-document.addEventListener('pointerdown', () => { touched = true; }, true);
+document.addEventListener('pointerdown', (ev) => { touched = true; picking = !!ev.target.closest('label, select')?.parentElement.querySelector('select'); }, true);
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => setTimeout(() => {
   touched = false;
+  if (end === 'pointercancel') picking = false;
   if (drawLater) { drawLater = false; render(); }
 }, 60), true);
 
@@ -387,10 +399,11 @@ function move(el, from) { if (el && !still.matches) el.animate([from, {}], ease)
 const places = () => new Map([...$('panel').querySelectorAll('[data-move]')].map((el) => [el.dataset.move, el.getBoundingClientRect()]));
 
 let drawn = '';
+// The list of a <select> is open: a new one in its place would not hear the answer.
 function render(fresh = false) {
   const v = top_();
   if (!S || !v) return;
-  if (touched && !fresh && drawn) { drawLater = true; return; }
+  if ((touched || picking) && !fresh && drawn) { drawLater = true; return; }
   const what = VIEWS[v.view](v);
   if (!what) { back(); return; }  // what it was about is gone
   const head = what.head || (what.sheet && !what.title ? '' :
@@ -537,6 +550,8 @@ const TAPS = {
   clearSite: () => call('clearSite', { origin: S.page.origin }),
   translate: () => call('translate', { from: value('from'), to: value('to') }),
   flag: (d) => call('set', { key: d.key, value: !S.settings[d.key] }),
+  size: (d) => call('set', { key: d.key, value: S.settings[d.key] + Number(d.by) }),
+  sizeReset: (d) => call('set', { key: d.key, value: 100 }),
 
   vaultCreate: () => newPassword((password) => later('vaultCreate', { password }, answered(opened))),
   vaultUnlock: () => later('vaultUnlock', { password: value('password') }, answered(opened)),
@@ -586,6 +601,13 @@ document.addEventListener('keydown', (ev) => {
   if (next) next.focus(); else { ev.target.blur(); $('panel').querySelector('[data-enter]')?.click(); }
 });
 document.addEventListener('input', (ev) => {
+  const { size } = ev.target.dataset;
+  if (size) {
+    ev.target.closest('.slide').querySelector('output').textContent = `${ev.target.value}%`;
+    // The page behind follows the finger. This page waits, or the slider would move away from it.
+    if (size === 'textSize') call('set', { key: size, value: Number(ev.target.value) });
+    return;
+  }
   if (ev.target.id !== 'search') return;
   const v = top_();
   v.search = ev.target.value;
@@ -594,6 +616,8 @@ document.addEventListener('input', (ev) => {
 });
 document.addEventListener('change', (ev) => {
   const el = ev.target;
+  picking = false;
+  if (el.dataset.size) call('set', { key: el.dataset.size, value: Number(el.value) });
   if (el.dataset.key) call('set', { key: el.dataset.key, value: el.value });
   if (el.dataset.permission) call('permission', { origin: S.page.origin, what: el.dataset.permission, allowed: el.value === '' ? null : el.value === 'true' });
 });
@@ -650,7 +674,7 @@ function clear() {
 }
 window.thbHide = () => {
   const plain = suggestions || $('panel').hidden || still.matches;
-  suggestions = null; stack = []; drawn = ''; message = ''; way = ''; touched = drawLater = false;
+  suggestions = null; stack = []; drawn = ''; message = ''; way = ''; touched = drawLater = picking = false;
   if (plain) { clear(); return; }
   const out = { duration: 150, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' };
   $('panel').animate([{}, $('panel').classList.contains('sheet') ? { transform: 'translateY(100%)' } : { transform: 'translateY(24px)', opacity: 0 }], out);

@@ -23,7 +23,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = (System.currentTimeMillis() / 1000L).toInt()
-        versionName = "0.4.0"
+        versionName = "0.5.0"
     }
 
     if (signing.isNotEmpty()) {

@@ -49,7 +49,6 @@ class Panel(private val app: MainActivity) {
         view.settings.javaScriptEnabled = true
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
-        view.settings.textZoom = 100
         view.setBackgroundColor(0)
         view.overScrollMode = View.OVER_SCROLL_NEVER
         // The password of the vault is not for the password manager of the phone.

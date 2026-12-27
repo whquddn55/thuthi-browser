@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
         build()
         panel = Panel(this)
         root.addView(panel.view, FrameLayout.LayoutParams(-1, -1))
+        applyTextSize()
         applyTheme()
         tabs.load(data.flag("restoreTabs"))
         ready = true
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
         coverWindow(false)
         panel = Panel(this)
         root.addView(panel.view, FrameLayout.LayoutParams(-1, -1))
+        applyTextSize()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -418,59 +420,81 @@ class MainActivity : ComponentActivity() {
         Motion.of(view).scaleX(1f).scaleY(1f).setDuration(240)
     }
 
-    private var toolbarAway = false
+    private var barsAway = false
     private var scrolled = 0
     private var movedAt = 0L
 
-    /** Bars at the bottom, from the page down: all of them make way when the toolbar does. */
-    private fun belowPage() = (column.indexOfChild(content) + 1 until column.childCount).map { column.getChildAt(it) }
-
     /**
-     * While reading down the toolbar gives its room to the page: the column is
-     * then longer than the screen by its height. The page is only resized once,
-     * before or after the movement, and not on the way.
+     * While reading down the bars give their room to the page, each unless the
+     * user wants it fixed. A bar without room lies beyond the edge of the screen,
+     * or behind the toolbar. The page is only resized once, before or after the
+     * movement, and not on the way.
      */
-    private fun moveToolbar(away: Boolean, animated: Boolean = true) {
-        if (toolbarAway == away) return
-        toolbarAway = away
+    private fun moveBars(away: Boolean, animated: Boolean = true) {
+        if (barsAway == away) return
+        barsAway = away
         movedAt = android.os.SystemClock.uptimeMillis()
         scrolled = 0
-        val height = dp(48)
-        val views = belowPage()
-        fun room(more: Int, shift: Float) {
-            val at = column.layoutParams as FrameLayout.LayoutParams
-            if (at.bottomMargin == -more) return
-            at.bottomMargin = -more
-            column.layoutParams = at
-            for (view in views) view.translationY = shift
+        val below = data.flag("addressBottom")
+        if (away) {
+            addressGone = if (data.flag("fixAddress")) 0 else dp(56)
+            toolbarGone = if (data.flag("fixToolbar")) 0 else dp(48)
         }
-        for (view in views) view.animate().cancel()
-        if (away) room(height, -height.toFloat())
-        else if (!animated) room(0, 0f)
-        if (animated) for (view in views) {
-            val move = Motion.of(view).translationY(if (away) 0f else -height.toFloat()).setDuration(200)
-            if (!away && view === buttons) move.withEndAction { if (!toolbarAway) room(0, 0f) }
+        val page = column.indexOfChild(content)
+        // How far each is from where it is while the bars are there.
+        val shifts = (0 until column.childCount).map { column.getChildAt(it) }.mapIndexed { i, view ->
+            view to when {
+                !below -> if (i <= page) -addressGone else toolbarGone
+                i <= page -> 0
+                view === findBar || view === buttons -> toolbarGone
+                else -> addressGone + toolbarGone
+            }
         }
-        buttons.importantForAccessibility = if (away) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        fun room(gone: Boolean) {
+            val address = addressBar.layoutParams as LinearLayout.LayoutParams
+            val tools = buttons.layoutParams as LinearLayout.LayoutParams
+            address.topMargin = if (gone && !below) -addressGone else 0
+            address.bottomMargin = if (gone && below) -addressGone else 0
+            tools.bottomMargin = if (gone) -toolbarGone else 0
+            column.requestLayout()
+            roomGone = gone
+            for ((view, shift) in shifts) view.translationY = if (gone) -shift.toFloat() else 0f
+        }
+        for ((view, _) in shifts) view.animate().cancel()
+        if (away && !roomGone) room(true)
+        else if (!away && !animated) room(false)
+        if (animated) for ((view, shift) in shifts) {
+            val move = Motion.of(view).translationY(if (away) 0f else -shift.toFloat()).setDuration(200)
+            if (!away && view === buttons) move.withEndAction { if (!barsAway) room(false) }
+        }
+        fun reach(view: View, gone: Boolean) {
+            view.importantForAccessibility = if (gone) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
+        reach(addressBar, away && addressGone > 0)
+        reach(buttons, away && toolbarGone > 0)
     }
 
-    fun showToolbar(animated: Boolean = true) = moveToolbar(false, animated)
+    private var roomGone = false
+    private var addressGone = 0
+    private var toolbarGone = 0
+
+    fun showBars(animated: Boolean = true) = moveBars(false, animated)
 
     private fun pageScrolled(tab: Tab, web: WebView, by: Int) {
-        if (data.flag("fixToolbar") || tab !== tabs.active || buttons.visibility != View.VISIBLE) return
+        if (data.flag("fixToolbar") && data.flag("fixAddress") || tab !== tabs.active || buttons.visibility != View.VISIBLE) return
         // Resizing the page moves it too, which is not the user's doing.
         if (android.os.SystemClock.uptimeMillis() - movedAt < 350) return
         scrolled = if (by > 0 == scrolled > 0) scrolled + by else by
         val long = web.contentHeight * web.scale - web.height > dp(160)
         when {
-            web.scrollY <= dp(4) -> moveToolbar(false)
-            scrolled > dp(32) && long && findBar.visibility != View.VISIBLE -> moveToolbar(true)
-            scrolled < -dp(24) -> moveToolbar(false)
+            web.scrollY <= dp(4) -> moveBars(false)
+            scrolled > dp(32) && long && findBar.visibility != View.VISIBLE -> moveBars(true)
+            scrolled < -dp(24) -> moveBars(false)
         }
     }
 
     private fun arrange() {
-        moveToolbar(false, false)
+        moveBars(false, false)
         column.removeAllViews()
         val bars = listOf(addressBar to dp(56), progress to dp(2), noticeBar to -2)
         val page = { column.addView(content, LinearLayout.LayoutParams(-1, 0, 1f)) }
@@ -491,7 +515,7 @@ class MainActivity : ComponentActivity() {
         val keyboard = given.getInsets(WindowInsetsCompat.Type.ime()).bottom
         root.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
         // While typing the page needs the room more.
-        if (keyboard > 0) moveToolbar(false, false)
+        if (keyboard > 0) moveBars(false, false)
         buttons.visibility = if (keyboard > 0) View.GONE else View.VISIBLE
         panel.placeSuggestions()
     }
@@ -634,7 +658,7 @@ class MainActivity : ComponentActivity() {
 
     fun showProgress(tab: Tab) {
         if (tab !== tabs.active) return
-        if (tab.progress < 30) showToolbar()
+        if (tab.progress < 30) showBars()
         drawProgress(tab)
         // The button is for stopping or reloading. refresh() must not come here: it would never rest.
         if (tab.progress == 100 || reload.tag == Icon.RELOAD) changed()
@@ -781,7 +805,7 @@ class MainActivity : ComponentActivity() {
         if (before !== tab) {
             closeFind()
             closeNotice()
-            showToolbar()
+            showBars()
             // One that is still on its way must not stay in between.
             for (other in tabs.all) if (other !== tab) putAway(other)
         }
@@ -928,7 +952,7 @@ class MainActivity : ComponentActivity() {
         for ((label, run) in actions) {
             noticeButtons.addView(TextView(this).apply {
                 this.text = label
-                textSize = 14f
+                textSize = 14 * data.number("uiSize") / 100f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 isClickable = true
@@ -947,7 +971,7 @@ class MainActivity : ComponentActivity() {
             background = null
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
         noticeShown = true
-        if (data.flag("addressBottom")) showToolbar(false)
+        if (data.flag("addressBottom")) showBars(false)
         Motion.appear(noticeBar, -dp(12).toFloat())
         if (about == null) handler.postDelayed(hideNotice, 6000)
     }
@@ -1293,7 +1317,7 @@ class MainActivity : ComponentActivity() {
     // ---- finding on the page
 
     fun openFind() {
-        showToolbar(false)
+        showBars(false)
         Motion.appear(findBar, dp(12).toFloat())
         findText.requestFocus()
         findText.selectAll()
@@ -1314,12 +1338,23 @@ class MainActivity : ComponentActivity() {
 
     // ---- settings that do something
 
+    /** Of the browser itself. The menus and settings are drawn by the panel. */
+    private fun applyTextSize() {
+        val by = data.number("uiSize") / 100f
+        address.textSize = 15 * by
+        findText.textSize = 15 * by
+        findCount.textSize = 13 * by
+        noticeText.textSize = 14 * by
+        panel.view.settings.textZoom = data.number("uiSize")
+    }
+
     fun applySetting(key: String) {
         when (key) {
             "theme" -> applyTheme()
             "textSize" -> tabs.all.forEach { tab -> tab.web?.let { pages.applySettings(tab, it) } }
+            "uiSize" -> applyTextSize()
             "addressBottom" -> arrange()
-            "fixToolbar" -> showToolbar()
+            "fixToolbar", "fixAddress" -> showBars()
             "toolbar" -> {
                 fillToolbar()
                 paintIcons(buttons)

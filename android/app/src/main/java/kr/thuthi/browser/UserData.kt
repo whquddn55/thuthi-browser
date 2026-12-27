@@ -231,8 +231,12 @@ class UserData(context: Context) {
 
     private val saveNow = Runnable { flush() }
 
+    private var saving = false
+
+    /** Soon. What changes until then does not put it off, or a busy page could do so for ever. */
     fun save() {
-        handler.removeCallbacks(saveNow)
+        if (saving) return
+        saving = true
         handler.postDelayed(saveNow, 800)
     }
 
@@ -241,6 +245,7 @@ class UserData(context: Context) {
 
     fun flush() {
         handler.removeCallbacks(saveNow)
+        saving = false
         saved()
         val o = JSONObject().put("settings", settings)
         o.put("favorites", favoritesJson())
@@ -285,13 +290,14 @@ class UserData(context: Context) {
 
     companion object {
         private const val DEFAULTS = """{"searchEngine":"bing","theme":"system","restoreTabs":true,
-            "addressBottom":false,"fixToolbar":true,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"desktopSites":false,"blockPopups":false,
+            "addressBottom":false,"fixToolbar":true,"fixAddress":false,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"uiSize":100,"desktopSites":false,"blockPopups":false,
             "askDownload":false,"savePasswords":true,"linkComputer":true,"lockVault":15,"translateTo":"ko",
             "offerTranslation":true,"remote":false}"""
         private val CHOICES = mapOf(
             "searchEngine" to listOf("bing", "google", "naver"),
             "theme" to listOf("system", "light", "dark"),
-            "textSize" to listOf("85", "100", "115", "130", "150"),
+            "textSize" to (50..200 step 5).map { "$it" },
+            "uiSize" to (80..150 step 5).map { "$it" },
             "lockVault" to listOf("0", "5", "15", "60"),
             "translateTo" to listOf("ko", "en", "ja", "zh", "es", "fr", "de", "it", "pt", "ru", "vi", "th", "id"),
         )
