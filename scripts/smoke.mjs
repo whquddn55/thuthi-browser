@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Starts a packaged browser with a profile of its own and sees whether a page runs in it.
 //   scripts/smoke.mjs <executable> [command that takes a picture]
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -39,21 +39,46 @@ const tabs = () => new Promise((done) => {
 
 let last = null;
 let fine = false;
+let wrong = '';
 for (const end = Date.now() + 60_000; !fine && !ended && Date.now() < end; await sleep(500)) {
   last = await tabs() || last;
   fine = !!last?.some((tab) => tab.title === 'ran 42');
+}
+// Real keys, where no other test presses any: a new tab, an address, copy and paste.
+if (fine && process.platform !== 'linux') {
+  const mac = process.platform === 'darwin';
+  const run = (file, args) => { try { execFileSync(file, args, { stdio: 'inherit', timeout: 20_000 }); } catch (error) { console.log(String(error)); } };
+  const key = async (letter) => {
+    if (mac) run('osascript', ['-e', `tell application "System Events" to keystroke "${letter}" using command down`]);
+    else type(`^${letter}`);
+    await sleep(1200);
+  };
+  const type = (text) => mac ? run('osascript', ['-e', `tell application "System Events" to keystroke "${text}"`])
+    : run('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${text}')`]);
+  const enter = async () => { if (mac) run('osascript', ['-e', 'tell application "System Events" to key code 36']); else type('{ENTER}'); await sleep(2500); };
+  const second = `${url}second`;
+  const count = async () => { last = await tabs() || last; return last.filter((tab) => tab.url === second && tab.title === 'ran 42').length; };
+  await sleep(1500);
+  await key('t'); type(second); await enter();
+  const typed = await count();
+  await key('l'); await key('c'); await key('t'); await key('v'); await enter();
+  const pasted = await count();
+  await key('w');
+  const closed = await count();
+  console.log(`keys: typed ${typed}, pasted ${pasted}, closed ${closed}`);
+  if (typed !== 1 || pasted !== 2 || closed !== 1) { wrong = 'the keys do something else'; }
 }
 if (picture) {
   await sleep(2000);
   try { execSync(picture, { stdio: 'inherit', timeout: 20_000 }); } catch { /* the page is what counts */ }
 }
-if (fine && ended) fine = false;
+if (ended || wrong) fine = false;
 if (fine && process.platform !== 'win32') {
   // Asked to end, it closes its windows and saves.
   browser.kill('SIGTERM');
   for (let i = 0; i < 40 && !ended; i++) await sleep(250);
   if (ended !== 'it ended: 0') { console.log(`does not end by itself: ${ended}`); fine = false; ended ||= 'still running'; }
 }
-console.log(fine ? 'ok: a page runs' : `failed: ${ended || 'no page'}; tabs: ${JSON.stringify(last)}`);
+console.log(fine ? 'ok: a page runs' : `failed: ${ended || wrong || 'no page'}; tabs: ${JSON.stringify(last)}`);
 browser.kill('SIGKILL');
 process.exit(fine ? 0 : 1);
