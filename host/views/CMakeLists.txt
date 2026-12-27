@@ -115,8 +115,22 @@ elseif(OS_WINDOWS)
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
   SET_CEF_TARGET_OUT_DIR()
 
-  add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS} icon/thuthi-browser.rc)
-  SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
+  if(USE_SANDBOX)
+    # The sandbox is in the bootstrap.exe of CEF. It gets our name and loads the
+    # DLL of the same name, which is the browser.
+    add_library(${CEF_APP_TARGET} SHARED ${VIEWS_SRCS})
+    SET_LIBRARY_TARGET_PROPERTIES(${CEF_APP_TARGET})
+    add_custom_command(TARGET ${CEF_APP_TARGET} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy "${CEF_BINARY_DIR}/bootstrap.exe"
+              "${CEF_TARGET_OUT_DIR}/${CEF_APP_TARGET}.exe"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/set-exe-icon.py"
+              "${CEF_TARGET_OUT_DIR}/${CEF_APP_TARGET}.exe"
+              "${CMAKE_CURRENT_SOURCE_DIR}/icon/thuthi-browser.ico"
+      VERBATIM)
+  else()
+    add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS} icon/thuthi-browser.rc)
+    SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
+  endif()
   target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)

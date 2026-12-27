@@ -44,6 +44,18 @@ for (const end = Date.now() + 60_000; !fine && !ended && Date.now() < end; await
   last = await tabs() || last;
   fine = !!last?.some((tab) => tab.title === 'ran 42');
 }
+// Whether the pages run in the sandbox. Linux needs user namespaces for it, which
+// a build machine may not allow.
+if (fine) {
+  const lines = execFileSync(...(process.platform === 'win32'
+    ? ['powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object CommandLine']]
+    : ['ps', ['-axww', '-o', 'args=']]), { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n');
+  const pages = lines.filter((line) => line.includes('--type=renderer') && line.includes('thuthi_browser_views'));
+  const open = pages.filter((line) => line.includes('--no-sandbox')).length;
+  console.log(`sandbox: ${pages.length} page processes, ${open} without`);
+  if (process.platform !== 'linux' && (open || !pages.length)) wrong = 'no sandbox';
+}
+
 // Real keys, where no other test presses any: a new tab, an address, copy and paste.
 if (fine && process.platform !== 'linux') {
   const mac = process.platform === 'darwin';

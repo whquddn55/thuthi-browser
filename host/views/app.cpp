@@ -129,10 +129,11 @@ bool SandboxActive() {
       !qEnvironmentVariableIsSet("CB_SINGLE_PROCESS") &&
       (HasSandboxHelper() || UserNamespacesWork());
   return active;
+#elif defined(CEF_USE_SANDBOX) || defined(CEF_USE_BOOTSTRAP)
+  return !qEnvironmentVariableIsSet("CB_NO_SANDBOX") &&
+         !qEnvironmentVariableIsSet("CB_SINGLE_PROCESS");
 #else
-  // These need the sandbox linked into the executable, which the build does
-  // not do yet.
-  return false;
+  return false;  // built with USE_SANDBOX=OFF
 #endif
 }
 

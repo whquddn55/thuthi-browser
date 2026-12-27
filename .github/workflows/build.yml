@@ -70,7 +70,8 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF \
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
+            -DUSE_SANDBOX=${{ runner.os == 'macOS' && 'ON' || 'OFF' }} \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" ${{ matrix.cmake_args }}
 
       - name: Build (Unix)
@@ -97,7 +98,7 @@ jobs:
         shell: pwsh
         run: |
           # Ninja would pick up MinGW here; CEF needs MSVC.
-          cmake -G "Visual Studio 17 2022" -A x64 -B build -DUSE_SANDBOX=OFF `
+          cmake -G "Visual Studio 17 2022" -A x64 -B build -DUSE_SANDBOX=ON `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build (Windows)

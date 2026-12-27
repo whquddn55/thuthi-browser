@@ -29,6 +29,7 @@
 #if defined(OS_WIN)
 #include <windows.h>
 #include <shellapi.h>
+#include "include/cef_sandbox_win.h"
 #include <string>
 #include <vector>
 #endif
@@ -68,7 +69,8 @@ static void QuitOnSignals() {
 }
 #endif
 
-static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
+static int RunApp(const CefMainArgs& main_args, int argc, char* argv[],
+                  void* sandbox_info = nullptr) {
 #if defined(OS_MAC)
   CefScopedLibraryLoader library_loader;
   if (!library_loader.LoadInMain()) {
@@ -116,7 +118,7 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
 #endif
 
   CefRefPtr<BrowserApp> cef_app(new BrowserApp());
-  if (!CefInitialize(main_args, settings, cef_app.get(), nullptr)) {
+  if (!CefInitialize(main_args, settings, cef_app.get(), sandbox_info)) {
     // The running browser took over the request: that is a success.
     const int code = CefGetExitCode();
     return code == CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED ? 0 : code;
@@ -188,10 +190,19 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[]) {
 }
 
 #if defined(OS_WIN)
+#if defined(CEF_USE_BOOTSTRAP)
+CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE hInstance,
+                                    LPWSTR lpCmdLine,
+                                    int nCmdShow,
+                                    void* sandbox_info,
+                                    cef_version_info_t* version_info) {
+#else
 NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
                                          HINSTANCE hPrevInstance,
                                          PWSTR lpCmdLine,
                                          int nCmdShow) {
+  void* sandbox_info = nullptr;
+#endif
   int argc = 0;
   LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
   std::vector<std::string> args;
@@ -215,12 +226,13 @@ NO_STACK_PROTECTOR int APIENTRY wWinMain(HINSTANCE hInstance,
   int exit_code = 0;
   {
     CefRefPtr<BrowserApp> subprocess_app(new BrowserApp());
-    exit_code = CefExecuteProcess(main_args, subprocess_app, nullptr);
+    exit_code = CefExecuteProcess(main_args, subprocess_app, sandbox_info);
   }
   if (exit_code >= 0) {
     return exit_code;
   }
-  return RunApp(main_args, static_cast<int>(args.size()), argv.data());
+  return RunApp(main_args, static_cast<int>(args.size()), argv.data(),
+                sandbox_info);
 }
 #else
 NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
