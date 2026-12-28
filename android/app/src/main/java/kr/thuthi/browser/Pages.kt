@@ -45,7 +45,7 @@ class Pages(private val app: MainActivity) {
 
     @SuppressLint("SetJavaScriptEnabled")
     fun create(tab: Tab): WebView {
-        val web = WebView(app.pageContext)
+        val web = PageView(app.pageContext, app.pull)
         // First of all: nothing may have been loaded before.
         if (tab.private) WebViewCompat.setProfile(web, PRIVATE)
         val s = web.settings
@@ -98,7 +98,7 @@ class Pages(private val app: MainActivity) {
 
     // What this browser calls itself: a Chromium browser, which it is. The words
     // WebView adds stand for a page inside of another app, and get refused.
-    private val phoneAgent by lazy {
+    val phoneAgent by lazy {
         WebSettings.getDefaultUserAgent(app).replace("; wv", "").replace(Regex(" Version/[\\d.]+"), "")
             .replace(Regex("\\(Linux; [^)]*\\)"), "(Linux; Android 10; K)")
             .replace(Regex("Chrome/(\\d+)[\\d.]*"), "Chrome/$1.0.0.0")
@@ -163,11 +163,11 @@ class Pages(private val app: MainActivity) {
     private fun ownPage(tab: Tab, url: Uri): WebResourceResponse {
         val body = when (url.path) {
             "/newtab" -> {
-                val top = app.data.favorites.filter { !it.folder }.take(12)
+                val favorites = app.data.favorites.filter { !it.folder }
+                fun json(title: String, url: String, icon: String) = JSONObject().put("title", title).put("url", url).put("icon", icon)
                 val o = JSONObject().put("private", tab.private).put("engine", app.data.text("searchEngine"))
-                    .put("favorites", JSONArray(top.map {
-                        JSONObject().put("title", it.title).put("url", it.url).put("icon", it.icon)
-                    }))
+                    .put("shortcuts", JSONArray(app.data.shortcuts.map { s -> json(s.title, s.url, favorites.find { it.url == s.url }?.icon.orEmpty()) }))
+                    .put("favorites", JSONArray(favorites.filter { f -> app.data.shortcuts.none { it.url == f.url } }.take(12).map { json(it.title, it.url, it.icon) }))
                 asset("start.html").replace("{/*DATA*/}", o.toString().replace("<", "\\u003c"))
             }
             "/failed" -> asset("failed.html")
@@ -180,7 +180,7 @@ class Pages(private val app: MainActivity) {
 
     private fun answer(type: String, body: String) = WebResourceResponse(type, "utf-8", 200, "OK",
         mapOf("Cache-Control" to "no-store", "X-Frame-Options" to "DENY",
-            "Content-Security-Policy" to "default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'"),
+            "Content-Security-Policy" to "default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'"),
         ByteArrayInputStream(body.toByteArray()))
 
     private fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(),
@@ -283,10 +283,16 @@ class Pages(private val app: MainActivity) {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
-            if (request.url.host == OWN_HOST && request.url.path == "/go") {
-                val typed = request.url.getQueryParameter("q") ?: ""
-                view.post { app.openTyped(tab, typed) }
-                return true
+            // What our own start page asks for. Other pages may not.
+            if (request.url.host == OWN_HOST && Urls.isOwn(view.url)) when (request.url.path) {
+                "/type" -> {
+                    view.post { if (tab === app.tabs.active) app.editAddress() }
+                    return true
+                }
+                "/shortcuts" -> {
+                    view.post { app.panel.show("shortcuts") }
+                    return true
+                }
             }
             val scheme = request.url.scheme?.lowercase() ?: return false
             if (scheme in INSIDE) return false

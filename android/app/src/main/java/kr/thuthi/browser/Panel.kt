@@ -102,6 +102,7 @@ class Panel(private val app: MainActivity) {
         place(0, 0)
         app.hideKeyboard()
         view.visibility = View.VISIBLE
+        view.isFocusableInTouchMode = true
         view.requestFocus()
         app.coverWindow(true)
         push(true)
@@ -118,10 +119,17 @@ class Panel(private val app: MainActivity) {
         stay()
         suggesting = true
         isOpen = false
+        // Without the focus the address bar would take the suggestions away before the tap on one counts.
+        view.isFocusable = false
         placeSuggestions()
         view.visibility = View.VISIBLE
-        val o = JSONObject().put("typed", typed).put("items", suggestions(typed.trim()))
-        run("thbSuggest(${o.toString()})")
+        tell(typed, app.words.of(typed.trim()) { if (suggesting) tell(typed, it) })
+    }
+
+    private fun tell(typed: String, words: List<String>) {
+        val o = JSONObject().put("typed", typed).put("items", suggestions(typed.trim())).put("words", JSONArray(words))
+            .put("copied", if (typed.isBlank()) app.copied() else "")
+        run("thbSuggest($o)")
     }
 
     fun placeSuggestions() {
@@ -147,6 +155,8 @@ class Panel(private val app: MainActivity) {
         val moves = isOpen && android.animation.ValueAnimator.areAnimatorsEnabled()
         isOpen = false
         suggesting = false
+        app.words.forget()
+        app.linkMenu = null
         leaving = true
         if (moves) view.postDelayed(gone, LEAVING) else gone.run()
         app.coverWindow(false)
@@ -162,9 +172,11 @@ class Panel(private val app: MainActivity) {
 
     private fun suggestions(typed: String): JSONArray {
         val out = JSONArray()
+        // Room for what the search engine suggests, from the start, so that nothing jumps when it comes.
+        val most = if (app.words.wanted(typed)) 4 else 15
         val seen = mutableSetOf<String>()
         fun add(kind: String, title: String, url: String, icon: String = "", id: Int = 0) {
-            if (seen.add("$kind".takeIf { it == "tab" }.orEmpty() + url)) {
+            if (out.length() < most && seen.add("$kind".takeIf { it == "tab" }.orEmpty() + url)) {
                 out.put(JSONObject().put("kind", kind).put("title", title).put("url", url).put("icon", icon).put("id", id))
             }
         }
@@ -254,12 +266,19 @@ class Panel(private val app: MainActivity) {
 
             "thumbnails" -> return JSONObject().apply { tabs.all.forEach { put("${it.id}", it.thumbnail) } }
             "select" -> chosen()?.let { close(); app.select(it) }
-            "closeTab" -> chosen()?.let { app.closeTab(it) }
-            "closeAll" -> tabs.all.filter { it.private == a.optBoolean("private") }.let { all ->
-                all.filter { it !== tab }.forEach(app::closeTab)
-                all.find { it === tab }?.let(app::closeTab)
+            "closeTab" -> return closed(listOfNotNull(chosen()))
+            "closeAll" -> return closed(tabs.all.filter { it.private == a.optBoolean("private") })
+            "closeOthers" -> chosen()?.let { kept ->
+                return closed(tabs.all.filter { it !== kept && it.private == kept.private }).also { app.select(kept) }
             }
-            "closeOthers" -> chosen()?.let { kept -> tabs.all.filter { it !== kept && it.private == kept.private }.forEach(app::closeTab); app.select(kept) }
+            "undoClose" -> app.undoClose()
+            "pages" -> return tab?.web?.copyBackForwardList()?.let { list ->
+                JSONObject().put("at", list.currentIndex).put("items", JSONArray((0 until list.size).map(list::getItemAtIndex).map {
+                    JSONObject().put("url", Urls.failed(it.url) ?: it.url).put("title", it.title)
+                        .put("icon", it.favicon?.let { icon -> Images.dataUrl(icon, 32) }.orEmpty())
+                }))
+            }
+            "jump" -> { close(); tab?.web?.let { it.goBackOrForward(a.getInt("to") - it.copyBackForwardList().currentIndex) } }
             "newTab" -> { close(); app.select(app.newTab(Urls.NEW_TAB, a.optBoolean("private") && app.canBePrivate)) }
             "reopen" -> { close(); app.reopen() }
             "duplicate" -> chosen()?.let { close(); app.select(app.newTab(it.url, it.private, it)) }
@@ -274,7 +293,7 @@ class Panel(private val app: MainActivity) {
             }
             "groupUpdate" -> tabs.groups.find { it.id == id }?.let { it.name = a.optString("name").take(40); it.color = a.optString("color"); tabs.save() }
             "ungroup" -> { tabs.all.filter { it.group == id }.forEach { it.group = 0 }; tabs.tidyGroups(); tabs.save() }
-            "groupClose" -> tabs.all.filter { it.group == id }.let { all -> all.filter { it !== tab }.forEach(app::closeTab); all.find { it === tab }?.let(app::closeTab) }
+            "groupClose" -> return closed(tabs.all.filter { it.group == id })
 
             "favorite" -> tab?.takeIf { Urls.isWeb(it.url) }?.let(app::toggleFavorite)
             "favorites" -> return JSONObject().put("items", data.favoritesJson())
@@ -289,6 +308,20 @@ class Panel(private val app: MainActivity) {
                 refresh()
             }
             "exportFavorites" -> app.chooseWhere("favorites.html", "text/html") { write(it, Bookmarks.write(data.favorites)) }
+
+            "linkMenu" -> return app.linkMenu?.let { menu ->
+                JSONObject().put("title", menu.title).put("link", menu.link).put("picture", menu.picture).put("choices", JSONArray(menu.choices.map {
+                    JSONObject().put("icon", it.icon).put("label", it.label)
+                }))
+            }
+            "linkDo" -> app.linkMenu?.choices?.getOrNull(id)?.let { close(); it.run() }
+            "openCopied" -> tab?.let { close(); app.openCopied(it) }
+
+            "shortcuts" -> return JSONObject().put("items", data.shortcutsJson()).put("most", UserData.MOST_SHORTCUTS).put("usual", data.shortcuts == UserData.USUAL)
+            "setShortcut" -> return JSONObject().put("done", data.setShortcut(a.getInt("at"), a.getString("title"), a.getString("url").trim())).also { app.startChanged() }
+            "removeShortcut" -> { data.removeShortcut(a.getInt("at")); app.startChanged() }
+            "orderShortcuts" -> a.getJSONArray("order").let { o -> data.orderShortcuts((0 until o.length()).map(o::getInt)); app.startChanged() }
+            "usualShortcuts" -> { data.usualShortcuts(); app.startChanged() }
 
             "history" -> {
                 val words = a.optString("search").lowercase().split(' ').filter { it.isNotEmpty() }
@@ -358,6 +391,9 @@ class Panel(private val app: MainActivity) {
         app.changed()
         return null
     }
+
+    /** How many of them can be brought back. */
+    private fun closed(those: List<Tab>): JSONObject = JSONObject().put("undo", app.closeTabs(those)).also { app.changed() }
 
     private fun agent(op: String, a: JSONObject): Any? {
         if (!app.data.flag("remote")) return JSONObject().put("off", true)

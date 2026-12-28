@@ -21,7 +21,9 @@ const PATHS = {
   edit: 'M3.5 14.5l.7-3 7.8-7.8 2.3 2.3-7.8 7.8z', tab: 'M2.8 4h12.4v10H2.8zM2.8 7.2h12.4', up: 'M4.5 11L9 6.5l4.5 4.5', down: 'M4.5 7L9 11.5 13.5 7', fill: 'M4 14L13 5M7 5h6v6',
   forward: 'M7 4l5 5-5 5', menu: 'M3.5 5h11M3.5 9h11M3.5 13h11', reload: 'M14.2 9a5.2 5.2 0 1 1-1.5-3.7M13 2.5v3.1H9.9', grip: 'M4 7h10M4 11h10',
   favorites: 'M7.5 2.8l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6L2.3 6.6l3.6-.5zM12.5 11.5h3M12.5 14.5h3', top: 'M9 15V6M5 9.5L9 5.5l4 4M4 3h10',
-  text: 'M2.5 14L6.5 4l4 10M3.9 10.6h5.2M11.3 14l2.2-5.6 2.2 5.6M12 12.2h3', computer: 'M4 3.8h10v7.4H4zM2 14.2h14', scan: 'M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5M3 9h12',
+  text: 'M2.5 14L6.5 4l4 10M3.9 10.6h5.2M11.3 14l2.2-5.6 2.2 5.6M12 12.2h3', computer: 'M4 3.8h10v7.4H4zM2 14.2h14', image: 'M3 3.8h12v10.4H3zM3 12l3.4-3.4 2.8 2.8 1.9-1.9L15 13.2M11.6 6.7v.1',
+  mail: 'M2.8 4.5h12.4v9H2.8zM2.8 5l6.2 4.9L15.2 5', phone: 'M5 3h2.4l1.1 3.1-1.6 1.2a8 8 0 0 0 3.8 3.8l1.2-1.6 3.1 1.1V13a2 2 0 0 1-2 2A10.4 10.4 0 0 1 3 5a2 2 0 0 1 2-2z',
+  scan: 'M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5M3 9h12',
 };
 const icon = (name) => `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 const button = (name, label, op, data = '') => `<button class="icon" aria-label="${label}" data-op="${op}" ${data}>${icon(name)}</button>`;
@@ -125,7 +127,7 @@ const VIEWS = {
     v.private ??= S.page.private;
     v.thumbnails ??= call('thumbnails');
     const mine = S.tabs.filter((t) => t.private === v.private);
-    const card = (t) => `<div class="tab ${t.active ? 'active' : ''}" data-move="tab${t.id}">
+    const card = (t) => `<div class="tab ${t.active ? 'active' : ''}" data-move="tab${t.id}" data-id="${t.id}">
       <div class="head">${t.icon ? `<img src="${esc(t.icon)}" alt="">` : ''}${t.muted ? icon('mute') : t.playing ? icon('sound') : ''}<span class="name">${esc(titleOf(t))}</span>${button('close', '탭 닫기', 'closeTab', `data-id="${t.id}"`)}</div>
       <button class="open" data-op="select" data-id="${t.id}" aria-label="${esc(titleOf(t))}">${v.thumbnails[t.id] ? `<img src="${v.thumbnails[t.id]}" alt="">` : ''}</button>
       ${button('more', '탭 메뉴', 'view', `data-view="tab" data-id="${t.id}"`).replace('"icon"', '"icon more"')}
@@ -155,6 +157,49 @@ const VIEWS = {
       row('mute', `data-id="${t.id}"`, icon(t.muted ? 'sound' : 'mute'), t.muted ? '소리 켜기' : '소리 끄기') +
       row('duplicate', `data-id="${t.id}"`, icon('copy'), '탭 복제') +
       row('closeOthers', `data-id="${t.id}"`, icon('close'), '다른 탭 모두 닫기') };
+  },
+
+  // After a long press on back or forward.
+  pages(v) {
+    const { at, items } = v.about ??= { at: 0, items: [], ...call('pages') };
+    const near = items.map((p, i) => ({ ...p, i }));
+    const list = v.why === 'forward' ? near.slice(at + 1) : near.slice(0, at).reverse();
+    return { sheet: true, title: v.why === 'forward' ? '앞 페이지' : '이전 페이지', html:
+      list.slice(0, 30).map((p) => { const title = own(p.url) ? '새 탭' : p.title || host(p.url);
+        return row('jump', `data-to="${p.i}"`, site(p.icon, title), title, own(p.url) ? '' : host(p.url)); }).join('') +
+      (S.page.private ? '' : row('view', 'data-view="history"', `<span class="site">${icon('history')}</span>`, '방문 기록 모두 보기')) };
+  },
+
+  // After a long press on something in a page.
+  link(v) {
+    const m = v.about ??= call('linkMenu');
+    if (!m.choices) return null;
+    const picture = m.picture.startsWith('data:image/') ? m.picture : '';
+    return { sheet: true, title: m.title, html: `${m.link || picture ? `<div class="about">${picture ? `<img src="${esc(picture)}" alt="">` : ''}<span>${esc(m.link)}</span></div>` : ''}` +
+      m.choices.map((c, i) => row('linkDo', `data-id="${i}"`, icon(c.icon), c.label)).join('') };
+  },
+
+  shortcuts(v) {
+    v.about ??= call('shortcuts');
+    const { items, most, usual } = v.about;
+    return { title: '바로가기', right: `<button class="btn quiet" data-op="usualShortcuts" ${usual ? 'disabled' : ''}>처음대로</button>`, html: `
+      ${items.length ? `<div class="card" id="order">${items.map((s, i) => `<div class="line" data-move="short${esc(s.title + s.url)}" data-tool="${i}">
+        ${row('view', `data-view="shortcut" data-at="${i}"`, site('', s.title), s.title, host(s.url))}${button('close', `${esc(s.title)} 빼기`, 'removeShortcut', `data-at="${i}"`)}<span class="icon grip" data-grip aria-label="${esc(s.title)} 옮기기">${icon('grip')}</span></div>`).join('')}</div>
+      <div class="note">누르면 이름과 주소를 바꾸고, 오른쪽 손잡이를 끌면 순서가 바뀝니다.</div>` : '<div class="note">바로가기가 없습니다.</div>'}
+      <div class="actions"><button class="btn primary" data-op="view" data-view="shortcut" data-at="-1" ${items.length < most ? '' : 'disabled'}>${items.length < most ? '바로가기 추가' : `${most}개까지 넣을 수 있습니다`}</button></div>` };
+  },
+  shortcut(v) {
+    const { items } = stack.find((s) => s.view === 'shortcuts').about;
+    const now = items[v.at] || { title: '', url: '' };
+    // Typing an address on a phone is tiresome, and mostly it is one that was visited.
+    v.seen ??= items[v.at] ? [] : call('history', { search: '' }).items.map((h) => ({ title: h.title || host(h.url), url: h.url }))
+      .filter((h, i, all) => all.findIndex((x) => host(x.url) === host(h.url)) === i && !items.some((s) => host(s.url) === host(h.url))).slice(0, 6);
+    return { sheet: true, title: items[v.at] ? '바로가기 바꾸기' : '바로가기 추가', html: `
+      <label class="field">이름<input class="input" id="name" value="${esc(now.title)}" maxlength="40"></label>
+      <label class="field">주소<input class="input" id="url" value="${esc(now.url)}" inputmode="url" autocapitalize="off" data-last></label>
+      ${message ? `<div class="note wrong">${esc(message)}</div>` : ''}
+      <div class="actions"><button class="btn primary" data-op="setShortcut" data-enter>저장</button></div>
+      ${v.seen.length ? `<h2>최근에 본 사이트에서 고르기</h2>${v.seen.map((h) => row('pickSite', `data-title="${esc(h.title)}" data-url="${esc(h.url)}"`, site('', h.title), h.title, host(h.url))).join('')}` : ''}` };
   },
 
   group(v) {
@@ -288,6 +333,8 @@ const VIEWS = {
       <h2>기본</h2><div class="card">
         <button class="row wide" data-op="becomeDefault" ${S.isDefault ? 'disabled' : ''}><span class="text"><span class="name">기본 브라우저로 쓰기</span><span class="desc">${S.isDefault ? '이미 기본 브라우저입니다' : '다른 앱의 링크를 여기서 엽니다'}</span></span></button>
         ${pick('searchEngine', '검색 엔진', [['google', 'Google'], ['naver', 'NAVER'], ['bing', 'Bing']])}
+        ${flag('searchSuggestions', '검색어 추천', '주소창에 쓰는 글자를 검색 엔진에 보내 추천을 받습니다. 주소로 보이는 글과 시크릿 탭에서 쓰는 글은 보내지 않습니다')}
+        ${row('view', 'data-view="shortcuts"', '', '시작 페이지 바로가기', '추가하고, 빼고, 순서를 바꿉니다')}
         ${flag('restoreTabs', '이전 탭 다시 열기')}</div>
       <h2>모양</h2><div class="card">
         ${pick('theme', '테마', [['system', '시스템'], ['light', '밝게'], ['dark', '어둡게']])}
@@ -426,7 +473,7 @@ document.addEventListener('pointerdown', (ev) => { touched = true; picking = !!e
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => setTimeout(() => {
   touched = false;
   if (end === 'pointercancel') picking = false;
-  if (drawLater) { drawLater = false; render(); }
+  if (drawLater) { drawLater = false; if (suggestions) drawSuggestions(); else render(); }
 }, 60), true);
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -457,7 +504,7 @@ function away(name) {
   };
   if (still.matches) { done(); return; }
   el.inert = true;
-  el.animate([{}, { page: { transform: 'translateY(24px)', opacity: 0 }, sheet: { transform: 'translateY(100%)' }, scrim: { opacity: 0 } }[name]],
+  el.animate([{}, { page: { transform: 'translateY(24px)', opacity: 0 }, sheet: { transform: 'translateY(100%)' }, scrim: { opacity: 0 }, toast: { transform: 'translateY(16px)', opacity: 0 } }[name]],
     { duration: 150, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
   going.set(el, { done, timer: setTimeout(done, 160) });
 }
@@ -472,6 +519,7 @@ function render(now = false) {
   if (!what) { back(); return; }  // what it was about is gone
   const from = way;
   way = '';
+  if (!stack.some((s) => s.view === 'tabs')) away('toast');
   if (!what.sheet) {
     draw('page', v, what, from);
     away('sheet');
@@ -538,7 +586,7 @@ function draw(name, v, what, from) {
   // What moved goes there, and what is new comes up.
   for (const [id, at] of places(panel)) {
     const old = before.get(id);
-    const el = panel.querySelector(`[data-move="${id}"]`);
+    const el = panel.querySelector(`[data-move="${CSS.escape(id)}"]`);
     if (!old) move(el, { opacity: 0, transform: 'scale(.9)' });
     else if (old.x !== at.x || old.y !== at.y) move(el, { transform: `translate(${old.x - at.x}px, ${old.y - at.y}px)` });
   }
@@ -546,22 +594,40 @@ function draw(name, v, what, from) {
   if (at) { at.focus(); const old = kept.values.find(([id]) => id === kept.focus); if (old?.[2] != null) try { at.setSelectionRange(old[2], old[2]); } catch { /* not a text field */ } }
 }
 
+// What was closed can come back for as long as this lies at the bottom.
+let toastTimer = 0;
+function closed({ undo }) {
+  if (!undo) return;
+  const el = $('toast');
+  settle(el);
+  el.innerHTML = `<span>${undo > 1 ? `탭 ${undo}개를 닫았습니다` : '탭을 닫았습니다'}</span><button class="btn quiet" data-op="undoClose">되돌리기</button>`;
+  if (el.hidden) { el.hidden = false; move(el, { transform: 'translateY(16px)', opacity: 0 }); }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => away('toast'), 6000);
+}
+
 function drawSuggestions() {
-  const { typed, items } = suggestions;
+  const { typed, items, words, copied } = suggestions;
   const kinds = { tab: 'tab', favorite: 'star', history: 'history' };
-  const html = `<main>${typed.trim() ? row('open', `data-url="${esc(typed)}"`, `<span class="site">${icon('search')}</span>`, typed.trim(), '') : ''}
+  const scroll = shown.page.v === typed && $('page').querySelector('main')?.scrollTop;
+  shown.page = { v: typed, html: '' };
+  const html = `<main>${copied ? row('openCopied', '', `<span class="site">${icon('copy')}</span>`, copied === 'link' ? '복사한 링크 열기' : '복사한 글로 검색하거나 열기') : ''}
+    ${typed.trim() ? row('open', `data-url="${esc(typed)}"`, `<span class="site">${icon('search')}</span>`, typed.trim(), '') : ''}
     ${items.map((i) => `<div class="line">${row(i.kind === 'tab' ? 'select' : 'open', `data-url="${esc(i.url)}" data-id="${i.id}"`, `<span class="site">${i.icon ? `<img src="${esc(i.icon)}" alt="">` : icon(kinds[i.kind])}</span>`, i.title || host(i.url), (i.kind === 'tab' ? '열린 탭 · ' : '') + i.url.replace(/^https?:\/\//, ''))}
-      ${button('fill', '주소창에 넣기', 'edit', `data-text="${esc(i.url)}"`)}</div>`).join('')}</main>`;
+      ${button('fill', '주소창에 넣기', 'edit', `data-text="${esc(i.url)}"`)}</div>`).join('')}
+    ${words.map((w) => `<div class="line">${row('open', `data-url="${esc(w)}"`, `<span class="site">${icon('search')}</span>`, w)}
+      ${button('fill', '주소창에 넣기', 'edit', `data-text="${esc(w)} "`)}</div>`).join('')}</main>`;
   if ($('page').hidden) move($('page'), { opacity: 0 });
   $('page').inert = false;
   $('page').hidden = false;
   $('page').innerHTML = html;
+  if (scroll) $('page').querySelector('main').scrollTop = scroll;
 }
 
 // ---- what a tap does
 
 const value = (id) => field(id)?.value ?? '';
-const refresh = () => { for (const s of stack) if (s.view === 'favorites' || s.view === 'history') s.items = null; };
+const refresh = () => { for (const s of stack) if (s.view === 'favorites' || s.view === 'history') s.items = null; else if (s.view === 'shortcuts') s.about = null; };
 const done = (op, args) => { call(op, args); refresh(); back(); };
 function newPassword(then) {
   if (value('new') !== value('again')) { message = '두 비밀번호가 다릅니다'; render(); return; }
@@ -569,12 +635,18 @@ function newPassword(then) {
 }
 const answered = (then) => (ok, text) => { message = ok ? '' : text; if (ok) then(); else { render(); field('password')?.focus(); } };
 
-function leave(el, then) {
+function leave(el, then, to = 'scale(.85)') {
   if (!el || still.matches) { then(); return; }
   if (el.dataset.leaving) return;
   el.dataset.leaving = '1';
-  el.animate([{}, { opacity: 0, transform: 'scale(.85)' }], { duration: 130, easing: 'ease-in', fill: 'forwards' }).onfinish = then;
+  el.animate([{}, { opacity: 0, transform: to }], { duration: 130, easing: 'ease-in', fill: 'forwards' }).onfinish = then;
 }
+const closeTab = (el, id, to) => leave(el, () => closed(call('closeTab', { id: Number(id) })), to);
+// The lists whose lines can be dragged to another place: what to do with the new order.
+const DRAGGED = {
+  toolbar: (ids) => setTools(ids),
+  shortcuts: (ids) => { call('orderShortcuts', { order: ids.map(Number) }); refresh(); render(true); },
+};
 function setTools(ids) {
   S.settings.toolbar = ids.join(',');
   call('set', { key: 'toolbar', value: S.settings.toolbar });
@@ -585,16 +657,27 @@ const TAPS = {
   view(d) {
     const about = { ...d };
     delete about.view; delete about.op;
-    for (const key of ['id', 'parent']) if (about[key]) about[key] = Number(about[key]);
+    for (const key of ['id', 'parent', 'at']) if (about[key]) about[key] = Number(about[key]);
     top_().scroll = front().querySelector('main').scrollTop;
     // From a sheet to a page of its own: back leads out, not to the sheet.
-    if (top_().view === 'menu') stack = [];
+    if (['menu', 'pages'].includes(top_().view)) stack = [];
     go(d.view, about);
   },
   open: (d) => call('open', { url: d.url }),
   edit: (d) => call('edit', { text: d.text }),
   select: (d) => call('select', { id: Number(d.id) }),
-  closeTab: (d, el) => leave(el.closest('.tab'), () => call('closeTab', { id: Number(d.id) })),
+  closeTab: (d, el) => closeTab(el.closest('.tab'), d.id),
+  undoClose: () => { away('toast'); call('undoClose'); },
+  jump: (d) => call('jump', { to: Number(d.to) }),
+  removeShortcut: (d) => { call('removeShortcut', { at: Number(d.at) }); refresh(); render(true); },
+  usualShortcuts: () => { call('usualShortcuts'); refresh(); render(true); },
+  pickSite: (d) => { field('name').value = d.title.slice(0, 40); field('url').value = d.url; front().querySelector('main').scrollTop = 0; },
+  setShortcut() {
+    if (call('setShortcut', { at: top_().at, title: value('name'), url: value('url') }).done) { refresh(); back(); return; }
+    message = '열 수 있는 주소가 아닙니다. 예: example.com';
+    render(true);
+    field('url').focus();
+  },
   openNew: (d) => call('openNew', { url: d.url }),
   toolAdd: (d) => setTools([...S.settings.toolbar.split(','), d.id]),
   toolRemove: (d) => setTools(S.settings.toolbar.split(',').filter((id) => id !== d.id)),
@@ -603,8 +686,8 @@ const TAPS = {
   kind: (d) => { top_().private = !!d.private; render(true); front().querySelector('main').scrollTop = 0; },
   newTab: () => call('newTab', { private: top_().private }),
   newPrivate: () => call('newTab', { private: true }),
-  closeAll() { const secret = stack.find((s) => s.view === 'tabs')?.private; stack.pop(); call('closeAll', { private: !!secret }); },
-  closeOthers: (d) => { stack.pop(); call('closeOthers', { id: Number(d.id) }); },
+  closeAll() { const secret = stack.find((s) => s.view === 'tabs')?.private; back(); closed(call('closeAll', { private: !!secret })); },
+  closeOthers: (d) => { back(); closed(call('closeOthers', { id: Number(d.id) })); },
   mute: (d) => { call('mute', { id: Number(d.id) }); back(); },
   setGroup: (d) => { call('group', { id: Number(d.id), group: Number(d.group) }); back(); },
   groupNew: (d) => { stack.pop(); go('group', { tab: Number(d.id) }); },
@@ -616,7 +699,7 @@ const TAPS = {
     back();
   },
   ungroup: () => done('ungroup', { id: top_().id }),
-  groupClose: () => done('groupClose', { id: top_().id }),
+  groupClose: () => { const { id } = top_(); back(); closed(call('groupClose', { id })); },
   toggleFavorite: () => { call('favorite'); call('close'); },
   addFolder: () => done('addFolder', { title: value('name').trim(), parent: stack[stack.length - 2]?.parent || 0 }),
   updateFavorite: () => done('updateFavorite', { id: top_().id, title: value('name'), url: value('url'), parent: Number(value('parent')) }),
@@ -714,7 +797,48 @@ document.addEventListener('change', (ev) => {
   if (el.dataset.permission) call('permission', { origin: S.page.origin, what: el.dataset.permission, allowed: el.value === '' ? null : el.value === 'true' });
 });
 
-// Dragging a button of the toolbar to another place: the others make room.
+// Swiping a tab off the list closes it.
+let swipe = null;
+let swiped = false; // the finger that did is no tap
+document.addEventListener('pointerdown', (ev) => {
+  swiped = false;
+  const el = ev.target.closest('.tab');
+  swipe = el && ev.isPrimary && !el.dataset.leaving ? { el, id: ev.pointerId, x: ev.clientX, y: ev.clientY, by: 0, moves: [] } : null;
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!swipe || ev.pointerId !== swipe.id) return;
+  const { el, moves } = swipe;
+  if (!swiped) {
+    const x = Math.abs(ev.clientX - swipe.x);
+    if (x < 10 || x < Math.abs(ev.clientY - swipe.y)) return;
+    swiped = true;
+    swipe.x = ev.clientX;
+    el.setPointerCapture(ev.pointerId);
+    el.classList.add('swiped');
+  }
+  swipe.by = ev.clientX - swipe.x;
+  moves.push([ev.timeStamp, swipe.by]);
+  if (moves.length > 5) moves.shift();
+  el.style.transform = `translateX(${swipe.by}px)`;
+  el.style.opacity = Math.max(.2, 1 - Math.abs(swipe.by) / el.offsetWidth);
+});
+for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => {
+  if (!swipe) return;
+  const { el, by, moves } = swipe;
+  swipe = null;
+  if (!swiped) return;
+  const [[since, start]] = moves;
+  const speed = (by - start) / Math.max(1, moves.at(-1)[0] - since); // px in a ms
+  const far = Math.abs(by) > el.offsetWidth * .4 || (Math.abs(speed) > .5 && speed > 0 === by > 0);
+  if (end === 'pointerup' && far) { closeTab(el, el.dataset.id, `translateX(${by > 0 ? 130 : -130}%)`); return; }
+  const from = { transform: el.style.transform, opacity: el.style.opacity };
+  el.style.transform = el.style.opacity = '';
+  el.classList.remove('swiped');
+  move(el, from);
+});
+document.addEventListener('click', (ev) => { if (swiped) { swiped = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
+
+// Dragging a button of the toolbar, or a shortcut, to another place: the others make room.
 let drag = null;
 document.addEventListener('pointerdown', (ev) => {
   const grip = ev.target.closest('[data-grip]');
@@ -742,7 +866,7 @@ for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end,
   const ids = lines.map((l) => l.dataset.tool);
   ids.splice(to, 0, ...ids.splice(from, 1));
   touched = false;
-  if (end === 'pointercancel' || to === from) { shown.page.html = ''; render(); } else setTools(ids);
+  if (end === 'pointercancel' || to === from) { shown.page.html = ''; render(); } else DRAGGED[top_().view](ids);
 });
 
 // ---- called by the app
@@ -758,18 +882,22 @@ window.thbState = (state) => {
   if (stack.length && !suggestions) render();
 };
 window.thbShow = (view, argument) => { clear(); go(view, argument ? { why: argument } : {}); };
-window.thbSuggest = (what) => { if (!suggestions) clear(); suggestions = what; drawSuggestions(); };
+window.thbSuggest = (what) => {
+  if (!suggestions) clear();
+  suggestions = what;
+  if (touched) drawLater = true; else drawSuggestions();
+};
 window.thbResult = (n, ok, text) => { const then = waiting.get(n); waiting.delete(n); if (then) then(ok, text); };
 window.thbBack = () => { if (suggestions || stack.length < 2) return false; return back(); };
 // The app takes the panel away when this is over (LEAVING in Panel.kt).
 window.thbHide = () => {
   if (suggestions) { clear(); return; }
   forget();
-  for (const name of ['page', 'sheet', 'scrim']) away(name);
+  for (const name of ['page', 'sheet', 'scrim', 'toast']) away(name);
 };
 function forget() { suggestions = null; stack = []; message = ''; way = ''; touched = drawLater = picking = false; }
 function clear() {
   forget();
-  for (const name of ['page', 'sheet', 'scrim']) { away(name); settle($(name)); }
+  for (const name of ['page', 'sheet', 'scrim', 'toast']) { away(name); settle($(name)); }
 }
 window.thbRefresh = () => { refresh(); if (stack.length) render(); };

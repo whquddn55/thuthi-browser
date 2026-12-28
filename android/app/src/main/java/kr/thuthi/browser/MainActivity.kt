@@ -2,6 +2,7 @@ package kr.thuthi.browser
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.SearchManager
 import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipDescription
@@ -40,6 +41,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.view.textclassifier.TextClassifier
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebStorage
@@ -77,6 +79,9 @@ class MainActivity : ComponentActivity() {
     lateinit var nearby: Nearby
     lateinit var updater: Updater
         private set
+    lateinit var words: SearchWords
+    lateinit var pull: Pull
+        private set
     val translator = Translator()
 
     /** What WebViews are made with: its theme is the colour scheme pages see. */
@@ -88,7 +93,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var root: FrameLayout
     private lateinit var column: LinearLayout
-    private lateinit var addressBar: LinearLayout
+    private lateinit var addressBar: SwipeBar
     private lateinit var addressBox: LinearLayout
     private lateinit var siteButton: ImageButton
     private lateinit var address: EditText
@@ -113,9 +118,9 @@ class MainActivity : ComponentActivity() {
 
     fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     /** In the bars, which get larger and smaller as a whole when the user says so. */
-    private fun bar(n: Int) = (n * resources.displayMetrics.density * barSize).toInt()
+    fun bar(n: Int) = (n * resources.displayMetrics.density * barSize).toInt()
     private var barSize = 1f
-    private fun color(name: String) = colors[name] ?: 0xff888888.toInt()
+    fun color(name: String) = colors[name] ?: 0xff888888.toInt()
 
     // ---- starting
 
@@ -125,10 +130,21 @@ class MainActivity : ComponentActivity() {
         data = UserData(this)
         vault = Vault(this) { changed() }
         vault.lockAfter = data.number("lockVault")
-        pageContext = ContextThemeWrapper(this, R.style.Light)
+        pageContext = object : ContextThemeWrapper(this, R.style.Light) {
+            // "Web search" in the menu of selected text. It is for this browser, and what
+            // is read in a private tab for no other app at all.
+            override fun startActivity(intent: Intent) {
+                val words = intent.getStringExtra(SearchManager.QUERY)
+                if (intent.action != Intent.ACTION_WEB_SEARCH || words.isNullOrBlank()) return super.startActivity(intent)
+                val tab = tabs.active ?: return
+                select(newTab(Urls.search(words.trim().take(2000), data.text("searchEngine")), tab.private, tab))
+            }
+        }
         pages = Pages(this)
         tabs = Tabs(this)
         downloads = Downloads(this)
+        words = SearchWords(this)
+        pull = Pull(this)
         icons = Images.icons(pages.asset("panel.js"))
         link = Link(this)
         nearby = Nearby(this, link)
@@ -247,6 +263,7 @@ class MainActivity : ComponentActivity() {
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
         content = FrameLayout(this)
+        content.addView(pull.mark)
         buildBars()
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, given ->
@@ -258,7 +275,7 @@ class MainActivity : ComponentActivity() {
 
     private fun buildBars() {
         barSize = data.number("uiSize") / 100f
-        siteButton = button(Icon.SEARCH, "사이트 정보") { if (tabs.active?.isNew == false) panel.show("site") else address.requestFocus() }
+        siteButton = button(Icon.SEARCH, "사이트 정보") { if (tabs.active?.isNew == false) panel.show("site") else editAddress() }
         address = EditText(this).apply {
             background = null
             setSingleLine()
@@ -302,7 +319,13 @@ class MainActivity : ComponentActivity() {
             addView(address, LinearLayout.LayoutParams(0, -1, 1f))
             addView(reload, LinearLayout.LayoutParams(bar(44), bar(44)))
         }
-        addressBar = LinearLayout(this).apply {
+        addressBar = SwipeBar(this).apply {
+            // While something is typed a finger moves the text.
+            ready = { !address.hasFocus() && !panel.covers }
+            pageIsBelow = { !data.flag("addressBottom") }
+            sideways = ::dragTab
+            released = ::dropTab
+            towardsPage = ::showTabs
             setPadding(bar(8), bar(6), bar(8), bar(6))
             // Takes the focus from the address, so that nothing else gets it.
             isFocusableInTouchMode = true
@@ -381,6 +404,7 @@ class MainActivity : ComponentActivity() {
                 Motion.press(this)
             } else button(icons[about.icon].orEmpty(), about.label) { press(id) }
             if (id == "tabs") view.setOnLongClickListener { press("newTab"); true }
+            if (id == "back" || id == "forward") view.setOnLongClickListener { panel.show("pages", id); true }
             if (id == "menu") {
                 view.setOnLongClickListener { panel.show("toolbar"); true }
                 view.foreground = updateDot
@@ -724,6 +748,13 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
 
+    /** From the start page, whose field only looks like one: suggestions are for the bar. */
+    fun editAddress() {
+        address.requestFocus()
+        // The page still has the keyboard at this moment.
+        handler.postDelayed({ if (address.hasFocus()) getSystemService(InputMethodManager::class.java).showSoftInput(address, 0) }, 100)
+    }
+
     /** Puts a suggestion into the address bar, to go on from there. */
     fun editAddress(text: String): Boolean {
         address.setText(text)
@@ -756,6 +787,10 @@ class MainActivity : ComponentActivity() {
         tab.web?.requestFocus()
         changed()
     }
+
+    fun canPull(page: WebView) = tabs.active?.let { it.web === page && !it.isNew } == true && !panel.covers
+
+    fun reload(page: WebView) { tabs.active?.takeIf { it.web === page }?.let(::reload) }
 
     private fun reload(tab: Tab) {
         // The page about a failure stands for the one that failed.
@@ -824,8 +859,9 @@ class MainActivity : ComponentActivity() {
 
     /** The page of a tab comes from the side where its tab is; a new one from below. */
     private fun bringIn(tab: Tab, web: WebView, before: Tab) {
-        val from = tabs.all.indexOf(before)
-        val to = tabs.all.indexOf(tab)
+        val order = tabs.shown(tab.private)
+        val from = order.indexOf(before)
+        val to = order.indexOf(tab)
         val isNew = web.url == null || tab.opener == before.id && to == from + 1 && tab.used == 0L
         web.animate().cancel()
         web.alpha = 0f
@@ -836,12 +872,47 @@ class MainActivity : ComponentActivity() {
     private fun putAway(tab: Tab) {
         if (tab === tabs.active) return
         tab.web?.takeIf { !tab.agent && it.visibility == View.VISIBLE }?.let {
+            it.animate().cancel()
+            it.translationX = 0f
             it.visibility = View.INVISIBLE
             if (!tab.isPlaying) it.onPause()
         }
     }
 
-    fun select(tab: Tab) {
+    // The page goes along with a finger on the address bar, and the one beside it comes.
+    private var beside: Tab? = null
+    private fun sideOf(by: Float) = if (by < 0) content.width.toFloat() else -content.width.toFloat()
+
+    private fun dragTab(by: Float) {
+        val tab = tabs.active ?: return
+        val next = tabs.beside(tab, if (by < 0) 1 else -1)
+        if (next !== beside) {
+            beside?.let(::putAway)
+            beside = next
+            next?.web?.apply {
+                animate().cancel()
+                alpha = 1f
+                visibility = View.VISIBLE
+                onResume()
+            }
+        }
+        tab.web?.animate()?.cancel()
+        tab.web?.translationX = if (next == null) by / 4 else by
+        next?.web?.translationX = by + sideOf(by)
+    }
+
+    private fun dropTab(by: Float, speed: Float) {
+        val tab = tabs.active ?: return
+        val next = beside?.takeIf { it in tabs.all }
+        beside = null
+        val far = Math.abs(by) > content.width / 3 || Math.abs(speed) > dp(400) && speed < 0 == by < 0
+        if (next != null && by != 0f && far) return select(next, by)
+        tab.web?.let { Motion.of(it).translationX(0f) }
+        next?.web?.let { Motion.of(it).translationX(sideOf(by)).withEndAction { putAway(next) } }
+    }
+
+    /** |dragged|: how far a finger has already moved the one before it. */
+    fun select(tab: Tab, dragged: Float = 0f) {
         val before = tabs.active
         // Behind a panel nobody sees it move.
         val animated = before != null && before !== tab && before.web != null && ready && !panel.covers
@@ -868,7 +939,12 @@ class MainActivity : ComponentActivity() {
         web.visibility = View.VISIBLE
         web.bringToFront()
         web.onResume()
-        if (animated) bringIn(tab, web, before!!) else if (before != null && before !== tab) putAway(before)
+        if (animated && dragged != 0f) {
+            web.translationX = dragged + sideOf(dragged)
+            Motion.of(web).translationX(0f).setDuration(200)
+            Motion.of(before!!.web!!).translationX(-sideOf(dragged)).setDuration(200).withEndAction { putAway(before) }
+        } else if (animated) bringIn(tab, web, before!!)
+        else if (before != null && before !== tab) putAway(before)
         hideKeyboard()
         if (tab.isNew) addressBar.requestFocus() else web.requestFocus()
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!tab.private)
@@ -876,16 +952,44 @@ class MainActivity : ComponentActivity() {
         changed()
     }
 
-    fun closeTab(tab: Tab) {
+    fun closeTab(tab: Tab) = closeTabs(listOf(tab))
+
+    /** Closes |those| as one step. Returns how many of them undoClose() can bring back. */
+    fun closeTabs(those: List<Tab>): Int {
+        ++tabs.step
+        standIn = null
+        // The one in front last, so that not all of them take its place in turn.
+        those.sortedBy { it === tabs.active }.forEach(::close)
+        return tabs.closed.count { it.step == tabs.step }
+    }
+
+    /** The empty tab that came because the last one was closed. */
+    private var standIn: Tab? = null
+
+    fun undoClose() {
+        val those = tabs.closed.takeLastWhile { it.step == tabs.step }
+        if (those.isEmpty()) return
+        repeat(those.size) { tabs.closed.removeAt(tabs.closed.lastIndex) }
+        tabs.bringBack(those)
+        those.find { it.wasActive }?.let { select(it.tab) }
+        standIn?.takeIf { it in tabs.all && it.isNew && it !== tabs.active }?.let { tabs.remove(it); discard(it) }
+        standIn = null
+        changed()
+    }
+
+    private fun close(tab: Tab) {
         if (tab !in tabs.all) return
         val next = tabs.afterClosing(tab)
         val wasActive = tab === tabs.active
         tabs.remove(tab)
         discard(tab)
         if (tab.private && tabs.all.none { it.private }) forgetPrivate()
-        if (wasActive) select(next ?: newTab(Urls.NEW_TAB, false))
+        if (wasActive) select(next ?: newTab(Urls.NEW_TAB, false).also { standIn = it })
         changed()
     }
+
+    /** What the start page shows is different. */
+    fun startChanged() = tabs.all.filter { it.isNew }.forEach { it.web?.reload() }
 
     fun discard(tab: Tab) {
         val web = tab.web ?: return
@@ -896,8 +1000,9 @@ class MainActivity : ComponentActivity() {
     }
 
     fun reopen() {
-        val url = tabs.closed.removeLastOrNull() ?: return notice("다시 열 탭이 없습니다")
-        select(newTab(url, false))
+        val last = tabs.closed.removeLastOrNull() ?: return notice("다시 열 탭이 없습니다")
+        tabs.bringBack(listOf(last))
+        select(last.tab)
     }
 
     /** Everything the private tabs left. */
@@ -905,6 +1010,7 @@ class MainActivity : ComponentActivity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
         val store = ProfileStore.getInstance()
         if (Pages.PRIVATE !in store.allProfileNames) return
+        downloads.forgetPictures()
         val profile = store.getOrCreateProfile(Pages.PRIVATE)
         profile.cookieManager.removeAllCookies(null)
         profile.cookieManager.flush()
@@ -1155,9 +1261,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- a long press on something in a page
+
+    class Choice(val icon: String, val label: String, val run: () -> Unit)
+
+    /** For the panel that shows it. |link| may be empty, and so may |picture|. */
+    class LinkMenu(val title: String, val link: String, val picture: String, val choices: List<Choice>)
+    var linkMenu: LinkMenu? = null
+
     fun showLinkMenu(tab: Tab, web: WebView): Boolean {
         val hit = web.hitTestResult
-        val image = hit.extra.takeIf { hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE }
+        val about = hit.extra
+        when (hit.type) {
+            WebView.HitTestResult.PHONE_TYPE, WebView.HitTestResult.EMAIL_TYPE -> {
+                if (about.isNullOrEmpty()) return false
+                contactMenu(tab, about, hit.type == WebView.HitTestResult.PHONE_TYPE)
+                return true
+            }
+        }
+        val image = about.takeIf { hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE }
         if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE && image == null) return false
         // The link around an image is only told on request.
         val answer = Handler(Looper.getMainLooper()) { message: Message ->
@@ -1168,21 +1290,58 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    private fun showChoices(title: String, link: String, picture: String, choices: List<Choice>) {
+        if (choices.isEmpty()) return
+        linkMenu = LinkMenu(title, link, picture, choices)
+        panel.show("link")
+    }
+
+    private fun contactMenu(tab: Tab, who: String, phone: Boolean) = showChoices(who, "", "", if (phone) listOf(
+        Choice("phone", "전화 걸기") { openOutside(tab, "tel:" + Uri.encode(who), true) },
+        Choice("mail", "문자 보내기") { openOutside(tab, "sms:" + Uri.encode(who), true) },
+        Choice("copy", "전화번호 복사") { copy(who) },
+    ) else listOf(
+        Choice("mail", "메일 보내기") { openOutside(tab, "mailto:" + Uri.encode(who, "@"), true) },
+        Choice("copy", "메일 주소 복사") { copy(who) },
+    ))
+
+    private fun openBehind(url: String, from: Tab) {
+        val opened = newTab(url, from.private, from)
+        notice("새 탭에서 열었습니다", "이동") { if (opened in tabs.all) select(opened) }
+    }
+
     private fun linkMenu(tab: Tab, link: String?, title: String, image: String?) {
-        val items = mutableListOf<Pair<String, () -> Unit>>()
+        val name = title.trim().replace(Regex("\\s+"), " ")
+        val choices = mutableListOf<Choice>()
+        fun add(icon: String, label: String, run: () -> Unit) { choices += Choice(icon, label, run) }
         if (link != null) {
-            items += "새 탭에서 열기" to { newTab(link, tab.private, tab); notice("새 탭에서 열었습니다", "이동") { tabs.all.lastOrNull { it.opener == tab.id }?.let(::select) } }
-            if (canBePrivate && !tab.private) items += "시크릿 탭에서 열기" to { select(newTab(link, true)) }
-            items += "링크 복사" to { copy(link) }
-            items += "링크 공유" to { share(link, title.trim()) }
-            if (this.link.linked && !tab.private) items += "PC로 보내기" to { sendToComputer(link, title.trim()) }
+            add("plus", "새 탭에서 열기") { openBehind(link, tab) }
+            if (tab.group == 0 && !tab.isNew) add("spaces", "그룹으로 묶어 열기") {
+                tab.group = tabs.group("", COLORS[tabs.groups.size % COLORS.size]).id
+                openBehind(link, tab)
+                tabs.save()
+            }
+            if (canBePrivate && !tab.private) add("mask", "시크릿 탭에서 열기") { select(newTab(link, true)) }
+            add("copy", "링크 주소 복사") { copy(link) }
+            if (name.isNotEmpty() && name != link) add("text", "링크 글자 복사") { copy(name) }
+            add("share", "링크 공유") { share(link, name) }
+            if (this.link.linked && !tab.private) add("computer", "PC로 보내기") { sendToComputer(link, name) }
+            if (tab.isNew) add("edit", "바로가기 편집") { panel.show("shortcuts") }
+            else add("download", "링크 내려받기") { downloads.start(tab, link, tab.web?.settings?.userAgentString, null, null) }
         }
         if (image != null) {
-            if (Urls.isWeb(image)) items += "이미지를 새 탭에서 열기" to { newTab(image, tab.private, tab); Unit }
-            items += "이미지 내려받기" to { downloads.start(tab, image, tab.web?.settings?.userAgentString, null, null) }
+            val web = Urls.isWeb(image)
+            if (web) add("image", "이미지를 새 탭에서 열기") { openBehind(image, tab) }
+            if (web && data.text("searchEngine") == "google") add("search", "이 이미지로 검색") {
+                select(newTab("https://lens.google.com/uploadbyurl?url=" + Uri.encode(image), tab.private, tab))
+            }
+            if (web || image.startsWith("data:image/")) {
+                add("copy", "이미지 복사") { downloads.picture(tab, image) { uri, _ -> copyPicture(uri) } }
+                add("share", "이미지 공유") { downloads.picture(tab, image, ::sharePicture) }
+            }
+            add("download", "이미지 내려받기") { downloads.start(tab, image, tab.web?.settings?.userAgentString, null, null) }
         }
-        if (items.isEmpty()) return
-        dialog().setTitle((link ?: image)!!.take(120)).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+        showChoices(name.ifEmpty { Urls.host(link ?: image).ifEmpty { "이미지" } }, link.orEmpty(), image.orEmpty(), choices)
     }
 
     // ---- the computer (Link)
@@ -1246,6 +1405,35 @@ class MainActivity : ComponentActivity() {
             if (now == null || now.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && now.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) clipboard.clearPrimaryClip()
         }, 30_000)
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "복사했습니다", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copyPicture(uri: Uri) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(contentResolver, "", uri))
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "복사했습니다", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun sharePicture(uri: Uri, type: String) {
+        val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newUri(contentResolver, "", uri) // shows it in the list of apps
+        startActivity(Intent.createChooser(send, null))
+    }
+
+    /**
+     * What is in the clipboard: "link", "text" or nothing that can be opened. Only
+     * its description is looked at: Android tells the user when its text is read.
+     */
+    fun copied(): String {
+        val about = getSystemService(ClipboardManager::class.java).primaryClipDescription ?: return ""
+        if (!about.hasMimeType("text/*") || about.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return ""
+        if (System.currentTimeMillis() - about.timestamp > 60 * 60_000) return ""
+        if (Build.VERSION.SDK_INT < 31 || about.classificationStatus != ClipDescription.CLASSIFICATION_COMPLETE) return "text"
+        return if (about.getConfidenceScore(TextClassifier.TYPE_URL) > .7f) "link" else "text"
+    }
+
+    fun openCopied(tab: Tab) {
+        val text = getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty().trim().take(4000)
+        if (text.isEmpty()) return notice("복사한 글이 없습니다")
+        openTyped(tab, Regex("https?://\\S+").find(text)?.value ?: text)
     }
 
     fun share(url: String, title: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -1417,9 +1605,9 @@ class MainActivity : ComponentActivity() {
         val on = data.flag("remote")
         if (on) {
             vault.lock()
-            tabs.all.filter { it.private }.forEach(::closeTab)
+            closeTabs(tabs.all.filter { it.private })
         } else {
-            tabs.all.filter { it.agent }.forEach(::closeTab)
+            closeTabs(tabs.all.filter { it.agent })
         }
         WebView.setWebContentsDebuggingEnabled(on || BuildConfig.DEBUG)
     }
@@ -1481,11 +1669,11 @@ class MainActivity : ComponentActivity() {
         when (key) {
             KeyEvent.KEYCODE_T -> if (event.isShiftPressed) reopen() else select(newTab(Urls.NEW_TAB, tab.private))
             KeyEvent.KEYCODE_N -> if (event.isShiftPressed && canBePrivate) select(newTab(Urls.NEW_TAB, true)) else return false
-            KeyEvent.KEYCODE_W -> closeTab(tab)
-            KeyEvent.KEYCODE_L -> address.requestFocus()
+            KeyEvent.KEYCODE_W -> if (closeTab(tab) > 0) notice("탭을 닫았습니다", "되돌리기") { undoClose() }
+            KeyEvent.KEYCODE_L -> editAddress()
             KeyEvent.KEYCODE_F -> openFind()
             KeyEvent.KEYCODE_R -> reload(tab)
-            KeyEvent.KEYCODE_TAB -> tabs.all.filter { it.private == tab.private }.let { same ->
+            KeyEvent.KEYCODE_TAB -> tabs.shown(tab.private).let { same ->
                 select(same[(same.indexOf(tab) + if (event.isShiftPressed) same.size - 1 else 1) % same.size])
             }
             else -> return false
@@ -1495,6 +1683,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAILSCALE = "com.tailscale.ipn"
+        private val COLORS = listOf("blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey")
         private const val ARRIVED = "pages from the computer"
 
         private var front = false

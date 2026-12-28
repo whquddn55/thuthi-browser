@@ -15,6 +15,8 @@ data class Favorite(
 )
 
 data class Visit(var title: String, val url: String, val time: Long)
+/** On the start page. */
+data class Shortcut(val title: String, val url: String)
 data class Workspace(val id: Int, val name: String, val urls: List<String>)
 
 /** The elements that are objects; a damaged file must not keep the app from starting. */
@@ -35,6 +37,8 @@ class UserData(context: Context) {
     val favorites = mutableListOf<Favorite>()
     val history = ArrayDeque<Visit>() // newest first
     val workspaces = mutableListOf<Workspace>()
+    var shortcuts: List<Shortcut>
+        private set
 
     /** origin -> what ("camera", "microphone", "location", "popups") -> allowed */
     val permissions = HashMap<String, JSONObject>()
@@ -42,6 +46,7 @@ class UserData(context: Context) {
     init {
         val saved = read("thuthi-ui.json")
         settings = settingsFrom(saved)
+        shortcuts = shortcutsFrom(saved.optJSONArray("shortcuts"))
         for (o in saved.optJSONArray("favorites").objects()) {
             favorites += Favorite(o.getInt("id"), o.optInt("parent"), o.optBoolean("folder"),
                 o.optString("title"), o.optString("url"), o.optString("icon"))
@@ -193,6 +198,34 @@ class UserData(context: Context) {
         save()
     }
 
+    // ---- the start page
+
+    /** At |at|, or as a new one behind the others. Whether it is one that can be opened. */
+    fun setShortcut(at: Int, title: String, url: String): Boolean {
+        val made = shortcut(title, url) ?: return false
+        if (at !in shortcuts.indices && shortcuts.size >= MOST_SHORTCUTS) return false
+        shortcuts = if (at in shortcuts.indices) shortcuts.mapIndexed { i, old -> if (i == at) made else old } else shortcuts + made
+        save()
+        return true
+    }
+
+    fun removeShortcut(at: Int) {
+        shortcuts = shortcuts.filterIndexed { i, _ -> i != at }
+        save()
+    }
+
+    /** |order|: which one of those there are now goes to each place. */
+    fun orderShortcuts(order: List<Int>) {
+        if (order.sorted() != shortcuts.indices.toList()) return
+        shortcuts = order.map { shortcuts[it] }
+        save()
+    }
+
+    fun usualShortcuts() {
+        shortcuts = USUAL
+        save()
+    }
+
     // ---- workspaces and permissions
 
     fun addWorkspace(name: String, urls: List<String>) {
@@ -241,6 +274,8 @@ class UserData(context: Context) {
         val o = JSONObject().put("version", VERSION).put("settings", settings)
         o.put("favorites", favoritesJson())
         o.put("workspaces", workspacesJson())
+        // Else who never changed them would keep the ones of this version.
+        if (shortcuts != USUAL) o.put("shortcuts", shortcutsJson())
         o.put("permissions", JSONObject(permissions as Map<*, *>))
         write("thuthi-ui.json", o.toString())
         if (historyChanged) {
@@ -272,6 +307,8 @@ class UserData(context: Context) {
             .put("title", it.title).put("url", it.url).put("icon", it.icon)
     })
 
+    fun shortcutsJson() = JSONArray(shortcuts.map { JSONObject().put("title", it.title).put("url", it.url) })
+
     fun workspacesJson() = JSONArray(workspaces.map {
         JSONObject().put("id", it.id).put("name", it.name).put("urls", JSONArray(it.urls))
     })
@@ -295,6 +332,22 @@ class UserData(context: Context) {
             return settings
         }
 
+        const val MOST_SHORTCUTS = 12
+        val USUAL = listOf(Shortcut("YouTube", "https://m.youtube.com/"), Shortcut("NAVER", "https://m.naver.com/"),
+            Shortcut("GitHub", "https://github.com/"), Shortcut("위키백과", "https://ko.wikipedia.org/"),
+            Shortcut("Gmail", "https://mail.google.com/"), Shortcut("Google", "https://www.google.com/"))
+
+        /** The ones in the file: all may have been taken away, which is not the same as none being there. */
+        fun shortcutsFrom(saved: JSONArray?): List<Shortcut> =
+            if (saved == null) USUAL else saved.objects().mapNotNull { shortcut(it.optString("title"), it.optString("url")) }.take(MOST_SHORTCUTS)
+
+        fun shortcut(title: String, url: String): Shortcut? {
+            if (!Urls.looksLikeUrl(url) || url.length > 2000) return null
+            val to = Urls.normalize(url)
+            val host = Urls.host(to).ifEmpty { return null }
+            return Shortcut(title.trim().take(40).ifEmpty { host }, to)
+        }
+
         private fun valid(settings: JSONObject, key: String, value: Any): Boolean {
             val choices = CHOICES[key]
             return if (key == "toolbar") value is String && Toolbar.valid(value)
@@ -302,7 +355,7 @@ class UserData(context: Context) {
             else settings.has(key) && settings.get(key) is Boolean && value is Boolean
         }
 
-        private const val DEFAULTS = """{"searchEngine":"google","theme":"system","restoreTabs":true,
+        private const val DEFAULTS = """{"searchEngine":"google","searchSuggestions":true,"theme":"system","restoreTabs":true,
             "addressBottom":false,"fixToolbar":true,"fixAddress":false,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"uiSize":100,"desktopSites":false,"blockPopups":false,
             "askDownload":false,"savePasswords":true,"linkComputer":true,"lockVault":15,"translateTo":"ko",
             "offerTranslation":true,"remote":false,"autoUpdate":true}"""

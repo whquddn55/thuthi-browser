@@ -145,7 +145,15 @@ scripts/strip-runtime.sh
   - 크기 조절은 글자만이 아니라 전체를 바꾼다. `textZoom`만 쓰면 여백과 그림이 그대로라 어긋난다.
     - 웹 페이지: `inject.js`가 페이지의 `<meta name=viewport>`를 배율에 맞게 다시 말한다. 화면에 맞추는 페이지는 폭 320까지만 커지고 나머지는 `textZoom`이 맡는다(그보다 좁으면 오른쪽이 잘리는 사이트가 많다). "PC 화면"의 폭 980도 여기서 정한다. 우리 페이지에는 `data-own`을 붙인다.
     - 패널: `thbState`가 자기 viewport를 바꾼다. 네이티브 막대: 크기를 `dp()`가 아니라 `bar()`로 적는다. 바뀌면 `buildBars()`가 다시 만든다.
-  - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다.
+  - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다. 시작 페이지가 앱에 부탁하는 것(`/type` 주소창 열기, `/shortcuts` 바로가기 편집)은
+    우리 페이지에서 온 이동만 듣는다(`Urls.isOwn(view.url)`). 바로가기를 바꾸는 일은 패널에서만 한다.
+  - `Gestures.kt`: 당겨서 새로 고침(`Pull`)과 주소 표시줄 쓸기(`SwipeBar`). 당기기는 페이지가 맨 위에서 더 갈 곳이 없을 때(`onOverScrolled`) 시작하고,
+    손가락 아래가 목록·지도·시트가 아닌지 페이지에 한 번 묻는다. 페이지에 귀를 달지 않는다. 표시는 페이지 위의 네이티브 View다.
+  - `SearchWords.kt`: 검색어 추천. 규칙은 PC의 `search_suggestions.*`와 같다(주소로 보이는 글과 시크릿 탭에서는 묻지 않는다, 쿠키 없음). `mayAsk()`를 바꾸면 PC도 바꾼다.
+    추천이 떠 있는 동안 패널은 포커스를 받지 않는다. 받으면 주소창이 포커스를 잃어 누르기도 전에 목록이 사라진다.
+  - 닫은 탭은 `Tabs.closed`에 뒤로 가기 기록과 자리까지 남는다. 한 번에 닫은 것은 `step`이 같고 `undoClose()`가 함께 되돌린다. 시크릿 탭은 남기지 않는다.
+  - 길게 누른 링크·이미지의 메뉴는 `MainActivity.linkMenu`가 만들고 패널(`link`)이 그린다. 복사·공유할 이미지는 `cacheDir/pictures`에 받는다. 시크릿 탭의 것은 시크릿 탭을 모두 닫을 때 지운다.
+  - 상태(`thbState`)는 패널이 열려 있을 때만 간다. 시험에서 `S`를 읽으려면 패널을 먼저 연다.
   - `Vault.kt`는 `host/views/vault.*`와 파일 형식이 같다. 한쪽을 바꾸면 다른 쪽도 바꾼다. 안드로이드 키 저장소를 쓰지 않는다.
   - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveBars`).
   - 움직임은 `Motion`(네이티브)과 `panel.js`의 `move()`로만 한다. 애니메이션을 끈 폰에서는 멈춘다. 끝나면 아무것도 그리지 않아야 한다.

@@ -115,21 +115,7 @@ class Downloads(private val app: MainActivity) {
         started(item)
         worker.execute {
             val fine = try {
-                var connection: HttpURLConnection
-                var at = URL(url)
-                var hops = 0
-                while (true) {
-                    connection = at.openConnection() as HttpURLConnection
-                    connection.instanceFollowRedirects = false
-                    connection.setRequestProperty("User-Agent", agent)
-                    // The cookies are for the site they came from, not for where it leads.
-                    if (cookie.isNotEmpty() && at.host == URL(url).host && at.protocol == URL(url).protocol) {
-                        connection.setRequestProperty("Cookie", cookie)
-                    }
-                    if (referrer.isNotEmpty()) connection.setRequestProperty("Referer", "$referrer/")
-                    if (connection.responseCode !in 300..399 || ++hops > 10) break
-                    at = URL(at, connection.getHeaderField("Location"))
-                }
+                val connection = connect(url, agent, cookie, referrer)
                 item.size = connection.contentLengthLong
                 connection.responseCode in 200..299 && app.contentResolver.openOutputStream(to, "w")!!.use { out ->
                     connection.inputStream.use { copy(item, it, out) }
@@ -138,6 +124,76 @@ class Downloads(private val app: MainActivity) {
                 false
             }
             app.runOnUiThread { if (item.state == "running") ended(item, if (item.cancelled) "cancelled" else if (fine) "done" else "failed") }
+        }
+    }
+
+    private fun connect(url: String, agent: String, cookie: String, referrer: String): HttpURLConnection {
+        var at = URL(url)
+        var hops = 0
+        while (true) {
+            val connection = at.openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("User-Agent", agent)
+            // The cookies are for the site they came from, not for where it leads.
+            if (cookie.isNotEmpty() && at.host == URL(url).host && at.protocol == URL(url).protocol) {
+                connection.setRequestProperty("Cookie", cookie)
+            }
+            if (referrer.isNotEmpty()) connection.setRequestProperty("Referer", "$referrer/")
+            if (connection.responseCode !in 300..399 || ++hops > 10) return connection
+            at = URL(at, connection.getHeaderField("Location"))
+        }
+    }
+
+    // ---- pictures for other apps
+
+    private val pictures = app.cacheDir.resolve("pictures")
+
+    /** Fetches the picture for the clipboard or for sharing it. It is a file of ours for that long. */
+    fun picture(tab: Tab, url: String, then: (Uri, String) -> Unit) {
+        val agent = app.pages.phoneAgent
+        val cookie = if (Urls.isWeb(url)) app.pages.cookies(tab).getCookie(url).orEmpty() else ""
+        val referrer = Urls.origin(tab.url)
+        val private = tab.private
+        worker.execute {
+            val made = try {
+                val (bytes, type) = if (url.startsWith("data:")) decode(url) else {
+                    val connection = connect(url, agent, cookie, referrer)
+                    if (connection.responseCode !in 200..299) throw java.io.IOException()
+                    connection.inputStream.use { read(it) } to plain(connection.contentType)
+                }
+                if (!type.startsWith("image/")) throw java.io.IOException()
+                pictures.mkdirs()
+                val now = System.currentTimeMillis()
+                pictures.listFiles()?.filter { now - it.lastModified() > 60 * 60_000 }?.forEach { it.delete() }
+                val ending = MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "img"
+                val file = pictures.resolve("${if (private) PRIVATE else ""}$now.$ending")
+                file.writeBytes(bytes)
+                androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", file) to type
+            } catch (_: Exception) {
+                null
+            }
+            app.runOnUiThread {
+                // The private tabs may be closed by now, and what they left forgotten.
+                if (private && tab !in app.tabs.all) forgetPictures()
+                else if (made == null) app.notice("이미지를 가져오지 못했습니다")
+                else then(made.first, made.second)
+            }
+        }
+    }
+
+    /** Those of private tabs. */
+    fun forgetPictures() {
+        pictures.listFiles()?.filter { it.name.startsWith(PRIVATE) }?.forEach { it.delete() }
+    }
+
+    private fun read(from: java.io.InputStream): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = from.read(buffer)
+            if (n < 0) return out.toByteArray()
+            out.write(buffer, 0, n)
+            if (out.size() > MOST_PICTURE) throw java.io.IOException()
         }
     }
 
@@ -154,12 +210,17 @@ class Downloads(private val app: MainActivity) {
 
     // ---- files that pages make themselves
 
-    private fun data(url: String) {
+    /** The content of a data: URL, and its type. */
+    private fun decode(url: String): Pair<ByteArray, String> {
         val head = url.substringBefore(',')
-        val type = plain(head.removePrefix("data:").substringBefore(";base64"))
-        val body = url.substringAfter(',', "")
-        val bytes = try {
-            if (head.endsWith(";base64")) Base64.decode(Uri.decode(body), Base64.DEFAULT) else Uri.decode(body).toByteArray()
+        val body = Uri.decode(url.substringAfter(',', ""))
+        return (if (head.endsWith(";base64")) Base64.decode(body, Base64.DEFAULT) else body.toByteArray()) to
+            plain(head.removePrefix("data:").substringBefore(";base64"))
+    }
+
+    private fun data(url: String) {
+        val (bytes, type) = try {
+            decode(url)
         } catch (_: Exception) {
             return app.notice("파일을 내려받지 못했습니다")
         }
@@ -266,6 +327,9 @@ class Downloads(private val app: MainActivity) {
     }
 
     companion object {
+        private const val PRIVATE = "private-"
+        private const val MOST_PICTURE = 30 shl 20
+
         fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim('.', ' ').take(120)
 
         /** The name in UTF-8, which URLUtil does not read. */

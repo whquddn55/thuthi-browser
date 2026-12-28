@@ -42,6 +42,48 @@ class RulesTest {
         assertEquals("https://www.google.com/search?q=a", Urls.search("a", "google"))
     }
 
+    @Test fun searchSuggestions() {
+        for (typed in listOf("날씨", "서울 날씨 내일", "what is a.b", "c++", "3 + 4", "at 10:30")) assertTrue(typed, SearchWords.mayAsk(typed))
+        for (typed in listOf("", "  ", "example.com", "example.c", "www.", "3.5", "localhost", "nas:8080", "https:", "http://a b", "tel:123", "javascript:alert 1", "note: buy milk",
+            "me@example.com", "me@example.com hello", "a/b", "and/or this", "C:\\x", "a".repeat(101))) assertFalse(typed, SearchWords.mayAsk(typed))
+
+        assertEquals("https://www.google.com/complete/search?client=chrome&ie=utf-8&oe=utf-8&q=%EB%82%A0%20a%26b", SearchWords.address("google", " 날 a&b"))
+        assertEquals("https://api.bing.com/qsonhs.aspx?mkt=ko-KR&q=a", SearchWords.address("bing", "a"))
+        assertTrue(SearchWords.address("naver", "a").startsWith("https://ac.search.naver.com/nx/ac?q=a&"))
+
+        assertEquals(listOf("날씨예보", "날씨 서울"), SearchWords.parse("google", """["날씨",["날씨예보","https://www.weather.go.kr/","= 4","날씨 서울"],["","","",""],[],
+            {"google:suggestrelevance":[4,3,2,1],"google:suggesttype":["QUERY","NAVIGATION","CALCULATOR","QUERY"]}]"""))
+        assertEquals(listOf("날씨누리", "날씨"), SearchWords.parse("bing", """{"AS":{"Query":"날씨","Results":[{"Type":"VS","Suggests":[{"Txt":"날씨누리"},{"Txt":"weather.com"}]},
+            {"Type":"AS","Suggests":[{"Txt":"날씨"},{"Txt":"날씨누리"},{"Sk":"no text"}]}]}}"""))
+        assertEquals(listOf("날씨", "오늘날씨"), SearchWords.parse("naver", """{"query":["날씨"],"items":[[["날씨"],["오늘날씨"]]]}"""))
+        for (engine in listOf("google", "bing", "naver")) for (text in listOf("", "<html>", "[]", "{}", "null", """["a",[]]""", """{"items":[]}""", """{"AS":{}}""")) {
+            assertEquals(emptyList<String>(), SearchWords.parse(engine, text))
+        }
+        assertEquals(6, SearchWords.parse("naver", """{"items":[[${(1..20).joinToString(",") { "[\"a$it\"]" }}]]}""").size)
+    }
+
+    @Test fun shortcuts() {
+        fun from(text: String) = UserData.shortcutsFrom(org.json.JSONArray(text))
+        assertEquals(UserData.USUAL, UserData.shortcutsFrom(null))
+        assertTrue(UserData.USUAL.all { UserData.shortcut(it.title, it.url) == it })
+        // All were taken away: they do not come back.
+        assertEquals(emptyList<Shortcut>(), from("[]"))
+        assertEquals(listOf(Shortcut("A", "https://a.com/"), Shortcut("b.com", "https://b.com")),
+            from("""[{"title":" A ","url":"https://a.com/"},{"title":"","url":"b.com"},{"title":"x","url":"javascript:alert(1)"},{"title":"y","url":"two words"},{"url":"${Urls.NEW_TAB}"},7]"""))
+        for (bad in listOf("", "hello", "about:blank", "data:text/html,x", "file:///a", Urls.NEW_TAB, "https://", "http://a b/")) assertNull(bad, UserData.shortcut("x", bad))
+        assertEquals(UserData.MOST_SHORTCUTS, from((1..30).joinToString(",", "[", "]") { """{"title":"$it","url":"https://$it.com"}""" }).size)
+        assertTrue(UserData.settingsFrom(JSONObject()).getBoolean("searchSuggestions"))
+        assertFalse(UserData.settingsFrom(JSONObject("""{"settings":{"searchSuggestions":false}}""")).getBoolean("searchSuggestions"))
+    }
+
+    @Test fun tabsInOrder() {
+        val tabs = (1..6).map { Tab(it, it == 6) }
+        tabs[0].group = 0; tabs[1].group = 2; tabs[2].group = 1; tabs[3].group = 2; tabs[4].group = 9 // of a group that is gone
+        val groups = listOf(Group(1, "", "blue"), Group(2, "", "red"))
+        assertEquals(listOf(3, 2, 4, 1, 5), Tabs.shown(tabs, groups, false).map { it.id })
+        assertEquals(listOf(6), Tabs.shown(tabs, groups, true).map { it.id })
+    }
+
     @Test fun origins() {
         assertEquals("https://a.com", Urls.origin("https://a.com:443/x?y={z}|#q"))
         assertEquals("http://a.com:8080", Urls.origin("http://user@a.com:8080/"))

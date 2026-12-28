@@ -10,7 +10,12 @@ import java.io.File
 class Tabs(private val app: MainActivity) {
     val all = mutableListOf<Tab>()
     val groups = mutableListOf<Group>()
-    val closed = mutableListOf<String>()
+
+    /** One that was closed, and all it takes to bring it back to where it was. */
+    class Closed(val tab: Tab, val at: Int, val group: Group?, val wasActive: Boolean, val step: Int)
+    val closed = mutableListOf<Closed>()
+    var step = 0 // those closed at once have the same
+
     var active: Tab? = null
     private var nextId = 1
     private val states = File(app.filesDir, "tabs").apply { mkdirs() }
@@ -33,15 +38,39 @@ class Tabs(private val app: MainActivity) {
         return same.getOrNull(at + 1) ?: same.getOrNull(at - 1) ?: all.lastOrNull { it !== tab }
     }
 
+    /** As the user sees them: the groups, and then what is in none. */
+    fun shown(private: Boolean) = shown(all, groups, private)
+
+    /** The one before (-1) or after (1) |tab|. */
+    fun beside(tab: Tab, by: Int): Tab? = shown(tab.private).let { it.getOrNull(it.indexOf(tab) + by) }
+
     fun remove(tab: Tab) {
+        if (!tab.private && !tab.agent && Urls.isWeb(tab.url)) {
+            tab.web?.let { web -> tab.state = Bundle().also { web.saveState(it) }.takeIf { !it.isEmpty } }
+            tab.trying = null
+            tab.made = null
+            tab.fromApp = false
+            closed += Closed(tab, all.indexOf(tab), groups.find { it.id == tab.group }, active === tab, step)
+            while (closed.size > 25 && closed.first().step != step) closed.removeAt(0)
+        }
         all -= tab
         if (active === tab) active = null
-        if (!tab.private && !tab.agent && Urls.isWeb(tab.url)) {
-            closed += tab.url
-            if (closed.size > 25) closed.removeAt(0)
-        }
         File(states, "${tab.id}").delete()
         tidyGroups()
+        save()
+    }
+
+    /** Takes back closing |those|, which were closed in this order. */
+    fun bringBack(those: List<Closed>) {
+        for (one in those.asReversed()) {
+            val tab = one.tab
+            all.add(one.at.coerceIn(0, all.size), tab)
+            tab.progress = 100
+            // Its group may be gone, and its number may be that of a new one.
+            val now = groups.find { it.id == tab.group }
+            if (one.group == null || now != null && now !== one.group) tab.group = 0
+            else if (now == null) groups += one.group
+        }
         save()
     }
 
@@ -67,15 +96,14 @@ class Tabs(private val app: MainActivity) {
     fun save() {
         val kept = all.filter { !it.private && !it.agent }
         for (tab in kept) {
-            val web = tab.web ?: continue
-            val state = Bundle()
-            web.saveState(state)
+            val file = File(states, "${tab.id}")
+            val state = tab.web?.let { web -> Bundle().also { web.saveState(it) } } ?: tab.state.takeIf { !file.exists() } ?: continue
             if (state.isEmpty) continue
             val parcel = Parcel.obtain()
             state.writeToParcel(parcel, 0)
             val bytes = parcel.marshall()
             parcel.recycle()
-            if (bytes.size < 2_000_000) try { File(states, "${tab.id}").writeBytes(bytes) } catch (_: Exception) {}
+            if (bytes.size < 2_000_000) try { file.writeBytes(bytes) } catch (_: Exception) {}
         }
         app.data.write("thuthi-tabs.json", JSONObject()
             .put("active", active?.takeIf { it in kept }?.id ?: 0)
@@ -128,5 +156,10 @@ class Tabs(private val app: MainActivity) {
 
     companion object {
         const val AWAKE = 8
+
+        fun shown(all: List<Tab>, groups: List<Group>, private: Boolean): List<Tab> {
+            val same = all.filter { it.private == private }
+            return groups.flatMap { g -> same.filter { it.group == g.id } } + same.filter { tab -> groups.none { it.id == tab.group } }
+        }
     }
 }
