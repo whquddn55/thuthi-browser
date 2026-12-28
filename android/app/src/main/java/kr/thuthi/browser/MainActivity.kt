@@ -112,6 +112,9 @@ class MainActivity : ComponentActivity() {
     val passwordsUsable get() = data.flag("savePasswords") && !data.flag("remote")
 
     fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    /** In the bars, which get larger and smaller as a whole when the user says so. */
+    private fun bar(n: Int) = (n * resources.displayMetrics.density * barSize).toInt()
+    private var barSize = 1f
     private fun color(name: String) = colors[name] ?: 0xff888888.toInt()
 
     // ---- starting
@@ -137,7 +140,6 @@ class MainActivity : ComponentActivity() {
         build()
         panel = Panel(this)
         root.addView(panel.view, FrameLayout.LayoutParams(-1, -1))
-        applyTextSize()
         applyTheme()
         tabs.load(data.flag("restoreTabs"))
         ready = true
@@ -153,7 +155,6 @@ class MainActivity : ComponentActivity() {
         coverWindow(false)
         panel = Panel(this)
         root.addView(panel.view, FrameLayout.LayoutParams(-1, -1))
-        applyTextSize()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -235,7 +236,7 @@ class MainActivity : ComponentActivity() {
         tag = icon
         contentDescription = label
         tooltipText = label
-        setPadding(dp(11), dp(11), dp(11), dp(11))
+        setPadding(bar(11), bar(11), bar(11), bar(11))
         scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         setOnClickListener(tap)
         Motion.press(this)
@@ -245,12 +246,23 @@ class MainActivity : ComponentActivity() {
         root = FrameLayout(this)
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
+        content = FrameLayout(this)
+        buildBars()
+        setContentView(root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, given ->
+            insets = given
+            applyInsets()
+            WindowInsetsCompat.CONSUMED
+        }
+    }
 
+    private fun buildBars() {
+        barSize = data.number("uiSize") / 100f
         siteButton = button(Icon.SEARCH, "사이트 정보") { if (tabs.active?.isNew == false) panel.show("site") else address.requestFocus() }
         address = EditText(this).apply {
             background = null
             setSingleLine()
-            textSize = 15f
+            textSize = 15 * barSize
             hint = "검색 또는 주소 입력"
             contentDescription = "주소 표시줄"
             setPadding(0, 0, 0, 0)
@@ -286,38 +298,37 @@ class MainActivity : ComponentActivity() {
         }
         addressBox = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(siteButton, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(siteButton, LinearLayout.LayoutParams(bar(44), bar(44)))
             addView(address, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(reload, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(reload, LinearLayout.LayoutParams(bar(44), bar(44)))
         }
         addressBar = LinearLayout(this).apply {
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(bar(8), bar(6), bar(8), bar(6))
             // Takes the focus from the address, so that nothing else gets it.
             isFocusableInTouchMode = true
-            addView(addressBox, LinearLayout.LayoutParams(-1, dp(44)))
+            addView(addressBox, LinearLayout.LayoutParams(-1, bar(44)))
         }
         progress = View(this).apply { pivotX = 0f; alpha = 0f }
 
         noticeText = TextView(this).apply {
-            textSize = 14f
+            textSize = 14 * barSize
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
         }
         noticeButtons = LinearLayout(this)
         noticeBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(52)
-            setPadding(dp(16), dp(4), dp(4), dp(4))
+            minimumHeight = bar(52)
+            setPadding(bar(16), bar(4), bar(4), bar(4))
             visibility = View.GONE
             addView(noticeText, LinearLayout.LayoutParams(0, -2, 1f))
             addView(noticeButtons)
         }
-        content = FrameLayout(this)
 
         findText = EditText(this).apply {
             background = null
             setSingleLine()
-            textSize = 15f
+            textSize = 15 * barSize
             hint = "페이지에서 찾기"
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, _, _ -> tabs.active?.web?.findNext(true); true }
@@ -330,32 +341,26 @@ class MainActivity : ComponentActivity() {
                 tabs.active?.web?.findAllAsync(s.toString())
             }
         })
-        findCount = TextView(this).apply { textSize = 13f }
+        findCount = TextView(this).apply { textSize = 13 * barSize }
         findBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), 0, dp(4), 0)
+            setPadding(bar(16), 0, bar(4), 0)
             visibility = View.GONE
-            addView(findText, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(findText, LinearLayout.LayoutParams(0, bar(48), 1f))
             addView(findCount)
-            addView(button(Icon.UP, "이전") { tabs.active?.web?.findNext(false) }, LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(button(Icon.DOWN, "다음") { tabs.active?.web?.findNext(true) }, LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(button(Icon.STOP, "찾기 닫기") { closeFind() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(button(Icon.UP, "이전") { tabs.active?.web?.findNext(false) }, LinearLayout.LayoutParams(bar(44), bar(44)))
+            addView(button(Icon.DOWN, "다음") { tabs.active?.web?.findNext(true) }, LinearLayout.LayoutParams(bar(44), bar(44)))
+            addView(button(Icon.STOP, "찾기 닫기") { closeFind() }, LinearLayout.LayoutParams(bar(44), bar(44)))
         }
 
         tabCount = TextView(this).apply {
             gravity = Gravity.CENTER
-            textSize = 12f
+            textSize = 12 * barSize
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
         buttons = LinearLayout(this)
         fillToolbar()
         arrange()
-        setContentView(root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, given ->
-            insets = given
-            applyInsets()
-            WindowInsetsCompat.CONSUMED
-        }
     }
 
     // ---- the toolbar
@@ -371,7 +376,7 @@ class MainActivity : ComponentActivity() {
                 tag = ""
                 isClickable = true
                 isFocusable = true
-                addView(tabCount, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                addView(tabCount, FrameLayout.LayoutParams(bar(24), bar(24), Gravity.CENTER))
                 setOnClickListener { press(id) }
                 Motion.press(this)
             } else button(icons[about.icon].orEmpty(), about.label) { press(id) }
@@ -381,7 +386,7 @@ class MainActivity : ComponentActivity() {
                 view.foreground = updateDot
             }
             toolbar[id] = view
-            buttons.addView(view, LinearLayout.LayoutParams(0, dp(48), 1f))
+            buttons.addView(view, LinearLayout.LayoutParams(0, bar(48), 1f))
         }
     }
 
@@ -417,7 +422,8 @@ class MainActivity : ComponentActivity() {
 
     fun toggleDesktop(tab: Tab) {
         tab.desktop = !tab.desktop
-        tab.web?.let { pages.applySettings(tab, it); it.reload() }
+        // Not reloaded: that would keep how far it was zoomed in, and show a corner.
+        tab.web?.let { pages.applySettings(tab, it); it.loadUrl(tab.url) }
         changed()
     }
 
@@ -451,8 +457,8 @@ class MainActivity : ComponentActivity() {
         scrolled = 0
         val below = data.flag("addressBottom")
         if (away) {
-            addressGone = if (data.flag("fixAddress")) 0 else dp(56)
-            toolbarGone = if (data.flag("fixToolbar")) 0 else dp(48)
+            addressGone = if (data.flag("fixAddress")) 0 else bar(56)
+            toolbarGone = if (data.flag("fixToolbar")) 0 else bar(48)
         }
         val page = column.indexOfChild(content)
         // How far each is from where it is while the bars are there.
@@ -510,7 +516,7 @@ class MainActivity : ComponentActivity() {
     private fun arrange() {
         moveBars(false, false)
         column.removeAllViews()
-        val bars = listOf(addressBar to dp(56), progress to dp(2), noticeBar to -2)
+        val bars = listOf(addressBar to bar(56), progress to dp(2), noticeBar to -2)
         val page = { column.addView(content, LinearLayout.LayoutParams(-1, 0, 1f)) }
         if (data.flag("addressBottom")) {
             page()
@@ -520,7 +526,7 @@ class MainActivity : ComponentActivity() {
             page()
         }
         column.addView(findBar, LinearLayout.LayoutParams(-1, -2))
-        column.addView(buttons, LinearLayout.LayoutParams(-1, dp(48)))
+        column.addView(buttons, LinearLayout.LayoutParams(-1, bar(48)))
     }
 
     private fun applyInsets() {
@@ -561,7 +567,7 @@ class MainActivity : ComponentActivity() {
         addressBox.background = GradientDrawable().apply {
             setColor(color("raised"))
             setStroke(dp(1), color("line"))
-            cornerRadius = dp(22).toFloat()
+            cornerRadius = bar(22).toFloat()
         }
         for (field in listOf(address, findText)) {
             field.setTextColor(color("text"))
@@ -572,8 +578,8 @@ class MainActivity : ComponentActivity() {
         progress.setBackgroundColor(color("accent"))
         tabCount.setTextColor(color("text"))
         tabCount.background = GradientDrawable().apply {
-            setStroke(dp(2) * 3 / 4, color("text"))
-            cornerRadius = dp(6).toFloat()
+            setStroke(bar(2) * 3 / 4, color("text"))
+            cornerRadius = bar(6).toFloat()
         }
         paintIcons(column)
         WindowCompat.getInsetsController(window, root).apply {
@@ -653,7 +659,7 @@ class MainActivity : ComponentActivity() {
         override fun draw(canvas: android.graphics.Canvas) {
             if (shown == 0) return
             paint.color = color("accent")
-            canvas.drawCircle(bounds.exactCenterX() + dp(9), bounds.exactCenterY() - dp(9), dp(4).toFloat(), paint)
+            canvas.drawCircle(bounds.exactCenterX() + bar(9), bounds.exactCenterY() - bar(9), bar(4).toFloat(), paint)
         }
         override fun setAlpha(alpha: Int) { if (shown != alpha) { shown = alpha; invalidateSelf() } }
         override fun setColorFilter(filter: android.graphics.ColorFilter?) {}
@@ -989,24 +995,24 @@ class MainActivity : ComponentActivity() {
         for ((label, run) in actions) {
             noticeButtons.addView(TextView(this).apply {
                 this.text = label
-                textSize = 14 * data.number("uiSize") / 100f
+                textSize = 14 * barSize
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                maxWidth = dp(180)
+                maxWidth = bar(180)
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(color("accent"))
-                setPadding(dp(12), 0, dp(12), 0)
+                setPadding(bar(12), 0, bar(12), 0)
                 background = RippleDrawable(ColorStateList.valueOf(color("text") and 0x22ffffff), null, null)
                 setOnClickListener { closeNotice(); run() }
-            }, LinearLayout.LayoutParams(-2, dp(44)))
+            }, LinearLayout.LayoutParams(-2, bar(44)))
         }
         noticeButtons.addView(button(Icon.STOP, "닫기") { closeNotice(); declined() }.apply {
             setImageDrawable(Icon(this@MainActivity, Icon.STOP, color("muted")))
             background = null
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }, LinearLayout.LayoutParams(bar(44), bar(44)))
         noticeShown = true
         if (data.flag("addressBottom")) showBars(false)
         Motion.appear(noticeBar, -dp(12).toFloat())
@@ -1375,21 +1381,20 @@ class MainActivity : ComponentActivity() {
 
     // ---- settings that do something
 
-    /** Of the browser itself. The menus and settings are drawn by the panel. */
-    private fun applyTextSize() {
-        val by = data.number("uiSize") / 100f
-        address.textSize = 15 * by
-        findText.textSize = 15 * by
-        findCount.textSize = 13 * by
-        noticeText.textSize = 14 * by
-        panel.view.settings.textZoom = data.number("uiSize")
+    /** Of the browser itself. The panel sees to its own. */
+    private fun resizeBars() {
+        closeFind()
+        closeNotice()
+        buildBars()
+        applyInsets()
+        paint()
     }
 
     fun applySetting(key: String) {
         when (key) {
             "theme" -> applyTheme()
             "textSize" -> tabs.all.forEach { tab -> tab.web?.let { pages.applySettings(tab, it) } }
-            "uiSize" -> applyTextSize()
+            "uiSize" -> resizeBars()
             "addressBottom" -> arrange()
             "fixToolbar", "fixAddress" -> showBars()
             "toolbar" -> {

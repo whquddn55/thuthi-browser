@@ -47,6 +47,8 @@ class Panel(private val app: MainActivity) {
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     private fun setUp() {
         view.settings.javaScriptEnabled = true
+        view.settings.useWideViewPort = true // the page says how large it is
+        view.settings.textZoom = 100 // and not the phone, or its letters alone would be larger
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
         view.setBackgroundColor(0)

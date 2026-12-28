@@ -36,7 +36,7 @@ class Pages(private val app: MainActivity) {
     private val pageScript by lazy {
         // inject.js ends in an open bracket for the function that page.js is.
         val page = asset("page.js").trim().removeSuffix(";")
-        asset("inject.js").trim() + page + ");"
+        asset("inject.js").trim() + page
     }
 
     fun asset(name: String) = app.assets.open(name).use { it.readBytes().decodeToString() }
@@ -63,7 +63,6 @@ class Pages(private val app: MainActivity) {
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         s.allowFileAccess = false
         s.allowContentAccess = false
-        applySettings(tab, web)
         cookies(tab).setAcceptThirdPartyCookies(web, true)
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
@@ -78,8 +77,10 @@ class Pages(private val app: MainActivity) {
                 }
                 onMessage(tab, o.optString("kind"), o.optString("value"), Urls.origin(origin.toString()), isMain, reply)
             }
-            WebViewCompat.addDocumentStartJavaScript(web, pageScript, setOf("*"))
+            tab.script = null
+            tab.sized = ""
         }
+        applySettings(tab, web)
         web.webViewClient = Client(tab)
         web.webChromeClient = Chrome(tab)
         web.setDownloadListener { url, agent, disposition, type, _ ->
@@ -124,9 +125,23 @@ class Pages(private val app: MainActivity) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
         }
-        s.textZoom = app.data.number("textSize")
+        resize(tab, web)
         s.javaScriptCanOpenWindowsAutomatically = true
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(web, tab.muted)
+    }
+
+    /** Everything on a page gets larger, not only its letters: see inject.js. */
+    private fun resize(tab: Tab, web: WebView) {
+        val by = app.data.number("textSize")
+        val whole = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (!whole) web.settings.textZoom = by else if (by <= 100 || tab.sized.isEmpty()) web.settings.textZoom = 100
+        val size = "$by, ${tab.desktop}"
+        if (!whole || tab.sized == size) return
+        tab.sized = size
+        tab.script?.remove()
+        tab.script = WebViewCompat.addDocumentStartJavaScript(web, "$pageScript, $size);", setOf("*"))
+        tab.main?.let { send(it, "scale", "$by") }
     }
 
     // ---- the browser's own pages
@@ -182,6 +197,8 @@ class Pages(private val app: MainActivity) {
                     tab.newPage()
                     tab.main = from
                     app.closeOffers(tab)
+                    // The size was changed while this page was on its way.
+                    if (value != tab.sized) send(from, "scale", "${app.data.number("textSize")}")
                 }
                 tab.frames += from
                 if (tab.translated.isNotEmpty() && !isMain) send(from, "translate", tab.translated)
@@ -190,6 +207,8 @@ class Pages(private val app: MainActivity) {
                 tab.audible[from] = value.toIntOrNull() ?: 0
                 app.changed()
             }
+            // What a page cannot grow by any more, only its letters do.
+            "letters" -> if (isMain) tab.web?.settings?.textZoom = value.toIntOrNull()?.coerceIn(100, 200) ?: 100
             "lang" -> if (isMain) {
                 tab.language = value.take(12)
                 app.offerTranslation(tab)

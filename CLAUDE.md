@@ -131,6 +131,10 @@ scripts/strip-runtime.sh
 - `android/` — Android 앱 (`kr.thuthi.browser`, Kotlin, 시스템 WebView). `scripts/build-android.sh [release|debug|test]`로 Docker에서 빌드한다.
   - 탭·주소창 막대는 네이티브 View(`MainActivity`), 메뉴·패널은 `Panel`의 WebView 하나가 `ui/mobile/panel.html`로 그린다. 색과 간격은 `ui/chrome/tokens.css`.
   - 앱을 부르는 다리(`thbApp.call`)는 패널 WebView에만 있고 그 WebView는 우리 페이지 말고는 아무것도 열지 않는다. 웹 페이지가 뜨는 WebView에 다리를 달지 않는다.
+  - `panel.html`은 두 층이다. 화면 전체를 쓰는 것은 `#page`, 바텀시트는 `#sheet`에 그린다. 시트가 떠 있는 동안 아래 페이지는 그대로 둔다(스크롤, 입력한 글). 지금 앞에 있는 것은 `front()`, 그 안의 칸은 `field(id)`로 찾는다.
+  - 크기 조절은 글자만이 아니라 전체를 바꾼다. `textZoom`만 쓰면 여백과 그림이 그대로라 어긋난다.
+    - 웹 페이지: `inject.js`가 페이지의 `<meta name=viewport>`를 배율에 맞게 다시 말한다. 화면에 맞추는 페이지는 폭 320까지만 커지고 나머지는 `textZoom`이 맡는다(그보다 좁으면 오른쪽이 잘리는 사이트가 많다). "PC 화면"의 폭 980도 여기서 정한다. 우리 페이지에는 `data-own`을 붙인다.
+    - 패널: `thbState`가 자기 viewport를 바꾼다. 네이티브 막대: 크기를 `dp()`가 아니라 `bar()`로 적는다. 바뀌면 `buildBars()`가 다시 만든다.
   - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다.
   - `Vault.kt`는 `host/views/vault.*`와 파일 형식이 같다. 한쪽을 바꾸면 다른 쪽도 바꾼다. 안드로이드 키 저장소를 쓰지 않는다.
   - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveBars`).

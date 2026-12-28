@@ -173,7 +173,8 @@ const VIEWS = {
       <div class="slide">${button('minus', `${name} 작게`, 'size', `data-key="${key}" data-by="-5" ${S.settings[key] <= from ? 'disabled' : ''}`)}
         <input type="range" min="${from}" max="${to}" step="5" value="${S.settings[key]}" data-size="${key}" aria-label="${name}">
         ${button('plus', `${name} 크게`, 'size', `data-key="${key}" data-by="5" ${S.settings[key] >= to ? 'disabled' : ''}`)}<output>${S.settings[key]}%</output></div></div>`;
-    return { sheet: true, title: '글자 크기', html: size('textSize', '웹 페이지', 50, 200) + size('uiSize', '메뉴와 설정, 주소 표시줄', 80, 150) };
+    return { sheet: true, title: '글자 크기', html: size('textSize', '웹 페이지', 50, 200) + size('uiSize', '메뉴와 설정, 주소 표시줄', 80, 150) +
+      '<div class="note">글자와 함께 그림과 여백도 같은 비율로 바뀝니다.</div>' };
   },
 
   closeAll() {
@@ -212,13 +213,13 @@ const VIEWS = {
     v.items ??= call('history', { search: v.search || '' }).items;
     let day = '';
     return { title: '방문 기록', right: button('trash', '기록 지우기', 'view', 'data-view="clear"'), html:
-      `<input class="input" id="search" type="search" placeholder="기록에서 찾기" value="${esc(v.search)}">` +
+      `<input class="input" id="search" type="search" placeholder="기록에서 찾기" value="${esc(v.search)}"><div id="found">` +
       (v.items.map((h) => {
         const at = new Date(h.time);
         const now = at.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
         const head = now === day ? '' : `<h2>${day = now}</h2>`;
         return `${head}<div class="line">${row('open', `data-url="${esc(h.url)}"`, site('', h.title || host(h.url)), h.title || host(h.url), `${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} · ${host(h.url)}`)}${button('close', '기록에서 지우기', 'forget', `data-url="${esc(h.url)}" data-time="${h.time}"`)}</div>`;
-      }).join('') || `<div class="empty">${v.search ? '찾는 기록이 없습니다.' : '방문 기록이 없습니다.'}</div>`) };
+      }).join('') || `<div class="empty">${v.search ? '찾는 기록이 없습니다.' : '방문 기록이 없습니다.'}</div>`) + '</div>' };
   },
   clear(v) {
     v.what ??= { history: true, cookies: false, cache: false, permissions: false };
@@ -234,7 +235,7 @@ const VIEWS = {
   downloads(v) {
     if (!v.timer) {
       const poll = () => {
-        if (top_() !== v || $('panel').hidden) { v.timer = 0; return; }
+        if (shown.page.v !== v) { v.timer = 0; return; }
         const now = call('downloads');
         S.downloads = now.items;
         render();
@@ -431,66 +432,118 @@ for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end,
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const ease = { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' };
 function move(el, from) { if (el && !still.matches) el.animate([from, {}], ease); }
-const places = () => new Map([...$('panel').querySelectorAll('[data-move]')].map((el) => [el.dataset.move, el.getBoundingClientRect()]));
+const places = (el) => new Map([...el.querySelectorAll('[data-move]')].map((e) => [e.dataset.move, e.getBoundingClientRect()]));
 
-let drawn = '';
-// The list of a <select> is open: a new one in its place would not hear the answer.
-function render(fresh = false) {
+// Two layers: a page of its own, and the sheet that lies over it. The page stays
+// as it is while a sheet is open: where it was scrolled to, and what was typed.
+const NOTHING = { v: null, html: '' };
+const shown = { page: NOTHING, sheet: NOTHING };
+const front = () => $(shown.sheet.v ? 'sheet' : 'page');
+const field = (id) => front().querySelector(`#${id}`);
+
+// What leaves is in nobody's way: taps go to what is below it.
+const going = new Map();
+function away(name) {
+  const el = $(name);
+  if (shown[name]) shown[name] = NOTHING;
+  if (el.hidden || going.has(el)) return;
+  const done = () => {
+    clearTimeout(going.get(el)?.timer);
+    going.delete(el);
+    el.getAnimations().forEach((a) => a.cancel());
+    el.hidden = true;
+    el.inert = false;
+    el.innerHTML = '';
+  };
+  if (still.matches) { done(); return; }
+  el.inert = true;
+  el.animate([{}, { page: { transform: 'translateY(24px)', opacity: 0 }, sheet: { transform: 'translateY(100%)' }, scrim: { opacity: 0 } }[name]],
+    { duration: 150, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+  going.set(el, { done, timer: setTimeout(done, 160) });
+}
+const settle = (el) => going.get(el)?.done();
+
+/** After a step to another view it does not wait for the finger to be lifted. */
+function render(now = false) {
   const v = top_();
   if (!S || !v) return;
-  if ((touched || picking) && !fresh && drawn) { drawLater = true; return; }
+  if ((touched || picking) && !now && front().firstChild) { drawLater = true; return; }
   const what = VIEWS[v.view](v);
   if (!what) { back(); return; }  // what it was about is gone
+  const from = way;
+  way = '';
+  if (!what.sheet) {
+    draw('page', v, what, from);
+    away('sheet');
+    away('scrim');
+    $('page').inert = false;
+    return;
+  }
+  let below = null;
+  let at = stack.length - 1;
+  while (at-- > 0) if ((below = VIEWS[stack[at].view](stack[at])) && !below.sheet) break;
+  if (at >= 0) draw('page', stack[at], below, ''); else away('page');
+  $('page').inert = true;
+  if ($('scrim').hidden || going.has($('scrim'))) {
+    settle($('scrim'));
+    $('scrim').hidden = false;
+    move($('scrim'), { opacity: 0 });
+  }
+  draw('sheet', v, what, from);
+}
+
+function markup(what) {
   const head = what.head || (what.sheet && !what.title ? '' :
     `${what.sheet ? '' : button('back', '뒤로', 'back')}<h1>${esc(what.title)}</h1>${what.right || ''}${what.sheet ? button('close', '닫기', 'back') : ''}`);
-  const html = (head ? `<header>${head}</header>` : '') + `<main>${what.html}</main>`;
-  if (!fresh && html === drawn) return;
-  drawn = html;
-  const panel = $('panel');
+  return (head ? `<header>${head}</header>` : '') + `<main>${what.html}</main>`;
+}
+
+function draw(name, v, what, from) {
+  const html = markup(what);
+  const was = shown[name];
+  if (was.v === v && was.html === html) return;
+  shown[name] = { v, html };
+  const panel = $(name);
+  settle(panel);
   // What was typed and how far it was scrolled stay when only the state changed.
-  const kept = fresh ? null : { scroll: panel.querySelector('main')?.scrollTop, focus: document.activeElement?.id,
+  const same = was.v === v;
+  const kept = same && { scroll: panel.querySelector('main').scrollTop, focus: panel.contains(document.activeElement) && document.activeElement.id,
     values: [...panel.querySelectorAll('input[id], select[id]')].map((e) => [e.id, e.value, e.selectionStart]) };
-  const before = fresh && way ? null : places();
+  const before = same && places(panel);
   const switches = () => [...panel.querySelectorAll('[role=switch]')];
-  const were = before && switches().map((el) => el.getAttribute('aria-checked'));
+  const were = same && switches().map((el) => el.getAttribute('aria-checked'));
   const title = panel.querySelector('h1')?.textContent;
-  const scrim = $('scrim').hidden;
-  const wasSheet = !panel.hidden && panel.classList.contains('sheet');
-  panel.className = what.sheet ? 'sheet' : '';
   panel.innerHTML = html;
   panel.hidden = false;
-  $('scrim').hidden = !what.sheet;
-  if (before) {
-    // These are new elements, so they start from what the old ones showed.
-    const now = switches();
-    if (now.length === were.length) now.forEach((el, i) => {
-      const is = el.getAttribute('aria-checked');
-      if (is === were[i]) return;
-      el.setAttribute('aria-checked', were[i]);
-      el.querySelector('.switch')?.getBoundingClientRect();
-      el.setAttribute('aria-checked', is);
-    });
-    if (title !== panel.querySelector('h1')?.textContent) move(panel.querySelector('main'), { opacity: 0, transform: 'translateY(12px)' });
-    // What moved goes there, and what is new comes up.
-    for (const [name, at] of places()) {
-      const was = before.get(name);
-      const el = panel.querySelector(`[data-move="${name}"]`);
-      if (!was) move(el, { opacity: 0, transform: 'scale(.9)' });
-      else if (was.x !== at.x || was.y !== at.y) move(el, { transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` });
-    }
-  } else {
-    if (what.sheet && scrim) move($('scrim'), { opacity: 0 });
-    if (what.sheet) move(panel, wasSheet ? { transform: 'translateY(24px)', opacity: .4 } : { transform: 'translateY(100%)' });
-    else if (way === 'up') move(panel, { transform: 'translateY(32px)', opacity: 0 });
-    else move(panel.querySelector('main'), { transform: `translateX(${way === 'back' ? -28 : 28}px)`, opacity: 0 });
+  const main = panel.querySelector('main');
+  if (!same) {
+    main.scrollTop = v.scroll || 0;
+    if (name === 'sheet') move(panel, was.v ? { transform: 'translateY(24px)', opacity: .4 } : { transform: 'translateY(100%)' });
+    else if (from === 'up' || (from && !was.v)) move(panel, { transform: 'translateY(32px)', opacity: 0 });
+    else if (from) move(main, { transform: `translateX(${from === 'back' ? -28 : 28}px)`, opacity: 0 });
+    return;
   }
-  way = '';
-  if (kept) {
-    for (const [id, value] of kept.values) if ($(id)) $(id).value = value;
-    panel.querySelector('main').scrollTop = kept.scroll;
-    const at = kept.focus && $(kept.focus);
-    if (at) { at.focus(); const old = kept.values.find(([id]) => id === kept.focus); if (old?.[2] != null) try { at.setSelectionRange(old[2], old[2]); } catch { /* not a text field */ } }
-  } else if (v.scroll) panel.querySelector('main').scrollTop = v.scroll;
+  // These are new elements, so they start from what the old ones showed.
+  const now = switches();
+  if (now.length === were.length) now.forEach((el, i) => {
+    const is = el.getAttribute('aria-checked');
+    if (is === were[i]) return;
+    el.setAttribute('aria-checked', were[i]);
+    el.querySelector('.switch')?.getBoundingClientRect();
+    el.setAttribute('aria-checked', is);
+  });
+  if (title !== panel.querySelector('h1')?.textContent) move(main, { opacity: 0, transform: 'translateY(12px)' });
+  for (const [id, value] of kept.values) { const el = panel.querySelector(`#${id}`); if (el) el.value = value; }
+  main.scrollTop = kept.scroll;
+  // What moved goes there, and what is new comes up.
+  for (const [id, at] of places(panel)) {
+    const old = before.get(id);
+    const el = panel.querySelector(`[data-move="${id}"]`);
+    if (!old) move(el, { opacity: 0, transform: 'scale(.9)' });
+    else if (old.x !== at.x || old.y !== at.y) move(el, { transform: `translate(${old.x - at.x}px, ${old.y - at.y}px)` });
+  }
+  const at = kept.focus && panel.querySelector(`#${kept.focus}`);
+  if (at) { at.focus(); const old = kept.values.find(([id]) => id === kept.focus); if (old?.[2] != null) try { at.setSelectionRange(old[2], old[2]); } catch { /* not a text field */ } }
 }
 
 function drawSuggestions() {
@@ -499,24 +552,22 @@ function drawSuggestions() {
   const html = `<main>${typed.trim() ? row('open', `data-url="${esc(typed)}"`, `<span class="site">${icon('search')}</span>`, typed.trim(), '') : ''}
     ${items.map((i) => `<div class="line">${row(i.kind === 'tab' ? 'select' : 'open', `data-url="${esc(i.url)}" data-id="${i.id}"`, `<span class="site">${i.icon ? `<img src="${esc(i.icon)}" alt="">` : icon(kinds[i.kind])}</span>`, i.title || host(i.url), (i.kind === 'tab' ? '열린 탭 · ' : '') + i.url.replace(/^https?:\/\//, ''))}
       ${button('fill', '주소창에 넣기', 'edit', `data-text="${esc(i.url)}"`)}</div>`).join('')}</main>`;
-  if ($('panel').hidden) move($('panel'), { opacity: 0 });
-  $('scrim').hidden = true;
-  $('panel').className = '';
-  $('panel').hidden = false;
-  $('panel').innerHTML = html;
-  drawn = '';
+  if ($('page').hidden) move($('page'), { opacity: 0 });
+  $('page').inert = false;
+  $('page').hidden = false;
+  $('page').innerHTML = html;
 }
 
 // ---- what a tap does
 
-const value = (id) => $(id)?.value ?? '';
+const value = (id) => field(id)?.value ?? '';
 const refresh = () => { for (const s of stack) if (s.view === 'favorites' || s.view === 'history') s.items = null; };
 const done = (op, args) => { call(op, args); refresh(); back(); };
 function newPassword(then) {
   if (value('new') !== value('again')) { message = '두 비밀번호가 다릅니다'; render(); return; }
   then(value('new'));
 }
-const answered = (then) => (ok, text) => { message = ok ? '' : text; if (ok) then(); else { render(); $('password')?.focus(); } };
+const answered = (then) => (ok, text) => { message = ok ? '' : text; if (ok) then(); else { render(); field('password')?.focus(); } };
 
 function leave(el, then) {
   if (!el || still.matches) { then(); return; }
@@ -535,7 +586,7 @@ const TAPS = {
     const about = { ...d };
     delete about.view; delete about.op;
     for (const key of ['id', 'parent']) if (about[key]) about[key] = Number(about[key]);
-    top_().scroll = $('panel').querySelector('main').scrollTop;
+    top_().scroll = front().querySelector('main').scrollTop;
     // From a sheet to a page of its own: back leads out, not to the sheet.
     if (top_().view === 'menu') stack = [];
     go(d.view, about);
@@ -549,7 +600,7 @@ const TAPS = {
   toolRemove: (d) => setTools(S.settings.toolbar.split(',').filter((id) => id !== d.id)),
   toolReset: () => setTools(['back', 'forward', 'newTab', 'tabs', 'menu']),
   linkEnd: () => { call('linkEnd'); if (top_()?.view === 'pcMenu') back(); },
-  kind: (d) => { top_().private = !!d.private; render(true); },
+  kind: (d) => { top_().private = !!d.private; render(true); front().querySelector('main').scrollTop = 0; },
   newTab: () => call('newTab', { private: top_().private }),
   newPrivate: () => call('newTab', { private: true }),
   closeAll() { const secret = stack.find((s) => s.view === 'tabs')?.private; stack.pop(); call('closeAll', { private: !!secret }); },
@@ -581,7 +632,7 @@ const TAPS = {
     refresh();
     call('close');
   },
-  saveWorkspace: () => { call('saveWorkspace', { name: value('name').trim() }); $('name').value = ''; },
+  saveWorkspace: () => { call('saveWorkspace', { name: value('name').trim() }); field('name').value = ''; },
   clearSite: () => call('clearSite', { origin: S.page.origin }),
   translate: () => call('translate', { from: value('from'), to: value('to') }),
   flag: (d) => call('set', { key: d.key, value: !S.settings[d.key] }),
@@ -611,7 +662,7 @@ function secret(what) {
   if (what === 'copy') { if (!call('vaultCopy', about).done) v.verify = 'copy'; else { back(); return; } }
   else { v.revealed = call('vaultPassword', about).password; if (!v.revealed) v.verify = 'reveal'; }
   render(true);
-  $('password')?.focus();
+  field('password')?.focus();
 }
 // The vault was opened to do something with it.
 function opened() {
@@ -631,9 +682,9 @@ document.addEventListener('click', (ev) => {
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || ev.isComposing || !(ev.target instanceof HTMLInputElement) || ev.target.type === 'search') return;
-  const fields = [...$('panel').querySelectorAll('input.input')];
+  const fields = [...front().querySelectorAll('input.input')];
   const next = fields[fields.indexOf(ev.target) + 1];
-  if (next) next.focus(); else { ev.target.blur(); $('panel').querySelector('[data-enter]')?.click(); }
+  if (next) next.focus(); else { ev.target.blur(); front().querySelector('[data-enter]')?.click(); }
 });
 document.addEventListener('input', (ev) => {
   const { size } = ev.target.dataset;
@@ -647,7 +698,13 @@ document.addEventListener('input', (ev) => {
   const v = top_();
   v.search = ev.target.value;
   v.items = null;
-  render();
+  // Only the list is new. Another field in its place would break off the word, or
+  // the syllable, that is being written.
+  const html = markup(VIEWS[v.view](v));
+  const made = document.createElement('template');
+  made.innerHTML = html;
+  field('found').replaceWith(made.content.getElementById('found'));
+  shown.page = { v, html };
 });
 document.addEventListener('change', (ev) => {
   const el = ev.target;
@@ -685,37 +742,34 @@ for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end,
   const ids = lines.map((l) => l.dataset.tool);
   ids.splice(to, 0, ...ids.splice(from, 1));
   touched = false;
-  if (end === 'pointercancel' || to === from) { drawn = ''; render(); } else setTools(ids);
+  if (end === 'pointercancel' || to === from) { shown.page.html = ''; render(); } else setTools(ids);
 });
 
 // ---- called by the app
 
 window.thbState = (state) => {
   S = state;
+  // Everything here gets larger, not only the letters. As for the width, see inject.js.
+  const zoom = S.settings.uiSize / 100;
+  const size = `width=1, initial-scale=${zoom}, minimum-scale=${zoom}, maximum-scale=${zoom}, user-scalable=no`;
+  const viewport = document.querySelector('meta[name=viewport]');
+  if (viewport.content !== size) viewport.content = size;
   document.documentElement.dataset.theme = S.dark || S.page.private ? 'dark' : 'light';
   if (stack.length && !suggestions) render();
 };
-window.thbShow = (view, argument) => { settle(); suggestions = null; stack = []; drawn = ''; go(view, argument ? { why: argument } : {}); };
-window.thbSuggest = (what) => { settle(); suggestions = what; stack = []; drawSuggestions(); };
+window.thbShow = (view, argument) => { clear(); go(view, argument ? { why: argument } : {}); };
+window.thbSuggest = (what) => { if (!suggestions) clear(); suggestions = what; drawSuggestions(); };
 window.thbResult = (n, ok, text) => { const then = waiting.get(n); waiting.delete(n); if (then) then(ok, text); };
 window.thbBack = () => { if (suggestions || stack.length < 2) return false; return back(); };
 // The app takes the panel away when this is over (LEAVING in Panel.kt).
-let leaving = 0;
-function settle() { if (leaving) { clearTimeout(leaving); clear(); } }
-function clear() {
-  leaving = 0;
-  for (const el of [$('panel'), $('scrim')]) { el.getAnimations().forEach((a) => a.cancel()); el.hidden = true; }
-  $('panel').innerHTML = '';
-}
 window.thbHide = () => {
-  const plain = suggestions || $('panel').hidden || still.matches;
-  suggestions = null; stack = []; drawn = ''; message = ''; way = ''; touched = drawLater = picking = false;
-  if (plain) { clear(); return; }
-  const out = { duration: 150, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' };
-  $('panel').animate([{}, $('panel').classList.contains('sheet') ? { transform: 'translateY(100%)' } : { transform: 'translateY(24px)', opacity: 0 }], out);
-  $('scrim').animate([{}, { opacity: 0 }], out);
-  leaving = setTimeout(clear, 160);
+  if (suggestions) { clear(); return; }
+  forget();
+  for (const name of ['page', 'sheet', 'scrim']) away(name);
 };
-// There is no scanner on this phone: the code has to be typed.
-
+function forget() { suggestions = null; stack = []; message = ''; way = ''; touched = drawLater = picking = false; }
+function clear() {
+  forget();
+  for (const name of ['page', 'sheet', 'scrim']) { away(name); settle($(name)); }
+}
 window.thbRefresh = () => { refresh(); if (stack.length) render(); };

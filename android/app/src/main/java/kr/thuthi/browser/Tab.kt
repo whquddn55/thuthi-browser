@@ -3,6 +3,7 @@ package kr.thuthi.browser
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ScriptHandler
 
 /** A tab. Its page exists only while |web| does; the rest is enough to bring it back. */
 class Tab(val id: Int, val private: Boolean) {
@@ -22,6 +23,8 @@ class Tab(val id: Int, val private: Boolean) {
 
     var web: WebView? = null
     var state: Bundle? = null
+    var script: ScriptHandler? = null // inject.js, which knows how large pages are
+    var sized = ""
     var progress = 100
     var problem = "" // why the page could not be loaded
     var muted = false
