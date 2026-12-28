@@ -1848,15 +1848,16 @@ def test_download_folder(b):
     time.sleep(.6)
     b.key("Return")
     b.expect("chosen", lambda: b.data()["settings"].get("downloadDir"), str(b.dir / "else"))
-    b.click(1112, 285)  # ask every time
+    time.sleep(.6)  # the dialog goes away
+    b.click(1112, 276)  # ask every time
     b.expect("asks", lambda: b.data()["settings"].get("askDownload"), True)
-    b.click(1112, 285)
+    b.click(1112, 276)
     b.key("ctrl+1")
     b.click(200, 340)
     b.expect("saved there", (b.dir / "else/file.bin").exists, True)
     b.key("ctrl+2")
     time.sleep(6)  # the list of downloads goes away
-    b.click(1112, 285)
+    b.click(1112, 276)
     b.key("ctrl+1")
     b.click(200, 340)
     time.sleep(2)

@@ -176,7 +176,7 @@ class Panel(private val app: MainActivity) {
         val most = if (app.words.wanted(typed)) 4 else 15
         val seen = mutableSetOf<String>()
         fun add(kind: String, title: String, url: String, icon: String = "", id: Int = 0) {
-            if (out.length() < most && seen.add("$kind".takeIf { it == "tab" }.orEmpty() + url)) {
+            if (out.length() < most && seen.add(url)) {
                 out.put(JSONObject().put("kind", kind).put("title", title).put("url", url).put("icon", icon).put("id", id))
             }
         }
