@@ -269,10 +269,14 @@ class Browser:
             (self.dir / name).write_text(json.dumps(content))
         while True:
             self.display = random.randint(3000, 9000)
-            if not os.path.exists(f"/tmp/.X11-unix/X{self.display}"):
+            if not os.path.exists(f"/tmp/.X{self.display}-lock"):
                 break
+        # Of the browsers from one folder only one looks after updates, which shows
+        # in the settings. The lock for that is a temporary file.
+        (self.dir / "tmp").mkdir()
         self.env = dict(
             os.environ, DISPLAY=f":{self.display}", HOME=str(self.dir),
+            TMPDIR=str(self.dir / "tmp"),
             DBUS_SESSION_BUS_ADDRESS="disabled:",
             XDG_CONFIG_HOME=str(self.dir / ".config"),
             XDG_CACHE_HOME=str(self.dir / ".cache"),
@@ -298,8 +302,12 @@ class Browser:
         tailscale.chmod(0o755)
         quiet = dict(env=self.env, cwd=self.dir, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
+        # Without a socket file, only the abstract one: there are programs that look
+        # for displays there and keep all their clipboards the same. That mixes up
+        # the tests, and what they copy ends up with the user.
         self.helpers = [subprocess.Popen(
-            ["Xvfb", self.env["DISPLAY"], "-screen", "0", "1400x900x24", "-nolisten", "tcp"],
+            ["Xvfb", self.env["DISPLAY"], "-screen", "0", "1400x900x24", "-nolisten", "tcp",
+             "-nolisten", "unix"],
             **quiet)]
         self.wait(lambda: self.run("xprop", "-root", "_NET_SUPPORTED"), "Xvfb", 15)
         # Now and then it cannot reach the display yet and gives up at once.
@@ -1535,6 +1543,7 @@ def test_more_in_the_address_bar(b):
     b.key("Down", "Down", "Down")
     b.key("Return")
     b.expect("pasted and gone to", lambda: b.active()["title"], "type")
+    time.sleep(.4)  # the title is there before the field
     b.type("abc")
     b.expect("typing goes to the page", lambda: b.active()["title"], "v:abc")
     b.key("alt+Home")
@@ -1591,8 +1600,8 @@ def test_capturing_and_saving(b):
     assert width == 1192 and 650 < height < 760, f"the picture is {width}x{height}"
     b.key("ctrl+2")
     time.sleep(.4)
-    b.key("ctrl+v")
-    b.expect("copied as well", lambda: b.active()["title"], f"{width}x{height}")
+    b.expect("copied as well", lambda: b.key("ctrl+v") or b.active()["title"],
+             f"{width}x{height}")
     b.key("ctrl+1", "ctrl+shift+s")
     time.sleep(.5)
     b.key("Down", "Down", "Return")
