@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QString>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QStringList>
@@ -67,6 +68,7 @@ class BrowserTab : public QObject,
                    public CefLifeSpanHandler,
                    public CefLoadHandler,
                    public CefDisplayHandler,
+                   public CefDragHandler,
                    public CefFocusHandler,
                    public CefKeyboardHandler,
                    public CefDownloadHandler,
@@ -138,8 +140,15 @@ class BrowserTab : public QObject,
   CefRefPtr<CefBrowserView> browserView() const { return browser_view_; }
   // The page that many steps back (negative) or forward, if there is one.
   QString urlAway(int steps) const;
+  // Those pages in one direction, -1 or 1, the nearest first:
+  // [{steps, url, title}].
+  QJsonArray entries(int direction) const;
+  void goAway(int steps);
 
   void createBrowser(const QString& url);
+  // What is behind a page that says nothing about it. Web pages expect white,
+  // pages of ours must not flash.
+  void changeBackground(bool ours);
   void loadUrl(const QString& url);
   void setActive(bool active);
   void closeForGood();
@@ -177,6 +186,7 @@ class BrowserTab : public QObject,
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefDragHandler> GetDragHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
@@ -282,6 +292,14 @@ class BrowserTab : public QObject,
                  CefRefPtr<CefFrame> frame,
                  int httpStatusCode) override;
 
+  // CefDragHandler
+  bool OnDragEnter(CefRefPtr<CefBrowser> browser,
+                   CefRefPtr<CefDragData> data,
+                   DragOperationsMask mask) override {
+    emit somethingDragged();
+    return false;
+  }
+
   // CefFocusHandler
   void OnGotFocus(CefRefPtr<CefBrowser> browser) override;
   bool OnSetFocus(CefRefPtr<CefBrowser> browser, FocusSource source) override;
@@ -335,6 +353,10 @@ class BrowserTab : public QObject,
   void OnFaviconURLChange(
       CefRefPtr<CefBrowser> browser,
       const std::vector<CefString>& icon_urls) override;
+  void OnStatusMessage(CefRefPtr<CefBrowser> browser,
+                       const CefString& value) override {
+    emit linkPointed(QString::fromStdString(value.ToString()));
+  }
 
 
   // CefBrowserViewDelegate
@@ -372,6 +394,9 @@ class BrowserTab : public QObject,
   void fullscreenRequested(bool fullscreen);
   void loginShown();
   void loginMade();
+  // The pointer is on a link to |url|, or on none any more.
+  void linkPointed(const QString& url);
+  void somethingDragged();
   // |json|: {id, texts}
   void textsToTranslate(const QString& frame, const QString& json);
 
@@ -413,6 +438,7 @@ class BrowserTab : public QObject,
   bool active_ = false;
   bool refocus_ = false;
   std::atomic<bool> closing_{false};
+  bool behind_ours_ = false;
   bool browser_creating_ = false;
   bool discardRequested_ = false;
   bool discarded_ = false;

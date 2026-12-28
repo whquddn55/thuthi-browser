@@ -344,10 +344,27 @@
     units = []; asked = new Map(); known = new Map(); originals = new Map(); undo = [];
   }
 
+  // ---- The menu of a video or a sound: what it asks for is done here.
+  let pointed = null;
+  listen('contextmenu', (ev) => {
+    pointed = ev.composedPath().find((el) => el instanceof HTMLMediaElement) ||
+      document.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el instanceof HTMLMediaElement) || null;
+  });
+  function media(what) {
+    const el = pointed;
+    if (!el || !el.isConnected) return;
+    if (what === 'loop') el.loop = !el.loop;
+    else if (what === 'controls') el.controls = !el.controls;
+    else if (what === 'picture') {
+      (document.pictureInPictureElement === el ? document.exitPictureInPicture() : el.requestPictureInPicture()).catch(() => {});
+    }
+  }
+
   return (kind, value, password) => {
     if (kind === 'fill') fill(value, password);
     else if (kind === 'translate') translate(value);
     else if (kind === 'original') original();
+    else if (kind === 'pointed') media(value);
     else if (kind === 'translated') translated(JSON.parse(value));
   };
 })

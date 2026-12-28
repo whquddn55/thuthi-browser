@@ -18,6 +18,7 @@
 #include <QDebug>
 
 #include "chrome_assets.h"
+#include "edit_menu.h"
 #include "include/cef_image.h"
 #include "include/cef_parser.h"
 #include "include/cef_request.h"
@@ -327,6 +328,15 @@ cef_color_t ChromeSurfaceColor(bool dark) {
               : CefColorSetARGB(255, 0xf7, 0xf8, 0xf9);
 }
 
+cef_color_t ChromeLineColor(bool dark) {
+  return dark ? CefColorSetARGB(255, 0x40, 0x43, 0x49)
+              : CefColorSetARGB(255, 0xd9, 0xdc, 0xe0);
+}
+cef_color_t ChromeTextColor(bool dark) {
+  return dark ? CefColorSetARGB(255, 0xa9, 0xae, 0xb5)
+              : CefColorSetARGB(255, 0x5c, 0x61, 0x67);
+}
+
 void SetAppIcon(CefRefPtr<CefWindow> window) {
 #if !defined(Q_OS_MACOS)
   CefRefPtr<CefImage> icon = CefImage::CreateImage();
@@ -373,6 +383,56 @@ void ChromeUiView::KeepKeyboardReady() {
 void ChromeUiView::CopyText(const QString& text) {
   // Copying needs a user gesture.
   ExecuteAsUser("thbCopy(" + JsString(text) + ")");
+}
+
+void ChromeUiView::CopyImage(const QByteArray& png) {
+  ExecuteAsUser("thbCopyImage(\"" + QString::fromLatin1(png.toBase64()) +
+                "\")");
+}
+
+namespace {
+QStringList g_dragged_files;
+enum FieldCommand { kPasteAndGo = MENU_ID_USER_FIRST };
+}  // namespace
+
+const QStringList& ChromeUiView::draggedFiles() { return g_dragged_files; }
+
+bool ChromeUiView::OnDragEnter(CefRefPtr<CefBrowser> browser,
+                               CefRefPtr<CefDragData> data,
+                               DragOperationsMask mask) {
+  g_dragged_files.clear();
+  std::vector<CefString> paths;
+  if (data->GetFilePaths(paths)) {
+    for (const CefString& path : paths) {
+      g_dragged_files.append(QString::fromStdString(path.ToString()));
+    }
+  }
+  // Menus and panels have no use for anything.
+  return !custom_url_.isEmpty();
+}
+
+void ChromeUiView::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
+                                       CefRefPtr<CefFrame> frame,
+                                       CefRefPtr<CefContextMenuParams> params,
+                                       CefRefPtr<CefMenuModel> model) {
+  model->Clear();
+  if (!(params->GetTypeFlags() & CM_TYPEFLAG_EDITABLE)) return;
+  AddEditItems(params, model);
+  // The address bar is in the first rows, below it may be the one for finding.
+  const int toolbar_bottom = part_ == ChromePart::kTop ? 86 : 46;
+  if (!custom_url_.isEmpty() || params->GetYCoord() >= toolbar_bottom) return;
+  const int index = model->GetIndexOf(MENU_ID_PASTE_MATCH_STYLE);
+  model->SetCommandIdAt(index, kPasteAndGo);
+  model->SetLabelAt(index, "붙여넣고 이동");
+}
+
+bool ChromeUiView::OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
+                                        CefRefPtr<CefFrame> frame,
+                                        CefRefPtr<CefContextMenuParams> params,
+                                        int command_id, EventFlags event_flags) {
+  if (command_id != kPasteAndGo) return false;
+  ExecuteAsUser("window.thbPasteAndGo&&thbPasteAndGo()");
+  return true;
 }
 
 void ChromeUiView::ForgetCopy(const QString& text) {

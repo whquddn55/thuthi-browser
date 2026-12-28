@@ -15,6 +15,7 @@
   }
   svg { display: block; flex: none; }
   .drag { -webkit-app-region: drag; }
+  .carrying .drag { -webkit-app-region: no-drag; }
   .drag button, .drag input, .drag .tab, .drag .vtab, .drag .group-chip { -webkit-app-region: no-drag; }
 
   /* one icon button for the whole chrome */
@@ -132,6 +133,10 @@
   .titlebar, .toolbar, .favbar, .findbar, .sidebar { transition: background-color var(--slow); }
   .tab.dragging, .vtab.dragging { z-index: 2; background: var(--surface); box-shadow: var(--shadow); }
   .tearing { opacity: .45; }
+  /* where something dropped here would go */
+  .drop-mark { position: fixed; z-index: 3; border-radius: 1px; background: var(--accent); pointer-events: none; }
+  .tab.into, .vtab.into { background: var(--hover); box-shadow: inset 0 0 0 2px var(--accent); }
+  .address-wrap.into { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
   .tab-group { display: contents; }
   .group-chip {
@@ -192,6 +197,7 @@
   input::selection { background: var(--accent); color: var(--on-accent); }
   #addressStar.active, #loginBtn.active, #translateBtn.active { color: var(--accent); }
   #addressStar.active svg { fill: var(--accent); }
+  .address-wrap #zoomBtn { width: auto; padding: 0 var(--s2); gap: var(--s1); border-radius: var(--pill); font-size: var(--f2); }
   .toolbar-right { display: flex; align-items: center; gap: var(--s1); flex: none; }
   /* The panel with the agents' tabs, and which of them asks for the user. */
   #asideBtn .badge {
@@ -320,6 +326,7 @@
     download: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.5 8.8L10 12.2l3.5-3.4M4 15.5h12"/></svg>',
     up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>',
     sidebar: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>',
+    zoom: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><circle cx="7.8" cy="7.8" r="4.8"/><path d="M11.4 11.4l3.8 3.8M5.8 7.8h4M7.8 5.8v4"/></svg>',
     plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
     close: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>',
     back: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/><path d="M7.3 10h8.4"/></svg>',
@@ -547,6 +554,8 @@
   const PRIVATE = 'private' in document.documentElement.dataset;
   const privateMark = PRIVATE ? `<span class="private-mark" title="이 창에서 본 것은 기록되지 않습니다">${ICONS.mask}시크릿</span>` : '';
 
+  const tabSearch = `<button class="icon-btn small" id="tabSearch" data-panel="tabsearch" title="탭 검색 (Ctrl+Shift+E)">${ICONS.chevronDown}</button>`;
+
   function windowControlsHtml() {
     return `<button class="win-btn" data-window="minimize" title="최소화">${ICONS.winMin}</button>` +
       `<button class="win-btn" data-window="maximize" id="winMaxBtn" title="최대화">${ICONS.winMax}</button>` +
@@ -561,6 +570,7 @@
       <div class="address-wrap">
         <button class="icon-btn" id="siteInfo" data-panel="pageinfo" title="사이트 정보">${ICONS.info}</button>
         <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="주소 및 검색창" placeholder="검색하거나 웹 주소를 입력하세요">
+        <button class="icon-btn" id="zoomBtn" title="100%로 되돌리기 (Ctrl+0)" hidden>${ICONS.zoom}<span id="zoomText"></span></button>
         <button class="icon-btn" id="translateBtn" data-panel="translate" title="페이지 번역" hidden>${ICONS.translate}</button>
         <button class="icon-btn" id="loginBtn" data-panel="logins" title="저장된 비밀번호" hidden>${ICONS.key}</button>
         <button class="icon-btn" id="addressStar" title="즐겨찾기에 추가 (Ctrl+D)">${ICONS.star}</button>
@@ -596,6 +606,7 @@
           <div class="tabs" id="tabs"></div>
           <button class="icon-btn small" id="newTabBtn" title="새 탭 (Ctrl+T)">${ICONS.plus}</button>
           <div class="titlebar-spacer"></div>
+          ${tabSearch}
           ${privateMark}
           <div class="window-controls">${windowControlsHtml()}</div>
         </div>
@@ -616,6 +627,7 @@
           <button class="icon-btn small" id="horizontalToggle" title="가로 탭으로 전환">${ICONS.sidebar}</button>
           <span class="sidebar-title">탭</span>
           ${privateMark}
+          ${tabSearch}
         </div>
         <div class="sidebar-list" id="sidebarList"></div>
       </div>`;
@@ -681,6 +693,8 @@
     key.hidden = !saving && !(page.loginOrigin && (page.users.length || s.vault.state === 'locked'));
     key.classList.toggle('active', saving || (page.users || []).length > 0);
     key.title = saving ? '비밀번호 저장' : s.vault.state === 'locked' ? '비밀번호 금고 열기 (Ctrl+Shift+L)' : '저장된 비밀번호 채우기 (Ctrl+Shift+L)';
+    document.getElementById('zoomBtn').hidden = !s.zoomPercent || s.zoomPercent === 100;
+    document.getElementById('zoomText').textContent = `${s.zoomPercent}%`;
     const translate = document.getElementById('translateBtn');
     translate.hidden = !page.translated && (!page.language || page.language === (s.settings.translateTo || 'ko'));
     translate.classList.toggle('active', !!page.translated);
@@ -773,44 +787,149 @@
       if (Math.abs(ev.clientX - favDrag.startX) < 6) return;
       favDrag.started = true;
     }
+    const box = document.getElementById('favbar').getBoundingClientRect();
+    favDrag.valid = ev.clientY > box.top - 20 && ev.clientY < box.bottom + 20;
+    markFavorites(favDrag, ev.clientX, favDrag.valid);
+  }
+  // Between which items |x| is, or in which folder, for |d|: {id, before, into}.
+  function markFavorites(d, x, inside) {
     const bar = document.getElementById('favbar');
     const items = [...bar.querySelectorAll('.fav-item:not([hidden])')];
-    const box = bar.getBoundingClientRect();
-    favDrag.into = 0;
-    favDrag.before = 0;
+    d.into = 0;
+    d.before = 0;
     let line = null;
-    const inside = ev.clientY > box.top - 20 && ev.clientY < box.bottom + 20;
     for (const el of items) {
       const r = el.getBoundingClientRect();
-      const at = (ev.clientX - r.left) / r.width;
-      const self = el.dataset.fav === favDrag.id;
-      if (!self && el.dataset.folder && at > .25 && at < .75) { favDrag.into = el.dataset.fav; break; }
-      if (at < .5) { favDrag.before = el.dataset.fav; line = r.left - 2; break; }
+      const at = (x - r.left) / r.width;
+      const self = el.dataset.fav === d.id;
+      if (!self && el.dataset.folder && at > .25 && at < .75) { d.into = el.dataset.fav; break; }
+      if (at < .5) { d.before = el.dataset.fav; line = r.left - 2; break; }
       line = r.right;
     }
-    favDrag.valid = inside;
     for (const el of items) {
-      el.classList.toggle('moving', el.dataset.fav === favDrag.id);
-      el.classList.toggle('into', inside && el.dataset.fav === favDrag.into);
+      el.classList.toggle('moving', el.dataset.fav === d.id);
+      el.classList.toggle('into', inside && el.dataset.fav === d.into);
     }
     let mark = bar.querySelector('.fav-drop');
-    if (!inside || favDrag.into || line === null) { if (mark) mark.remove(); return; }
+    if (!inside || d.into || line === null) { if (mark) mark.remove(); return; }
     if (!mark) { mark = document.createElement('i'); mark.className = 'fav-drop'; bar.append(mark); }
-    mark.style.left = `${line - box.left}px`;
+    mark.style.left = `${line - bar.getBoundingClientRect().left}px`;
+  }
+  function unmarkFavorites() {
+    const bar = document.getElementById('favbar');
+    if (!bar) return;
+    for (const el of bar.querySelectorAll('.moving, .into')) el.classList.remove('moving', 'into');
+    const mark = bar.querySelector('.fav-drop');
+    if (mark) mark.remove();
   }
   function endFavDrag(drop) {
     const d = favDrag;
     favDrag = null;
     if (!d || !d.started) return;
-    const bar = document.getElementById('favbar');
-    for (const el of bar.querySelectorAll('.moving, .into')) el.classList.remove('moving', 'into');
-    const mark = bar.querySelector('.fav-drop');
-    if (mark) mark.remove();
+    unmarkFavorites();
     favDropped = true;  // the click that follows is part of the drag
     setTimeout(() => { favDropped = false; }, 50);
     if (drop && d.valid && d.before !== d.id) act('moveFavorite', { id: d.id, parent: d.into || 0, before: d.into ? 0 : d.before });
   }
   let favDropped = false;
+
+  // ---------- links, text and files dropped here ----------
+  // Between two tabs they open in a new one, on a tab in that one. The toolbar
+  // stands for the page that is open.
+  let dropAt = null;    // {onto, id, index, before, into}
+  let dropOver = null;  // the tab the pointer rests on, which comes to the front
+  let dropTimer = 0;
+  let ownDrag = false;  // text of a field here
+  // The place between the tabs next to |pos| along the strip.
+  function placeInStrip(pos) {
+    const vertical = PART === 'sidebar';
+    let place = { index: 0, line: null, tab: null, at: 0 };
+    for (const el of document.querySelectorAll('[data-tab]')) {
+      const r = el.getBoundingClientRect();
+      const [start, size] = vertical ? [r.top, r.height] : [r.left, r.width];
+      const index = state.tabs.findIndex((t) => String(t.id) === el.dataset.tab);
+      if (index < 0) continue;
+      const at = (pos - start) / size;
+      if (at < 0 && place.line !== null) break;
+      place = { index: at < .5 ? index : index + 1, line: at < .5 ? start : start + size, tab: el, at };
+      if (at < 1) break;
+    }
+    return place;
+  }
+  function clearDrop() {
+    clearTimeout(dropTimer);
+    dropOver = dropAt = null;
+    for (const el of document.querySelectorAll('.drop-mark')) el.remove();
+    for (const el of document.querySelectorAll('.into')) el.classList.remove('into');
+    unmarkFavorites();
+  }
+  function overStrip(ev) {
+    const vertical = PART === 'sidebar';
+    const place = placeInStrip(vertical ? ev.clientY : ev.clientX);
+    const onto = place.tab && place.at > .25 && place.at < .75 ? place.tab : null;
+    if (onto !== dropOver) {
+      clearTimeout(dropTimer);
+      dropOver = onto;
+      if (onto && !onto.classList.contains('active')) dropTimer = setTimeout(() => act('activate', { id: onto.dataset.tab }), 700);
+    }
+    for (const el of document.querySelectorAll('[data-tab]')) el.classList.toggle('into', el === onto);
+    let mark = document.querySelector('.drop-mark');
+    if (onto || place.line === null) {
+      if (mark) mark.remove();
+      dropAt = onto ? { onto: 'tab', id: onto.dataset.tab } : { onto: 'strip' };
+      return;
+    }
+    dropAt = { onto: 'strip', index: place.index };
+    if (!mark) { mark = document.createElement('i'); mark.className = 'drop-mark'; document.body.append(mark); }
+    const box = document.getElementById(vertical ? 'sidebarList' : 'tabs').getBoundingClientRect();
+    const line = Math.min(vertical ? box.bottom : box.right, Math.max(vertical ? box.top : box.left, place.line)) - 1;
+    Object.assign(mark.style, vertical ? { left: `${box.left + 8}px`, top: `${line}px`, width: `${box.width - 16}px`, height: '2px' }
+      : { left: `${line}px`, top: `${box.top + 4}px`, width: '2px', height: `${box.height - 8}px` });
+  }
+  function bindDrops() {
+    document.addEventListener('dragstart', () => { ownDrag = true; });
+    document.addEventListener('dragend', () => { ownDrag = false; });
+    const over = (ev) => {
+      const data = ev.dataTransfer;
+      if (ownDrag || !state || !/Files|text\//.test([...data.types].join())) return;
+      ev.preventDefault();
+      data.dropEffect = /copy|all|uninit/i.test(data.effectAllowed) ? 'copy' : /link/i.test(data.effectAllowed) ? 'link' : 'move';
+      const bar = ev.target.closest('.titlebar, .sidebar, .toolbar, .favbar, .findbar');
+      const kind = bar ? bar.classList[0] : '';
+      if (dropAt && dropAt.kind !== kind) clearDrop();
+      if (kind === 'titlebar' || kind === 'sidebar') overStrip(ev);
+      else if (kind === 'favbar') markFavorites(dropAt = { onto: 'favorites', id: null }, ev.clientX, true);
+      else {
+        dropAt = { onto: 'page' };
+        document.querySelector('.address-wrap').classList.add('into');
+      }
+      dropAt.kind = kind;
+    };
+    document.addEventListener('dragover', over);
+    // Where the window is moved by, nothing can be dropped. So it can not be
+    // while something is carried around. The mouse only moves again afterwards.
+    const carried = document.documentElement.classList;
+    window.thbCarrying = () => { if (!ownDrag) carried.add('carrying'); };
+    document.addEventListener('dragenter', window.thbCarrying);
+    document.addEventListener('pointermove', () => carried.remove('carrying'));
+    document.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) clearDrop(); });
+    document.addEventListener('drop', (ev) => {
+      over(ev);  // it may have moved on since the last time
+      if (ownDrag || !dropAt) return;
+      ev.preventDefault();
+      const { onto, id, index, into, before } = dropAt;
+      clearDrop();
+      const data = ev.dataTransfer;
+      // What was dragged out of a page can be a file as well as an address.
+      const url = data.getData('text/uri-list').split(/\r?\n/).find((line) => /^https?:/i.test(line));
+      const files = !url && data.types.includes('Files');
+      const text = url || data.getData('text/plain');
+      if (!files && !text.trim()) return;
+      const link = url && new DOMParser().parseFromString(data.getData('text/html'), 'text/html').querySelector('a');
+      act('drop', { onto, ...(files ? { files: '1' } : { text: text.slice(0, 8000) }), ...(link ? { title: link.textContent.trim().slice(0, 300) } : {}),
+        ...(onto === 'tab' ? { id } : onto === 'favorites' ? { parent: into || 0, before: into ? 0 : before } : index !== undefined ? { index } : {}) });
+    });
+  }
 
   function render(s) {
     if (!s || !s.ok) return;
@@ -911,6 +1030,9 @@
       if (input) { act('chromeFocus'); return; }
       // Buttons act without taking focus from the page or the address bar.
       ev.preventDefault();
+      const nav = ev.button === 0 && ev.target.closest('#navBack, #navForward');
+      heldOpen = false;
+      if (nav && !nav.disabled) holdTimer = setTimeout(() => { heldOpen = true; openPages(nav); }, 400);
       const fav = ev.button === 0 && ev.target.closest('[data-fav]');
       if (fav) { favDrag = { id: fav.dataset.fav, startX: ev.clientX }; return; }
 
@@ -934,8 +1056,10 @@
         if (state) render(state);
       }
       // Pulled well away from the strip, the tab gets a window of its own.
-      const out = !!state && state.tabs.length > 1 &&
-        (PART === 'sidebar' ? drag.x > SIDEBAR_W + 60 || drag.x < -60 : drag.y > 40 + 60 || drag.y < -60);
+      // The only one can still move into another window.
+      const out = !!state && (state.tabs.length > 1 || state.windows > 1) &&
+        (PART === 'sidebar' ? drag.x > SIDEBAR_W + 60 || drag.x < -60 || drag.y < -8 || drag.y > innerHeight + 8
+          : drag.y > 40 + 60 || drag.y < -60 || drag.x < -8 || drag.x > innerWidth + 8);
       if (out !== !!drag.out) {
         drag.out = out;
         if (state) render(state);
@@ -948,7 +1072,8 @@
       if (ev && drag.out) {
         const { id, offsetX, offsetY } = drag;
         drag = null;
-        act('tabToWindow', { id, x: Math.round(ev.screenX - offsetX - 40), y: Math.round(ev.screenY - offsetY - 6) });
+        act('tabToWindow', { id, x: Math.round(ev.screenX - offsetX - 40), y: Math.round(ev.screenY - offsetY - 6),
+          px: Math.round(ev.screenX), py: Math.round(ev.screenY) });
         return;
       }
       const el = document.querySelector(`[data-tab="${drag.id}"]`);
@@ -959,7 +1084,16 @@
       }
       if (state) render(state);
     }
+    // Held down or with the right button, they show where they lead.
+    let holdTimer = 0;
+    let heldOpen = false;
+    function openPages(nav) {
+      const r = nav.getBoundingClientRect();
+      act('openPages', { direction: nav.id === 'navBack' ? -1 : 1,
+        x: Math.round(r.left + (PART === 'toolbar' ? SIDEBAR_W : 0)), y: Math.round(r.bottom + 6) });
+    }
     window.addEventListener('mouseup', (ev) => {
+      clearTimeout(holdTimer);
       endDrag(ev);
       endFavDrag(true);
       // Clicking the chrome hands keyboard focus to it; give it back.
@@ -972,7 +1106,8 @@
     document.addEventListener('click', (ev) => {
       const hit = (selector) => ev.target.closest(selector);
       let el;
-      if ((el = hit('[data-close]'))) act('close', { id: el.dataset.close });
+      if (heldOpen && hit('#navBack, #navForward')) heldOpen = false;  // let go of after the list came
+      else if ((el = hit('[data-close]'))) act('close', { id: el.dataset.close });
       else if ((el = hit('[data-mute]'))) act('muteTab', { id: el.closest('[data-tab]').dataset.tab, muted: el.dataset.mute });
       else if (favDropped && hit('#favbar')) return;
       else if ((el = hit('[data-fav]')) && (!el.dataset.folder || ev.ctrlKey || ev.metaKey)) {
@@ -992,6 +1127,7 @@
       else if (hit('#verticalToggle')) act('setLayout', { layout: 'left' });
       else if (hit('#horizontalToggle')) act('setLayout', { layout: 'top' });
       else if ((el = hit('[data-window]'))) act({ minimize: 'windowMinimize', maximize: 'windowMaximize', close: 'windowClose' }[el.dataset.window]);
+      else if (hit('#zoomBtn')) act('zoomReset');
       else if (hit('#navBack')) act('back', { where: where(ev) });
       else if (hit('#navForward')) act('forward', { where: where(ev) });
       else if (hit('#navReload')) {
@@ -1033,6 +1169,8 @@
       const tab = ev.target.closest('[data-tab]');
       const group = ev.target.closest('[data-group]');
       const fav = ev.target.closest('[data-fav]');
+      const nav = ev.target.closest('#navBack, #navForward');
+      if (nav && !nav.disabled) openPages(nav);
       if (ev.target.closest('#favbar')) openMenu('favmenu', { id: fav ? fav.dataset.fav : 0 }, ev.clientX, ev.clientY);
       if (tab) openMenu('tab', { tabId: tab.dataset.tab }, ev.clientX, ev.clientY);
       else if (group) openMenu('group', { groupId: group.dataset.group }, ev.clientX, ev.clientY);
@@ -1042,6 +1180,7 @@
     if (address) bindAddress(address);
     const find = document.getElementById('findInput');
     if (find) bindFind(find);
+    bindDrops();
 
     // Keys typed before an input had focus still belong to the open field.
     document.addEventListener('keydown', (ev) => {
@@ -1082,6 +1221,24 @@
       }
     }
   }
+  // The search engine has answered as well.
+  window.thbOffers = ({ text, items }) => { if (offer && offer.text === text && !offer.index) offer.items = items; };
+  // One of the lines is gone.
+  window.thbAskAgain = () => {
+    const address = document.getElementById('address');
+    if (!offer) return;
+    if (offer.index) address.value = offer.text;
+    askOffer(address, {});
+  };
+  window.thbPasteAndGo = async () => {
+    const text = (await navigator.clipboard.readText().catch(() => '')).trim().replace(/^(\s*javascript:)+/i, '');
+    if (!text) return;
+    offer = null;
+    ++offerAsked;
+    addressTypedAt = 0;
+    addressDirty = false;
+    act('navigate', { url: text });
+  };
   function dropOffer() {
     ++offerAsked;
     const had = offer;
@@ -1123,8 +1280,10 @@
       if (ev.key === 'Enter') {
         ev.preventDefault();
         const item = offer && offer.index > 0 ? offer.items[offer.index] : null;
-        const text = address.value.trim();
-        const url = item ? item.url : offer && offer.url && address.value === offer.completed ? offer.url : text;
+        const typed = address.value.trim();
+        // "example" with Ctrl is www.example.com.
+        const text = (ev.ctrlKey || ev.metaKey) && !item && /^[a-z0-9-]+$/i.test(typed) ? `www.${typed}.com` : typed;
+        const url = item ? item.url : text !== typed ? text : offer && offer.url && address.value === offer.completed ? offer.url : text;
         offer = null;
         ++offerAsked;
         addressTypedAt = 0;
@@ -1139,6 +1298,9 @@
       } else if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && offer) {
         ev.preventDefault();
         choose(address, ev.key === 'ArrowDown' ? 1 : -1);
+      } else if (ev.key === 'Delete' && ev.shiftKey && offer && offer.items[offer.index].kind === 'history') {
+        ev.preventDefault();
+        act('suggestForget', { url: offer.items[offer.index].url });
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
         const chosen = offer && offer.index > 0 && offer.text;
@@ -1193,6 +1355,10 @@
     area.remove();
     if (focused) focused.focus();
   };
+  window.thbCopyImage = (png) => navigator.clipboard.write([new ClipboardItem({
+    'image/png': new Blob([Uint8Array.fromBase64(png)], { type: 'image/png' }) })]).catch((e) => console.warn('not copied', String(e)));
+  // A tab of another window was let go of here, |pos| along the strip.
+  window.thbTakeTab = (id, pos) => { if (state) act('takeTab', { id, index: placeInStrip(pos).index }); };
   // Takes a password off the clipboard. What was copied since then stays.
   window.thbForgetCopy = async (text) => {
     if (await navigator.clipboard.readText() === text) await navigator.clipboard.writeText('');

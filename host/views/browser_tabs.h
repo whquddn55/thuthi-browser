@@ -61,6 +61,9 @@ class BrowserTabs : public QObject {
   TabGroup* groupById(int id);
   bool hasPopupsOf(int tabId) const;
   void requestCopy(const QString& text) { emit copyRequested(text); }
+  void requestImageCopy(int id, const QString& url) {
+    emit imageCopyRequested(id, url);
+  }
   void requestSearch(const QString& text) { emit searchRequested(text); }
   void requestWindow(const QString& url, bool is_private) {
     emit windowRequested(url, is_private);
@@ -87,11 +90,17 @@ class BrowserTabs : public QObject {
   // What a restart needs, and back: {tabs, groups, active}.
   QJsonObject sessionJson() const;
   void restoreSession(const QJsonObject& session);
-  void reopenClosedTab();
+  // The one closed last, or the one with that key. False when there is none.
+  bool reopenClosedTab(int key = 0);
+  // What there is to reopen from here, the latest first: [{key, title, url,
+  // favicon, time, tabs}]; |tabs| is their number in a window.
+  QJsonArray closedJson() const;
 
   void activateRelative(int offset);
   void closeTab(int index);
   void closeTabById(int id);
+  // All but that one, or those behind it. Pinned tabs stay.
+  void closeOtherTabs(int id, bool only_behind);
   void setActiveById(int id);
   void setActiveIndex(int index);
   void navigate(const QString& url);
@@ -147,6 +156,9 @@ class BrowserTabs : public QObject {
   void shortcut(const QString& name);
   void findChanged();
   void copyRequested(const QString& text);
+  void imageCopyRequested(int id, const QString& url);
+  void linkPointed(int id, const QString& url);
+  void somethingDragged();
   void searchRequested(const QString& text);
   void windowRequested(const QString& url, bool is_private);
   void windowReopened(const QJsonObject& session);
@@ -167,6 +179,7 @@ class BrowserTabs : public QObject {
   void pruneEmptyGroups();
   void clearFindState();
   void insertAside(BrowserTab* tab, bool select);
+  QList<QJsonObject>& closedList() const;
 
   const int window_id_;
   const bool is_private_;
@@ -174,7 +187,7 @@ class BrowserTabs : public QObject {
   QList<BrowserTab*> tabs_;
   int return_to_ = 0;  // tab in front when the active one was opened
   QList<TabGroup> groups_;
-  QList<QJsonObject> closed_;  // a private window keeps its own
+  mutable QList<QJsonObject> closed_;  // a private window keeps its own
   bool shutting_down_ = false;
   int activeIndex_ = -1;
   int aside_id_ = 0;

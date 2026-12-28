@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QByteArray>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <vector>
 
@@ -10,6 +12,7 @@
 #include "include/views/cef_browser_view_delegate.h"
 #include "include/views/cef_window.h"
 #include "include/cef_client.h"
+#include "include/cef_context_menu_handler.h"
 #include "include/cef_drag_handler.h"
 #include "include/cef_permission_handler.h"
 #include "include/cef_request_handler.h"
@@ -37,6 +40,8 @@ bool ChromeIsDark();
 void SetChromeIsDark(bool dark);
 cef_color_t ChromeStripColor(bool dark);
 cef_color_t ChromeSurfaceColor(bool dark);
+cef_color_t ChromeLineColor(bool dark);
+cef_color_t ChromeTextColor(bool dark);  // muted
 
 // What the taskbar shows. On macOS it comes from the bundle.
 void SetAppIcon(CefRefPtr<CefWindow> window);
@@ -57,6 +62,7 @@ class ChromeUiView : public CefClient,
                      public CefLoadHandler,
                      public CefDisplayHandler,
                      public CefDragHandler,
+                     public CefContextMenuHandler,
                      public CefKeyboardHandler,
                      public CefFocusHandler,
                      public CefPermissionHandler,
@@ -78,6 +84,10 @@ class ChromeUiView : public CefClient,
   // themselves.
   void ExecuteAsUser(const QString& code);
   void CopyText(const QString& text);
+  void CopyImage(const QByteArray& png);
+  // The files the user is dragging over one of these pages, which itself only
+  // gets to know that there are some.
+  static const QStringList& draggedFiles();
   // Empties the clipboard if |text| is still on it.
   void ForgetCopy(const QString& text);
   // Lets the page take keys before it hears that it has focus. Opening a tab
@@ -109,6 +119,9 @@ class ChromeUiView : public CefClient,
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefDragHandler> GetDragHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override {
+    return this;
+  }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
@@ -168,7 +181,21 @@ class ChromeUiView : public CefClient,
                                  int error_code,
                                  const CefString& error_string) override;
 
+  // CefContextMenuHandler
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefFrame> frame,
+                           CefRefPtr<CefContextMenuParams> params,
+                           CefRefPtr<CefMenuModel> model) override;
+  bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
+                            CefRefPtr<CefFrame> frame,
+                            CefRefPtr<CefContextMenuParams> params,
+                            int command_id,
+                            EventFlags event_flags) override;
+
   // CefDragHandler
+  bool OnDragEnter(CefRefPtr<CefBrowser> browser,
+                   CefRefPtr<CefDragData> data,
+                   DragOperationsMask mask) override;
   void OnDraggableRegionsChanged(
       CefRefPtr<CefBrowser> browser,
       CefRefPtr<CefFrame> frame,

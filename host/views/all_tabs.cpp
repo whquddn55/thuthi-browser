@@ -1,5 +1,6 @@
 #include "all_tabs.h"
 
+#include <QDateTime>
 #include <algorithm>
 #include <utility>
 
@@ -192,14 +193,13 @@ QList<CefRefPtr<CefRequestContext>> AllTabs::contexts() const {
   return all;
 }
 
-void AllTabs::addRecentlyClosed(const QJsonObject& entry) {
-  recently_closed_.append(entry);
-  if (recently_closed_.size() > 25) recently_closed_.removeFirst();
-}
-
-QJsonObject AllTabs::takeRecentlyClosed() {
-  return recently_closed_.isEmpty() ? QJsonObject()
-                                    : recently_closed_.takeLast();
+void AllTabs::addTo(QList<QJsonObject>& closed, QJsonObject entry) {
+  static int next_key = 1;
+  entry["key"] = next_key++;
+  entry["time"] =
+      static_cast<double>(QDateTime::currentMSecsSinceEpoch());
+  closed.append(entry);
+  if (closed.size() > 100) closed.removeFirst();
 }
 
 void AllTabs::setAgentSession(const AgentSession& session) {
@@ -292,6 +292,9 @@ void AllTabs::updateDownload(const DownloadEntry& entry, BrowserTabs* origin) {
     if (!entry.name.isEmpty()) d.name = entry.name;
     if (!entry.path.isEmpty()) d.path = entry.path;
     if (!entry.state.isEmpty()) d.state = entry.state;
+    if (!entry.url.isEmpty()) d.url = entry.url;
+    if (!entry.note.isEmpty()) d.note = entry.note;
+    d.paused = entry.paused;
     d.received = entry.received;
     d.total = entry.total;
     emit downloadsChanged();
@@ -314,6 +317,23 @@ void AllTabs::setDownloadCallback(
 
 void AllTabs::cancelDownload(qint64 id) {
   if (auto callback = download_callbacks_.take(id)) callback->Cancel();
+}
+
+void AllTabs::pauseDownload(qint64 id, bool pause) {
+  auto callback = download_callbacks_.value(id);
+  if (!callback) return;
+  if (pause) {
+    callback->Pause();
+  } else {
+    callback->Resume();
+  }
+}
+
+void AllTabs::forgetDownload(qint64 id) {
+  downloads_.removeIf([id](const DownloadEntry& d) {
+    return d.id == id && d.state != "in_progress";
+  });
+  emit downloadsChanged();
 }
 
 void AllTabs::clearFinishedDownloads(bool is_private) {

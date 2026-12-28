@@ -10,8 +10,10 @@
 #include <utility>
 
 #include "all_tabs.h"
+#include "ask_engine.h"
 #include "browser_tabs.h"
 #include "chrome_ui.h"
+#include "edit_menu.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_image.h"
@@ -60,6 +62,27 @@ void BrowserTab::setManager(BrowserTabs* manager) {
   setParent(manager);
 }
 
+namespace {
+cef_color_t PageBackground(bool ours) {
+  return ours ? ChromeSurfaceColor(ChromeIsDark())
+              : CefColorSetARGB(255, 255, 255, 255);
+}
+}  // namespace
+
+void BrowserTab::changeBackground(bool ours) {
+  if (behind_ours_ == ours || !browser_) return;
+  behind_ours_ = ours;
+  const cef_color_t color = PageBackground(ours);
+  CefRefPtr<CefDictionaryValue> rgba = CefDictionaryValue::Create();
+  rgba->SetInt("r", CefColorGetR(color));
+  rgba->SetInt("g", CefColorGetG(color));
+  rgba->SetInt("b", CefColorGetB(color));
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetDictionary("color", rgba);
+  browser_->GetHost()->ExecuteDevToolsMethod(
+      0, "Emulation.setDefaultBackgroundColorOverride", params);
+}
+
 void BrowserTab::createBrowser(const QString& url) {
   if (browser_ || browser_creating_ || closing_) {
     return;
@@ -74,9 +97,8 @@ void BrowserTab::createBrowser(const QString& url) {
 
   CefBrowserSettings settings;
   // Web pages expect white, pages of ours must not flash.
-  settings.background_color = target.startsWith("thb://")
-                                  ? ChromeSurfaceColor(ChromeIsDark())
-                                  : CefColorSetARGB(255, 255, 255, 255);
+  behind_ours_ = target.startsWith("thb://");
+  settings.background_color = PageBackground(behind_ours_);
 
   browser_view_ = CefBrowserView::CreateBrowserView(
       CefRefPtr<CefClient>(this), target.toStdString(), settings, nullptr,
@@ -132,10 +154,12 @@ class EntryList : public CefNavigationEntryVisitor {
              int total) override {
     if (current) at = urls.size();
     urls.append(QString::fromStdString(entry->GetURL().ToString()));
+    titles.append(QString::fromStdString(entry->GetTitle().ToString()));
     return true;
   }
 
   QStringList urls;
+  QStringList titles;
   int at = -1;
 
  private:
@@ -204,6 +228,16 @@ bool BrowserTab::DoClose(CefRefPtr<CefBrowser> browser) {
 
 namespace {
 
+// A message for the script in |frame|, see ui/page/page.js.
+void Tell(CefRefPtr<CefFrame> frame, const QString& kind,
+          const QString& value) {
+  if (!frame || !frame->IsValid()) return;
+  CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(kPageMessage);
+  message->GetArgumentList()->SetString(0, kind.toStdString());
+  message->GetArgumentList()->SetString(1, value.toStdString());
+  frame->SendProcessMessage(PID_RENDERER, message);
+}
+
 enum ContextCommand {
   kOpenLinkInNewTab = MENU_ID_USER_FIRST,
   kOpenLinkInWindow,
@@ -212,9 +246,20 @@ enum ContextCommand {
   kSaveLink,
   kOpenImageInNewTab,
   kSaveImage,
+  kCopyImage,
   kCopyImageUrl,
+  kSearchImage,
+  kLoopMedia,
+  kShowMediaControls,
+  kPictureInPicture,
+  kOpenMediaInNewTab,
+  kSaveMedia,
+  kCopyMediaUrl,
   kSearchSelection,
+  kSavePage,
   kPrintPage,
+  kCapturePage,
+  kTranslatePage,
   kSendLinkToPhone,
   kSendPageToPhone,
   kInspect,
@@ -235,7 +280,6 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
   };
   const bool to_phone = PhoneLink::instance()->linked() && !manager_->isPrivate();
   const int type = params->GetTypeFlags();
-  const int edit = params->GetEditStateFlags();
   const QString selection =
       QString::fromStdString(params->GetSelectionText().ToString()).trimmed();
 
@@ -254,23 +298,46 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
     separator();
     model->AddItem(kOpenImageInNewTab, "새 탭에서 이미지 열기");
     model->AddItem(kSaveImage, "이미지 저장");
+    model->AddItem(kCopyImage, "이미지 복사");
     model->AddItem(kCopyImageUrl, "이미지 주소 복사");
+    if (UserData::instance()->settings().search_engine == "google" &&
+        params->GetSourceUrl().ToString().rfind("http", 0) == 0) {
+      model->AddItem(kSearchImage, "Google에서 이미지 검색");
+    }
+  }
+  if ((type & CM_TYPEFLAG_MEDIA) &&
+      (params->GetMediaType() == CM_MEDIATYPE_VIDEO ||
+       params->GetMediaType() == CM_MEDIATYPE_AUDIO)) {
+    separator();
+    const bool video = params->GetMediaType() == CM_MEDIATYPE_VIDEO;
+    const int state = params->GetMediaStateFlags();
+    model->AddCheckItem(kLoopMedia, "반복 재생");
+    model->SetChecked(kLoopMedia, (state & CM_MEDIAFLAG_LOOP) != 0);
+    if (state & CM_MEDIAFLAG_CAN_TOGGLE_CONTROLS) {
+      model->AddCheckItem(kShowMediaControls, "재생 도구 표시");
+      model->SetChecked(kShowMediaControls,
+                        (state & CM_MEDIAFLAG_CONTROLS) != 0);
+    }
+    if (video && (state & CM_MEDIAFLAG_CAN_PICTURE_IN_PICTURE)) {
+      model->AddCheckItem(kPictureInPicture, "작은 창으로 띄우기");
+      model->SetChecked(kPictureInPicture,
+                        (state & CM_MEDIAFLAG_PICTURE_IN_PICTURE) != 0);
+    }
+    // What a page puts together itself has no address others could use.
+    if (params->GetSourceUrl().ToString().rfind("http", 0) == 0) {
+      model->AddSeparator();
+      model->AddItem(kOpenMediaInNewTab,
+                     video ? "새 탭에서 동영상 열기" : "새 탭에서 오디오 열기");
+      if (state & CM_MEDIAFLAG_CAN_SAVE) {
+        model->AddItem(kSaveMedia, video ? "동영상 저장" : "오디오 저장");
+      }
+      model->AddItem(kCopyMediaUrl,
+                     video ? "동영상 주소 복사" : "오디오 주소 복사");
+    }
   }
   if (type & CM_TYPEFLAG_EDITABLE) {
     separator();
-    const auto add = [&](int id, const char* label, int flag) {
-      model->AddItem(id, label);
-      model->SetEnabled(id, (edit & flag) != 0);
-    };
-    add(MENU_ID_UNDO, "실행 취소", CM_EDITFLAG_CAN_UNDO);
-    add(MENU_ID_REDO, "다시 실행", CM_EDITFLAG_CAN_REDO);
-    model->AddSeparator();
-    add(MENU_ID_CUT, "잘라내기", CM_EDITFLAG_CAN_CUT);
-    add(MENU_ID_COPY, "복사", CM_EDITFLAG_CAN_COPY);
-    add(MENU_ID_PASTE, "붙여넣기", CM_EDITFLAG_CAN_PASTE);
-    add(MENU_ID_PASTE_MATCH_STYLE, "일반 텍스트로 붙여넣기",
-        CM_EDITFLAG_CAN_PASTE);
-    add(MENU_ID_SELECT_ALL, "모두 선택", CM_EDITFLAG_CAN_SELECT_ALL);
+    AddEditItems(params, model);
   } else if (!selection.isEmpty()) {
     separator();
     model->AddItem(MENU_ID_COPY, "복사");
@@ -290,6 +357,11 @@ void BrowserTab::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
     model->AddItem(MENU_ID_RELOAD, "새로 고침");
     model->AddSeparator();
     if (to_phone) model->AddItem(kSendPageToPhone, "휴대폰으로 보내기");
+    if (!aside_) {
+      model->AddItem(kSavePage, "페이지 저장");
+      model->AddItem(kCapturePage, "화면 캡처");
+      model->AddItem(kTranslatePage, "페이지 번역");
+    }
     model->AddItem(kPrintPage, "인쇄");
     model->AddItem(MENU_ID_VIEW_SOURCE, "페이지 소스 보기");
   }
@@ -337,8 +409,52 @@ bool BrowserTab::OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
     case kSaveImage:
       browser->GetHost()->StartDownload(params->GetSourceUrl());
       return true;
+    case kCopyImage:
+      manager_->requestImageCopy(id_, source);
+      return true;
     case kCopyImageUrl:
+    case kCopyMediaUrl:
       manager_->requestCopy(source);
+      return true;
+    case kSearchImage: {
+      TabOptions front = background;
+      front.activate = !agentDriven();
+      manager_->openTab(
+          "https://lens.google.com/uploadbyurl?url=" +
+              QString::fromLatin1(QUrl::toPercentEncoding(source)),
+          front);
+      return true;
+    }
+    case kLoopMedia:
+      Tell(frame, "pointed", "loop");
+      return true;
+    case kShowMediaControls:
+      Tell(frame, "pointed", "controls");
+      return true;
+    case kPictureInPicture: {
+      // The page may only do this for a user who has just clicked, and by now
+      // the click on the video may be too long ago.
+      CefRefPtr<CefDictionaryValue> click = CefDictionaryValue::Create();
+      click->SetString("expression", "0");
+      click->SetBool("userGesture", true);
+      browser->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", click);
+      Tell(frame, "pointed", "picture");
+      return true;
+    }
+    case kOpenMediaInNewTab:
+      manager_->openTab(source, background);
+      return true;
+    case kSaveMedia:
+      browser->GetHost()->StartDownload(params->GetSourceUrl());
+      return true;
+    case kSavePage:
+      manager_->notifyShortcut("savePage");
+      return true;
+    case kCapturePage:
+      manager_->notifyShortcut("capture");
+      return true;
+    case kTranslatePage:
+      manager_->notifyShortcut("translate");
       return true;
     case kSearchSelection:
       manager_->requestSearch(
@@ -588,19 +704,6 @@ void BrowserTab::onPlayerEvent(const QString& method,
   }
 }
 
-namespace {
-
-void Tell(CefRefPtr<CefFrame> frame, const QString& kind,
-          const QString& value) {
-  if (!frame || !frame->IsValid()) return;
-  CefRefPtr<CefProcessMessage> message = CefProcessMessage::Create(kPageMessage);
-  message->GetArgumentList()->SetString(0, kind.toStdString());
-  message->GetArgumentList()->SetString(1, value.toStdString());
-  frame->SendProcessMessage(PID_RENDERER, message);
-}
-
-}  // namespace
-
 bool BrowserTab::OnProcessMessageReceived(
     CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> frame,
@@ -824,6 +927,45 @@ QString BrowserTab::urlAway(int steps) const {
   return list->at < 0 ? QString() : list->urls.value(list->at + steps);
 }
 
+QJsonArray BrowserTab::entries(int direction) const {
+  QJsonArray found;
+  if (!browser_) return found;
+  CefRefPtr<EntryList> list = new EntryList;
+  browser_->GetHost()->GetNavigationEntries(list, false);
+  if (list->at < 0) return found;
+  for (int steps = direction; found.size() < 15; steps += direction) {
+    const int index = list->at + steps;
+    if (index < 0 || index >= list->urls.size()) break;
+    QJsonObject entry;
+    entry["steps"] = steps;
+    entry["url"] = list->urls.at(index);
+    entry["title"] = list->titles.at(index);
+    found.append(entry);
+  }
+  return found;
+}
+
+void BrowserTab::goAway(int steps) {
+  if (!browser_ || steps == 0) return;
+  // Unlike history.go(), this also works on a page that has crashed.
+  AskEngine(browser_, "Page.getNavigationHistory", nullptr,
+            [browser = browser_,
+             steps](const std::optional<QJsonObject>& history) {
+              if (!history) return;
+              const QJsonObject entry =
+                  history->value("entries")
+                      .toArray()
+                      .at(history->value("currentIndex").toInt() + steps)
+                      .toObject();
+              if (entry.isEmpty()) return;
+              CefRefPtr<CefDictionaryValue> params =
+                  CefDictionaryValue::Create();
+              params->SetInt("entryId", entry.value("id").toInt());
+              browser->GetHost()->ExecuteDevToolsMethod(
+                  0, "Page.navigateToHistoryEntry", params);
+            });
+}
+
 bool BrowserTab::ofTheUser() const {
   // |url_| is already the next address while the old page is still there.
   return settings_coming_ || url_.startsWith(kSettingsUrl) ||
@@ -917,6 +1059,7 @@ void BrowserTab::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
   QString state = "in_progress";
   if (download_item->IsComplete()) state = "completed";
   else if (download_item->IsCanceled()) state = "canceled";
+  else if (download_item->IsInterrupted()) state = "failed";
   AllTabs* all = AllTabs::instance();
   DownloadEntry entry;
   entry.is_private = manager_->isPrivate();
@@ -925,6 +1068,8 @@ void BrowserTab::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
   entry.state = state;
   entry.received = download_item->GetReceivedBytes();
   entry.total = download_item->GetTotalBytes();
+  entry.paused = download_item->IsPaused();
+  entry.url = QString::fromStdString(download_item->GetOriginalUrl().ToString());
   all->setDownloadCallback(entry.id,
                            state == "in_progress" ? callback : nullptr);
   all->updateDownload(entry, manager_);
@@ -1104,7 +1249,10 @@ bool BrowserTab::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                                 bool user_gesture,
                                 bool is_redirect) {
   const QString url = QString::fromStdString(request->GetURL().ToString());
-  if (!url.startsWith("thb:", Qt::CaseInsensitive)) return false;
+  if (!url.startsWith("thb:", Qt::CaseInsensitive)) {
+    if (frame->IsMain()) changeBackground(false);
+    return false;
+  }
   // Our pages are for tabs to show, and only when the browser itself or the
   // user sends them there: a web site can redirect to any address.
   const QString page = url.section('?', 0, 0).section('#', 0, 0);
@@ -1113,6 +1261,7 @@ bool BrowserTab::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
        page != "thb://chrome/error.html")) {
     return true;
   }
+  changeBackground(true);
   if (page != kSettingsUrl) return false;
   if (!agent_ && !driven_) {
     settings_coming_ = true;
@@ -1421,6 +1570,7 @@ void BrowserTab::OnAddressChange(CefRefPtr<CefBrowser> browser,
   if (!frame || !frame->IsMain()) return;
   settings_coming_ = false;
   const QString next = QString::fromStdString(url.ToString());
+  changeBackground(next.startsWith("thb:"));  // back to a page kept as it was
   if (next == url_) return;
   url_ = next;
   emit metaChanged();
@@ -1466,6 +1616,10 @@ void BrowserTab::OnFaviconURLChange(
       if (tab->favicon_url_ == data) return;
       tab->favicon_url_ = data;
       emit tab->metaChanged();
+      // The shortcuts of the new tab page show the same icon.
+      if (!data.isEmpty() && !tab->manager_->isPrivate()) {
+        UserData::instance()->noteFavicon(tab->url_, data);
+      }
     }
 
    private:

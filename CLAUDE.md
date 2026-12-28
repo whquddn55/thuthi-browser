@@ -66,6 +66,14 @@ scripts/strip-runtime.sh
   - 무엇을 여는 자리든 휠 버튼·Ctrl은 뒤쪽 새 탭, Shift는 새 창이다(`where`, `openElsewhere`). `openUrl`은 에이전트가 다루는 탭에 주지 않는다.
   - `vault.*`: 비밀번호 금고. `site_data.*`: 사이트 권한과 쿠키·저장소 지우기.
   - `suggestions.*`: 주소창 제안. `favorites_import.*`: 다른 브라우저 즐겨찾기 가져오기.
+  - `search_suggestions.*`: 치는 동안 검색 엔진에 묻는 것. Enter 전에 글자가 밖으로 나가는 곳은 여기뿐이다. `mayAsk()`가 막는 것(주소로 보이는 글)과
+    시크릿 창에서는 보내지 않는다. 답은 늘 목록 뒤에만 붙인다. 위에 끼우면 고르던 줄이 바뀐다. 시험은 `CB_SUGGEST_URL`로 한다.
+  - `ask_engine.*`: CEF에 함수가 없는 것을 DevTools로 한 번 묻는다(뒤로 목록, 캡처, 페이지 저장). 어떤 답은 호출이 돌아오기 전에 온다.
+  - `link_address.*`: 링크 주소 표시. 페이지가 아니라 창이 그린다. 포커스를 받지 않고, 마우스가 올라가면 옆으로 비킨다.
+  - `page_files.*`: 페이지로 만드는 파일(PDF, `.mhtml`, 그림). 다운로드 목록에 음수 번호로 들어간다. `edit_menu.*`: 입력칸의 오른쪽 버튼 메뉴.
+  - 끌어 놓기는 `chrome.html`의 `bindDrops()`가 자리를 정하고 `drop()`이 연다. 어느 페이지에서 왔는지 모르므로 http(s)가 아니면 검색한다.
+    끌고 온 파일의 경로는 페이지가 알 수 없어 `ChromeUiView::OnDragEnter`가 적어 둔다.
+    창을 옮기는 자리(`.drag`)에는 아무것도 놓을 수 없다. 그래서 끌고 있는 동안 `carrying`으로 풀어 둔다(`thbCarrying`).
   - `page_script.*`: 렌더러에서 `ui/page/page.js`를 모든 웹 페이지에 넣고 `thb.page` 메시지로 주고받는다. Qt를 쓰지 않는다(맥 Helper에도 들어간다).
   - **에이전트 창**: 에이전트 탭(`BrowserTab::isAside()`)은 탭 줄·그룹·세션 저장·주소창 제안에 나오지 않고 툴바의 로봇 버튼으로 여는 패널에만 있다.
     - `BrowserTabs`에서 항상 목록 맨 뒤에 있고 활성 탭이 되지 않는다. 패널에서 고른 탭은 `asideTab()`, 화면에 보이는지는 `BrowserTab::inFront()`.
@@ -116,7 +124,7 @@ scripts/strip-runtime.sh
   - `tokens.css`: 색·간격·모서리·높이·글자 크기·움직임(`--fast`, `--slow`, `thb-*`). 모든 페이지가 이 변수를 쓴다. 새 값을 직접 적지 않는다.
     - 움직임은 보이는 것만 바꾼다. 클릭할 자리는 바로 최종 위치여야 한다(닫히는 탭은 `leave()`의 복제본이 줄어든다). 끝나면 멈춘다.
     - 닫은 메뉴는 `kOverlayFade` 동안만 더 보인다. 그 사이 다른 것을 열면 곧바로 접는다.
-  - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `agents.html`(에이전트 창의 틀), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`, `settings.html`, `error.html`.
+  - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `agents.html`(에이전트 창의 틀), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`(바로 가기는 `UserData`의 `shortcuts`), `settings.html`, `error.html`.
   - 번역은 `popup.html`이 Chromium의 `Translator`로 한다. 나눠 보내고 되돌리는 일은 `page.js`가 한다. 처음에는 라이브러리를 받아야 해서 `updateTranslator`를 거친다.
   - 오버레이(`popup.html`)는 하나를 미리 만들어 1px로 접어 두고(`kOverlayFolded`) 다시 쓴다. `SetVisible(true)`나 재생성은 포커스를 빼앗는다.
 - `scripts/thuthi-browser.mjs` — 제어 소켓 CLI (`tabs`, `open`, `activate`, `close`, `move`, `navigate`, `groups`, `group ...`, `layout`)

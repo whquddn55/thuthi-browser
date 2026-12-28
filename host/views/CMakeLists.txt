@@ -45,6 +45,8 @@ set(VIEWS_SRCS
   all_tabs.h
   app.cpp
   app.h
+  ask_engine.cpp
+  ask_engine.h
   browser_tab.cpp
   browser_tab.h
   browser_tabs.cpp
@@ -55,16 +57,24 @@ set(VIEWS_SRCS
   chrome_ui.h
   control_server.cpp
   control_server.h
+  edit_menu.cpp
+  edit_menu.h
   page_script.cpp
   page_script.h
   favorites_import.cpp
   favorites_import.h
   favorites_merge.cpp
   favorites_merge.h
+  link_address.cpp
+  link_address.h
+  page_files.cpp
+  page_files.h
   pb_bridge.cpp
   pb_bridge.h
   phone_link.cpp
   phone_link.h
+  search_suggestions.cpp
+  search_suggestions.h
   site_data.cpp
   site_data.h
   suggestions.cpp

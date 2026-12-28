@@ -1,6 +1,7 @@
 #include "views_window.h"
 
 #include <QCoreApplication>
+#include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -21,10 +22,12 @@
 #include "agent_files.h"
 #include "all_tabs.h"
 #include "app.h"
+#include "ask_engine.h"
 #include "browser_tab.h"
 #include "browser_tabs.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_component_updater.h"
+#include "include/cef_image.h"
 #include "include/cef_request_context.h"
 #include "include/cef_values.h"
 #include "include/views/cef_box_layout.h"
@@ -83,7 +86,12 @@ constexpr Shortcut kShortcuts[] = {
     {"tab7", '7', true, false, false, false},
     {"tab8", '8', true, false, false, false},
     {"lastTab", '9', true, false, false, false},
+    {"moveTabLeft", 0x21, true, true, false, true},   // Ctrl+Shift+PageUp
+    {"moveTabRight", 0x22, true, true, false, true},
+    {"tabSearch", 'E', true, true, false, false},
     {"focusAddress", 'L', true, false, false, false},
+    {"focusAddress", 'K', true, false, false, false},
+    {"focusAddress", 'E', true, false, false, false},
     {"focusAddress", 'D', false, false, true, false},
     {"focusAddress", 0x75, false, false, false, false},  // F6
     {"reload", 'R', true, false, false, false},
@@ -93,6 +101,10 @@ constexpr Shortcut kShortcuts[] = {
     {"hardReload", 0x74, false, true, false, false},
     {"back", 0x25, false, false, true, false},
     {"forward", 0x27, false, false, true, false},
+    {"home", 0x24, false, false, true, false},          // Alt+Home
+    {"openFile", 'O', true, false, false, false},
+    {"savePage", 'S', true, false, false, false},
+    {"capture", 'S', true, true, false, false},
     {"find", 'F', true, false, false, false},
     {"findNext", 0x72, false, false, false, false},      // F3
     {"findPrevious", 0x72, false, true, false, false},
@@ -101,6 +113,7 @@ constexpr Shortcut kShortcuts[] = {
     {"mute", 'M', true, false, false, false},
     {"print", 'P', true, false, false, false},
     {"favorite", 'D', true, false, false, false},
+    {"favoriteAll", 'D', true, true, false, false},
     {"favorites", 'O', true, true, false, false},
     {"favoritesBar", 'B', true, true, false, false},
     {"history", 'H', true, false, false, false},
@@ -115,6 +128,7 @@ constexpr Shortcut kShortcuts[] = {
     {"zoomReset", 0x60, true, false, false, false},
     {"devTools", 0x7B, false, false, false, false},      // F12
     {"devTools", 'I', true, true, false, false},
+    {"devTools", 'J', true, true, false, false},
     {"fullscreen", 0x7A, false, false, false, true},     // F11
     {"menu", 'F', false, false, true, false},            // Alt+F
     {"clearData", 0x2E, true, true, false, false},       // Ctrl+Shift+Delete
@@ -140,7 +154,8 @@ int panelWidth(const QString& type) {
       type == "translate" || type == "update") {
     return 360;
   }
-  if (type == "favfolder") return 280;
+  if (type == "favfolder" || type == "capture") return 280;
+  if (type == "pages") return 320;
   if (type == "favmenu") return 248;
   return 380;
 }
@@ -262,19 +277,6 @@ class TranslatorUpdate : public CefComponentUpdateCallback {
   IMPLEMENT_REFCOUNTING(TranslatorUpdate);
 };
 constexpr char kTranslatorId[] = "lbimbicckdokpoicboneldipejkhjgdg";
-
-class PdfPrintCallback : public CefPdfPrintCallback {
- public:
-  explicit PdfPrintCallback(DownloadEntry entry) : entry_(std::move(entry)) {}
-  void OnPdfPrintFinished(const CefString& path, bool ok) override {
-    entry_.state = ok ? "completed" : "canceled";
-    AllTabs::instance()->updateDownload(entry_, nullptr);
-  }
-  IMPLEMENT_REFCOUNTING(PdfPrintCallback);
-
- private:
-  DownloadEntry entry_;
-};
 
 }  // namespace
 
@@ -422,7 +424,9 @@ BrowserTab* ViewsWindow::tabOfBrowser(int browser_id) const {
 
 ViewsWindow::ViewsWindow(const WindowOptions& options)
     : options_(options),
-      tabs_(new BrowserTabs(options.is_private, AllTabs::instance())) {
+      tabs_(new BrowserTabs(options.is_private, AllTabs::instance())),
+      link_address_(this),
+      searches_(this) {
   g_windows.append(this);
   AllTabs* all = AllTabs::instance();
   UserData* data = UserData::instance();
@@ -600,6 +604,16 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   });
   connect(tabs, &BrowserTabs::copyRequested, this,
           [this](const QString& text) { copyText(text); });
+  connect(tabs, &BrowserTabs::imageCopyRequested, this,
+          &ViewsWindow::copyImage);
+  connect(tabs, &BrowserTabs::linkPointed, this, &ViewsWindow::showLink);
+  connect(tabs, &BrowserTabs::somethingDragged, this, [this]() {
+    for (const auto& ui : {top_ui_, sidebar_ui_}) {
+      if (ui) ui->ExecuteJavaScript("window.thbCarrying&&thbCarrying()");
+    }
+  });
+  connect(tabs, &BrowserTabs::activeChanged, this,
+          [this]() { link_address_.hide(); });
   connect(tabs, &BrowserTabs::searchRequested, this,
           [this](const QString& text) {
             tabs_->createTab(SearchUrl(
@@ -809,7 +823,9 @@ bool ViewsWindow::CanClose(CefRefPtr<CefWindow> window) {
 
 void ViewsWindow::OnWindowActivationChanged(CefRefPtr<CefWindow> window,
                                             bool active) {
-  if (active && !shutting_down_) AllTabs::instance()->setCurrent(tabs_);
+  if (!active || shutting_down_) return;
+  AllTabs::instance()->setCurrent(tabs_);
+  if (std::exchange(yielding_, false)) refocus();
 }
 
 void ViewsWindow::updateTitle() {
@@ -932,7 +948,12 @@ void ViewsWindow::runShortcut(const QString& name) {
   } else if (name == "previousTab") {
     tabs->activateRelative(-1);
   } else if (name == "lastTab") {
-    tabs->setActiveIndex(tabs->tabList().size() - 1);
+    tabs->setActiveIndex(tabs->stripCount() - 1);
+  } else if (name == "moveTabLeft" || name == "moveTabRight") {
+    if (active) {
+      tabs->moveTabById(active->id(),
+                        tabs->activeIndex() + (name == "moveTabLeft" ? -1 : 1));
+    }
   } else if (name.startsWith("tab") && name.size() == 4) {
     tabs->setActiveIndex(name.at(3).digitValue() - 1);
   } else if (name == "focusAddress") {
@@ -943,6 +964,16 @@ void ViewsWindow::runShortcut(const QString& name) {
     tabs->goBack();
   } else if (name == "forward") {
     tabs->goForward();
+  } else if (name == "home") {
+    focus_content_ = false;
+    tabs->navigate(kNewTabUrl);
+    focusAddress();
+  } else if (name == "openFile") {
+    openFile();
+  } else if (name == "savePage") {
+    savePage(PageFile::kPage);
+  } else if (name == "favoriteAll") {
+    favoriteAll();
   } else if (name == "find") {
     openFind();
   } else if (name == "findNext" || name == "findPrevious") {
@@ -953,8 +984,10 @@ void ViewsWindow::runShortcut(const QString& name) {
     }
   } else if (name == "mute") {
     if (active) active->setMuted(!active->muted());
-  } else if (name == "print") {
-    toggle_panel("print");
+  } else if (name == "print" || name == "capture" || name == "translate") {
+    toggle_panel(name.toLatin1().constData());
+  } else if (name == "tabSearch") {
+    toggle_panel("tabsearch");
   } else if (name == "favorite") {
     if (open_panel != "favedit") editFavorite();
   } else if (name == "favoritesBar") {
@@ -1001,6 +1034,17 @@ void ViewsWindow::openNewTab() {
   focusAddress();
 }
 
+void ViewsWindow::yieldFocus() {
+  yielding_ = true;
+  // The window manager may not have let the other one come to the front.
+  QTimer::singleShot(500, this, [this]() {
+    if (yielding_ && window_ && window_->IsActive()) {
+      yielding_ = false;
+      refocus();
+    }
+  });
+}
+
 void ViewsWindow::focusContent() {
   if (aside_open_) {
     BrowserTab* tab = tabs_->asideTab();
@@ -1014,12 +1058,12 @@ void ViewsWindow::focusContent() {
   }
   if (top_ui_) top_ui_->ExecuteJavaScript("window.thbBlur&&thbBlur()");
   BrowserTab* tab = tabs_->activeTab();
-  if (!tab || !tab->browserView()) return;
+  if (!tab || !tab->browserView() || yielding_) return;
   tab->browserView()->RequestFocus();
 }
 
 void ViewsWindow::refocus() {
-  if (!window_ || !top_ui_view_) return;
+  if (!window_ || !top_ui_view_ || yielding_) return;
   if (!focus_content_) {
     focusAddress();
     return;
@@ -1198,6 +1242,227 @@ void ViewsWindow::copyText(const QString& text, bool secret) {
       return;
     }
   });
+}
+
+// The picture as it is on the page. CEF can fetch it, but only a page can put it
+// on the clipboard.
+void ViewsWindow::copyImage(int tab_id, const QString& url) {
+  class Fetched : public CefDownloadImageCallback {
+   public:
+    explicit Fetched(CefRefPtr<ChromeUiView> ui) : ui_(ui) {}
+    void OnDownloadImageFinished(const CefString& image_url, int status,
+                                 CefRefPtr<CefImage> image) override {
+      int width = 0;
+      int height = 0;
+      CefRefPtr<CefBinaryValue> png =
+          image && !image->IsEmpty()
+              ? image->GetAsPNG(1.0f, true, width, height)
+              : nullptr;
+      if (!png || png->GetSize() == 0) return;
+      QByteArray bytes(static_cast<qsizetype>(png->GetSize()),
+                       Qt::Uninitialized);
+      png->GetData(bytes.data(), bytes.size(), 0);
+      ui_->CopyImage(bytes);
+    }
+
+   private:
+    const CefRefPtr<ChromeUiView> ui_;
+    IMPLEMENT_REFCOUNTING(Fetched);
+  };
+  BrowserTab* tab = tabs_->tabById(tab_id);
+  if (!tab || !tab->browser() || !top_ui_) return;
+  tab->browser()->GetHost()->DownloadImage(url.toStdString(), false, 0, false,
+                                           new Fetched(top_ui_));
+}
+
+void ViewsWindow::showLink(int tab_id, const QString& url) {
+  BrowserTab* front = frontTab();
+  if (!window_ || shutting_down_ || !content_ || !front ||
+      front->id() != tab_id) {
+    return;
+  }
+  if (page_fullscreen_) {
+    link_address_.hide();
+    return;
+  }
+  CefPoint origin(0, 0);
+  content_->ConvertPointToWindow(origin);
+  const CefSize size = content_->GetSize();
+  CefRect page(origin.x, origin.y, size.width, size.height);
+  if (aside_open_) {
+    const int inset = 1 + kAsidePadding;
+    page = CefRect(origin.x + aside_frame_.x + inset, origin.y + aside_frame_.y,
+                   aside_frame_.width - 2 * inset, aside_frame_.height - inset);
+  }
+  link_address_.show(window_, page, url, tabs_->isPrivate() || ChromeIsDark());
+}
+
+void ViewsWindow::openFile() {
+  chooseFile(FILE_DIALOG_OPEN, QStringLiteral("파일 열기"), QString(), QString(),
+             [self = QPointer(this)](const QString& path) {
+               if (!self) return;
+               self->tabs_->navigate(QUrl::fromLocalFile(path).toString());
+               self->focusContent();
+             });
+}
+
+void ViewsWindow::savePage(PageFile kind) {
+  BrowserTab* tab = tabs_->activeTab();
+  if (!tab || !tab->browser() || isInternalUiUrl(tab->url())) return;
+  const auto save = [self = QPointer(this), id = tab->id(),
+                     kind](const QString& path) {
+    BrowserTab* tab = self ? self->tabs_->tabById(id) : nullptr;
+    if (!tab) return;
+    const bool picture =
+        kind == PageFile::kPicture || kind == PageFile::kLongPicture;
+    SavePageFile(tab, kind, path,
+                 picture ? [self](const QByteArray& png) {
+                   if (self && self->top_ui_) self->top_ui_->CopyImage(png);
+                 } : std::function<void(const QByteArray&)>());
+  };
+  const auto save_as_asked = [self = QPointer(this), kind, save](
+                                 const QString& path) {
+    if (!self) return;
+    if (!UserData::instance()->settings().ask_download) {
+      save(path);
+      return;
+    }
+    const QString suffix = QLatin1String(SuffixOf(kind));
+    self->chooseFile(FILE_DIALOG_SAVE, QStringLiteral("저장할 위치"), path,
+                     suffix, [save, suffix](const QString& chosen) {
+                       save(chosen.endsWith(suffix, Qt::CaseInsensitive)
+                                ? chosen
+                                : chosen + suffix);
+                     });
+  };
+  const QString path = FreePathFor(tab, kind);
+  if (kind != PageFile::kPage) {
+    save_as_asked(path);
+    return;
+  }
+  // A picture or a PDF is a file already.
+  CefRefPtr<CefDictionaryValue> question = CefDictionaryValue::Create();
+  question->SetString("expression", "document.contentType");
+  AskEngine(tab->browser(), "Runtime.evaluate", question,
+            [browser = tab->browser(), url = tab->url(), path,
+             save_as_asked](const std::optional<QJsonObject>& answer) {
+              const QString type = answer ? answer->value("result")
+                                                .toObject()
+                                                .value("value")
+                                                .toString()
+                                          : QString();
+              if (type.isEmpty() || type.contains("html")) {
+                save_as_asked(path);
+              } else {
+                browser->GetHost()->StartDownload(url.toStdString());
+              }
+            });
+}
+
+void ViewsWindow::favoriteAll() {
+  UserData* data = UserData::instance();
+  QList<BrowserTab*> pages;
+  for (BrowserTab* tab : tabs_->tabList()) {
+    if (!tab->isAside() && UserData::canBeFavorite(tab->url())) {
+      pages.append(tab);
+    }
+  }
+  if (pages.isEmpty()) return;
+  const int folder = data->addFolder(
+      QStringLiteral("탭 %1개 (%2)")
+          .arg(pages.size())
+          .arg(QDate::currentDate().toString(QStringLiteral("M월 d일"))));
+  for (const BrowserTab* tab : std::as_const(pages)) {
+    data->addFavorite(tab->url(), tab->title(), tab->faviconUrl(), folder);
+  }
+  showOverlay("favedit", QJsonObject{{"id", folder}, {"added", true}});
+}
+
+QStringList ViewsWindow::droppedUrls(const QJsonObject& params) const {
+  QStringList urls;
+  if (paramBool(params, "files")) {
+    for (const QString& path : ChromeUiView::draggedFiles()) {
+      urls.append(QUrl::fromLocalFile(path).toString());
+    }
+    return urls;
+  }
+  // From any page: it only gets to say where on the web to go, or what to
+  // search for.
+  const QString text = paramString(params, "text").trimmed().left(8192);
+  if (text.isEmpty()) return urls;
+  const QString engine = UserData::instance()->settings().search_engine;
+  const QString url = ResolveAddressInput(text, engine);
+  const QString scheme = QUrl(url).scheme();
+  urls.append(scheme == "http" || scheme == "https"
+                  ? url
+                  : SearchUrl(text.simplified().left(500), engine));
+  return urls;
+}
+
+QJsonObject ViewsWindow::drop(const QJsonObject& params) {
+  const QStringList urls = droppedUrls(params);
+  if (urls.isEmpty()) return errorReply("nothing was dropped");
+  const bool files = paramBool(params, "files");
+  const QString onto = paramString(params, "onto");
+  if (onto == "favorites") {
+    UserData* data = UserData::instance();
+    for (const QString& url : urls) {
+      const int id = data->addFavorite(
+          url, files ? QUrl(url).fileName() : paramString(params, "title"),
+          QString(), paramInt(params, "parent", 0));
+      data->moveFavorite(id, paramInt(params, "parent", 0),
+                         paramInt(params, "before", 0));
+    }
+  } else if (onto == "tab" || onto == "page") {
+    BrowserTab* tab = onto == "tab" ? tabs_->tabById(paramInt(params, "id"))
+                                    : tabs_->activeTab();
+    if (!tab) return errorReply("no such tab");
+    tab->loadUrl(urls.first());
+    tabs_->setActiveById(tab->id());
+    focusContent();
+  } else {
+    int index = paramInt(params, "index", tabs_->stripCount());
+    focus_content_ = true;
+    for (const QString& url : urls) {
+      tabs_->createTab(url);
+      tabs_->moveTabById(tabs_->activeTabId(), index++);
+    }
+  }
+  QJsonObject reply;
+  reply["ok"] = true;
+  return reply;
+}
+
+// Let go of over the tabs of another window, a tab goes there.
+bool ViewsWindow::dropTabElsewhere(int tab_id, const CefPoint& at) {
+  const auto inside = [&at](const CefRect& r) {
+    return at.x >= r.x && at.x < r.x + r.width && at.y >= r.y &&
+           at.y < r.y + r.height;
+  };
+  if (window_ && inside(window_->GetBounds())) return false;
+  for (ViewsWindow* other : std::as_const(g_windows)) {
+    if (other == this || !other->window_ || other->shutting_down_ ||
+        other->window_->IsMinimized() ||
+        other->tabs_->isPrivate() != tabs_->isPrivate()) {
+      continue;
+    }
+    CefRect strip = other->window_->GetBounds();
+    if (other->tabs_on_left_) {
+      strip.width = 224;
+    } else {
+      strip.height = kTabStripHeight + 20;
+    }
+    const CefRefPtr<ChromeUiView>& ui =
+        other->tabs_on_left_ ? other->sidebar_ui_ : other->top_ui_;
+    if (!inside(strip) || !ui) continue;
+    // Only the page knows between which tabs that is. It asks for the tab.
+    ui->ExecuteJavaScript(QStringLiteral("window.thbTakeTab&&thbTakeTab(%1,%2)")
+                              .arg(tab_id)
+                              .arg(other->tabs_on_left_ ? at.y - strip.y
+                                                        : at.x - strip.x));
+    return true;
+  }
+  return false;
 }
 
 void ViewsWindow::buildUi() {
@@ -1919,23 +2184,63 @@ QJsonObject ViewsWindow::clearData(const QJsonObject& params) {
 }
 
 QJsonObject ViewsWindow::suggest(const QJsonObject& params) {
-  QJsonObject reply = SuggestAddresses(paramString(params, "text"), tabs_);
+  const QString text = paramString(params, "text");
+  const Settings& settings = UserData::instance()->settings();
+  const QString engine = settings.search_engine;
+  QJsonObject reply = SuggestAddresses(text, tabs_);
   reply["ok"] = true;
-  const QJsonArray items = reply.value("items").toArray();
-  if (items.isEmpty()) {
+  searches_.cancel();
+  chosen_offer_ = 0;
+  const QJsonArray known = reply.value("items").toArray();
+  if (known.isEmpty()) {
     if (isSuggest(overlay_type_)) closeOverlay();
     return reply;
   }
   // The user has moved on to the page in the meantime.
   if (focus_content_) return reply;
-  QJsonObject shown = params;
-  shown["items"] = items;
-  if (isSuggest(overlay_type_)) {
-    overlay_params_ = shown;
-    sendOverlayOpen();
-  } else {
-    showOverlay("suggest", shown);
+  const auto show = [this, params](const QJsonArray& items) {
+    QJsonObject shown = params;
+    shown["items"] = items;
+    if (isSuggest(overlay_type_)) {
+      overlay_params_ = shown;
+      sendOverlayOpen();
+    } else {
+      showOverlay("suggest", shown);
+    }
+  };
+  if (!settings.search_suggestions || tabs_->isPrivate() ||
+      !SearchSuggestions::mayAsk(text)) {
+    found_searches_.clear();
+    show(known);
+    return reply;
   }
+  // Until the answer is there, what came for the letters before does. Else the
+  // list would shrink and grow with every key.
+  const QString typed = text.simplified();
+  found_searches_.removeIf([&typed](const QString& word) {
+    return !word.startsWith(typed, Qt::CaseInsensitive);
+  });
+  const QJsonArray items = WithSearches(known, text, found_searches_, engine);
+  reply["items"] = items;
+  show(items);
+  searches_.ask(text, engine,
+                [this, text, engine, known, show](const QStringList& found) {
+                  found_searches_ = found;
+                  // Nothing moves under a line that was chosen already.
+                  if (!isSuggest(overlay_type_) || chosen_offer_ || !top_ui_) {
+                    return;
+                  }
+                  const QJsonArray items =
+                      WithSearches(known, text, found, engine);
+                  show(items);
+                  top_ui_->ExecuteJavaScript(
+                      "window.thbOffers&&thbOffers(" +
+                      QString::fromUtf8(
+                          QJsonDocument(QJsonObject{{"text", text},
+                                                    {"items", items}})
+                              .toJson(QJsonDocument::Compact)) +
+                      ")");
+                });
   return reply;
 }
 
@@ -2059,7 +2364,8 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
   overlay_x_ = win.width - frame - overlay_w_ - 8;
   overlay_y_ = chrome_bottom + 2;
   if (type == "tab" || type == "group" || type == "pageinfo" ||
-      type == "favfolder" || type == "favmenu" || isSuggest(type)) {
+      type == "favfolder" || type == "favmenu" || type == "pages" ||
+      (type == "tabsearch" && tabs_on_left_) || isSuggest(type)) {
     overlay_x_ = frame + paramInt(params, "x", overlay_x_ - frame);
     overlay_y_ = frame + paramInt(params, "y", overlay_y_ - frame);
   } else if (type == "prompt") {
@@ -2076,7 +2382,8 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
                           std::max(4, win.width - overlay_w_ - 4));
 
   const bool wants_typing =
-      !passive && (type == "logins" || type == "savelogin");
+      !passive &&
+      (type == "logins" || type == "savelogin" || type == "tabsearch");
   if (!passive && !isSuggest(type)) {
     // Pages ask for permissions while the user is typing into them. Taking the
     // focus then would send the rest of the text to the toolbar.
@@ -2294,6 +2601,9 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
     o["name"] = d.name;
     o["path"] = d.path;
     o["state"] = d.state;
+    o["paused"] = d.paused;
+    o["note"] = d.note;
+    o["again"] = d.url.startsWith("http");
     o["received"] = static_cast<double>(d.received);
     o["total"] = static_cast<double>(d.total);
     dl_array.append(o);
@@ -2342,6 +2652,19 @@ QJsonObject ViewsWindow::stateJson(bool full) const {
     state["history"] = data->historyJson(QString(), 120);
     state["historySize"] = static_cast<int>(data->history().size());
     state["workspaces"] = data->workspacesJson();
+    state["closed"] = tabs->closedJson();
+    QJsonArray others;
+    for (const BrowserTabs* window : AllTabs::instance()->windows()) {
+      if (window == tabs || window->isPrivate() != tabs->isPrivate()) continue;
+      for (const BrowserTab* tab : window->tabList()) {
+        if (tab->isAside()) break;
+        others.append(QJsonObject{{"id", tab->id()},
+                                  {"title", shownTitle(tab)},
+                                  {"url", tab->url()},
+                                  {"favicon", tab->faviconUrl()}});
+      }
+    }
+    state["otherTabs"] = others;
   }
   QJsonObject phone = PhoneLink::instance()->json();
   if (!full) phone.remove("tabs");
@@ -2411,6 +2734,45 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     }
   } else if (op == "close") {
     tabs->closeTabById(paramInt(params, "id"));
+  } else if (op == "closeOthers" || op == "closeBehind") {
+    tabs->closeOtherTabs(paramInt(params, "id"), op == "closeBehind");
+  } else if (op == "reopenClosed") {
+    focus_content_ = true;
+    if (!tabs->reopenClosedTab(paramInt(params, "key", 0))) {
+      return errorReply("nothing to reopen");
+    }
+  } else if (op == "favoriteAll") {
+    favoriteAll();
+  } else if (op == "drop") {
+    return drop(params);
+  } else if (op == "takeTab") {
+    const int id = paramInt(params, "id");
+    BrowserTabs* from = AllTabs::instance()->windowOfTab(id);
+    if (from && from != tabs) {
+      for (ViewsWindow* window : std::as_const(g_windows)) {
+        if (window->tabs_ == from) window->yieldFocus();
+      }
+      tabs->takeOver(from, id, paramInt(params, "index", -1), true);
+      if (window_) {
+        window_->Activate();
+        window_->BringToTop();
+      }
+    }
+  } else if (op == "openPages") {
+    // The pages to go back or forward to, for the button that was held down.
+    const BrowserTab* tab = tabs->activeTab();
+    const QJsonArray pages =
+        tab ? tab->entries(paramInt(params, "direction") < 0 ? -1 : 1)
+            : QJsonArray();
+    if (pages.isEmpty()) return errorReply("no pages");
+    QJsonObject shown = params;
+    shown["items"] = pages;
+    showOverlay("pages", shown);
+  } else if (op == "goPage") {
+    if (BrowserTab* tab = tabs->activeTab()) {
+      tab->goAway(paramInt(params, "steps", 0));
+    }
+    focusContent();
   } else if (op == "moveTab") {
     tabs->moveTabById(paramInt(params, "id"), paramInt(params, "index", 0));
   } else if (op == "newTab") {
@@ -2533,52 +2895,26 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     focus_content_ = false;
   } else if (op == "suggest") {
     return suggest(params);
+  } else if (op == "suggestForget") {
+    data->forgetAddress(paramString(params, "url"));
+    if (top_ui_) {
+      top_ui_->ExecuteJavaScript("window.thbAskAgain&&thbAskAgain()");
+    }
+    return reply;
   } else if (op == "suggestSelect") {
+    chosen_offer_ = paramInt(params, "index", 0);
     if (isSuggest(overlay_type_) && overlay_ui_) {
       overlay_ui_->ExecuteJavaScript(QStringLiteral("window.thbSelect&&thbSelect(%1)")
                                          .arg(paramInt(params, "index")));
     }
     return reply;
   } else if (op == "printPdf") {
-    BrowserTab* tab = tabs->activeTab();
-    CefRefPtr<CefBrowser> browser = tab ? tab->browser() : nullptr;
-    if (!browser) return errorReply("인쇄할 페이지가 없습니다");
-    QString raw = tab->title().trimmed();
-    if (raw.isEmpty()) raw = QUrl(tab->url()).host();
-    if (raw.isEmpty()) raw = "page";
-    QString safe;
-    for (const QChar c : raw) {
-      if (c.isLetterOrNumber() || c == ' ' || c == '-' || c == '_') {
-        safe.append(c);
-      } else {
-        safe.append('_');
-      }
-    }
-    safe = safe.trimmed();
-    while (safe.contains("  ")) safe.replace("  ", " ");
-    if (safe.isEmpty()) safe = "page";
-    if (safe.size() > 80) safe = safe.left(80);
-    const QString dir_path = DownloadsDir();
-    QString candidate = QDir(dir_path).filePath(safe + ".pdf");
-    int n = 1;
-    while (QFileInfo::exists(candidate)) {
-      candidate = QDir(dir_path).filePath(
-          QStringLiteral("%1 (%2).pdf").arg(safe).arg(n++));
-    }
-    static qint64 next_pdf_id = -1;
-    DownloadEntry entry;
-    entry.id = next_pdf_id--;
-    entry.is_private = tabs->isPrivate();
-    entry.name = QFileInfo(candidate).fileName();
-    entry.path = candidate;
-    entry.state = "in_progress";
-    AllTabs::instance()->updateDownload(entry, tabs);
-    CefPdfPrintSettings settings;
-    settings.print_background = true;
-    browser->GetHost()->PrintToPDF(
-        candidate.toStdString(), settings,
-        new PdfPrintCallback(entry));
-    reply["path"] = candidate;
+    savePage(PageFile::kPdf);
+  } else if (op == "savePage") {
+    savePage(PageFile::kPage);
+  } else if (op == "capture") {
+    savePage(paramBool(params, "whole") ? PageFile::kLongPicture
+                                        : PageFile::kPicture);
   } else if (op == "openSettings") {
     const QString section = paramString(params, "section");
     tabs->createTab(section.isEmpty() ? QString(kSettingsUrl)
@@ -2637,6 +2973,21 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
       return errorReply("파일을 찾을 수 없습니다");
     }
     OpenInDesktop(d->path, op == "showDownload");
+  } else if (op == "pauseDownload") {
+    AllTabs::instance()->pauseDownload(paramString(params, "id").toLongLong(),
+                                       paramBool(params, "pause"));
+  } else if (op == "retryDownload") {
+    const DownloadEntry* d = AllTabs::instance()->download(
+        paramString(params, "id").toLongLong());
+    BrowserTab* tab = tabs->activeTab();
+    if (!d || !d->url.startsWith("http") || !tab || !tab->browser()) {
+      return errorReply("nothing to download");
+    }
+    const QString url = d->url;
+    AllTabs::instance()->forgetDownload(d->id);
+    tab->browser()->GetHost()->StartDownload(url.toStdString());
+  } else if (op == "forgetDownload") {
+    AllTabs::instance()->forgetDownload(paramString(params, "id").toLongLong());
   } else if (op == "cancelDownload") {
     AllTabs::instance()->cancelDownload(
         paramString(params, "id").toLongLong());
@@ -2796,6 +3147,15 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
                     new TranslatorUpdate(operation));
     reply["operation"] = operation;
     return reply;
+  } else if (op == "setShortcut") {
+    const QString error =
+        data->setShortcut(paramInt(params, "index"), paramString(params, "title"),
+                          paramString(params, "url"));
+    if (!error.isEmpty()) return errorReply(error);
+  } else if (op == "moveShortcut") {
+    data->moveShortcut(paramInt(params, "from"), paramInt(params, "to"));
+  } else if (op == "removeShortcut") {
+    data->removeShortcut(paramInt(params, "index"));
   } else if (op == "removeHistory") {
     data->removeVisit(paramString(params, "url"),
                       paramString(params, "time").toLongLong());
@@ -2882,6 +3242,12 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     if (params.contains("url")) options.urls = {paramString(params, "url")};
     open(options);
   } else if (op == "tabToWindow") {
+    if (params.contains("px") &&
+        dropTabElsewhere(paramInt(params, "id"),
+                         CefPoint(paramInt(params, "px"),
+                                  paramInt(params, "py")))) {
+      return reply;
+    }
     WindowOptions options;
     options.is_private = tabs->isPrivate();
     options.take_tab = paramInt(params, "id");
@@ -2889,7 +3255,8 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
       options.has_place = true;
       options.place = {paramInt(params, "x"), paramInt(params, "y")};
     }
-    if (tabs->tabById(options.take_tab) && tabs->tabList().size() > 1) {
+    // The only one would leave an empty window behind.
+    if (tabs->tabById(options.take_tab) && tabs->stripCount() > 1) {
       open(options);
     }
   } else if (op == "pinTab") {
@@ -2940,6 +3307,11 @@ QJsonObject ViewsWindow::handleChromeApi(const QString& path,
       return state;
     }
     QJsonObject state = stateJson(paramBool(params, "full") && !limited);
+    // For the new tab page.
+    if (!tabs_->isPrivate()) {
+      state["shortcuts"] = UserData::instance()->shortcutsJson();
+    }
+    state["limited"] = limited;
     if (limited) {
       state["vault"] = QJsonObject{{"state", "hidden"}};
       state["phone"] = QJsonObject{{"state", "hidden"}};
@@ -2957,6 +3329,8 @@ QJsonObject ViewsWindow::handleChromeApi(const QString& path,
 }
 
 void ViewsWindow::OnWindowDestroyed(CefRefPtr<CefWindow> window) {
+  link_address_.detach();
+  searches_.cancel();
   overlay_controller_ = nullptr;
   overlay_ui_ = nullptr;
   overlay_view_ = nullptr;

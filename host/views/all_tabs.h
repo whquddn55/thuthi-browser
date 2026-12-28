@@ -33,7 +33,10 @@ struct DownloadEntry {
   bool is_private = false;
   QString name;
   QString path;
-  QString state;  // in_progress | completed | canceled
+  QString state;  // in_progress | completed | canceled | failed
+  bool paused = false;
+  QString url;   // where to get it again
+  QString note;  // more about how it went
   qint64 received = 0;
   qint64 total = 0;
 };
@@ -84,10 +87,14 @@ class AllTabs : public QObject {
   CefRefPtr<CefRequestContext> context(bool is_private) const;
   QList<CefRefPtr<CefRequestContext>> contexts() const;
 
-  // Recently closed tabs ({url}) and windows ({tabs, groups, active}), newest
-  // last.
-  void addRecentlyClosed(const QJsonObject& entry);
-  QJsonObject takeRecentlyClosed();
+  // Recently closed tabs ({url, title, favicon, window, index, groupId, pinned})
+  // and windows ({tabs, groups, active}), newest last. Each gets a {key} to ask
+  // for it by, and the {time} it was closed.
+  void addRecentlyClosed(const QJsonObject& entry) {
+    addTo(recently_closed_, entry);
+  }
+  QList<QJsonObject>& recentlyClosed() { return recently_closed_; }
+  static void addTo(QList<QJsonObject>& closed, QJsonObject entry);
   void forgetRecentlyClosed() { recently_closed_.clear(); }
 
   const QList<AgentSession>& agentSessions() const { return agents_; }
@@ -125,6 +132,8 @@ class AllTabs : public QObject {
   void setDownloadCallback(qint64 id,
                            CefRefPtr<CefDownloadItemCallback> callback);
   void cancelDownload(qint64 id);
+  void pauseDownload(qint64 id, bool pause);
+  void forgetDownload(qint64 id);
   void clearFinishedDownloads(bool is_private);
 
  signals:

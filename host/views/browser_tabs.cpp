@@ -101,6 +101,10 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
           [this, tab]() { emit loginShown(tab->id()); });
   connect(tab, &BrowserTab::loginMade, this,
           [this, tab]() { emit loginMade(tab->id()); });
+  connect(tab, &BrowserTab::linkPointed, this,
+          [this, tab](const QString& url) { emit linkPointed(tab->id(), url); });
+  connect(tab, &BrowserTab::somethingDragged, this,
+          &BrowserTabs::somethingDragged);
   connect(tab, &BrowserTab::textsToTranslate, this,
           [this, tab](const QString& frame, const QString& json) {
             emit textsToTranslate(tab->id(), frame, json);
@@ -368,19 +372,45 @@ void BrowserTabs::restoreSession(const QJsonObject& session) {
   setActiveIndex(active_index);
 }
 
-void BrowserTabs::reopenClosedTab() {
-  QJsonObject entry;
-  if (is_private_) {
-    if (!closed_.isEmpty()) entry = closed_.takeLast();
-  } else {
-    entry = AllTabs::instance()->takeRecentlyClosed();
+QList<QJsonObject>& BrowserTabs::closedList() const {
+  return is_private_ ? closed_ : AllTabs::instance()->recentlyClosed();
+}
+
+QJsonArray BrowserTabs::closedJson() const {
+  QJsonArray found;
+  const QList<QJsonObject>& closed = closedList();
+  for (auto it = closed.crbegin(); it != closed.crend(); ++it) {
+    QJsonObject o;
+    for (const char* key : {"key", "title", "url", "favicon", "time"}) {
+      if (it->contains(key)) o[key] = it->value(key);
+    }
+    if (const int tabs = it->value("tabs").toArray().size()) o["tabs"] = tabs;
+    found.append(o);
   }
+  return found;
+}
+
+bool BrowserTabs::reopenClosedTab(int key) {
+  QList<QJsonObject>& closed = closedList();
+  int at = closed.size() - 1;
+  while (key && at >= 0 && closed.at(at).value("key").toInt() != key) --at;
+  if (at < 0) return false;
+  const QJsonObject entry = closed.takeAt(at);
   const QString url = entry.value("url").toString();
-  if (!url.isEmpty()) {
-    createTab(url);
-  } else if (!entry.isEmpty()) {
+  if (url.isEmpty()) {
     emit windowReopened(entry);
+    return true;
   }
+  const int id = openTab(url, TabOptions())->id();
+  // Back to where it was, as far as that is still there.
+  if (entry.value("window").toInt() == window_id_) {
+    if (groupById(entry.value("groupId").toInt())) {
+      setTabGroup(id, entry.value("groupId").toInt());
+    }
+    if (entry.value("pinned").toBool()) setTabPinned(id, true);
+    moveTabById(id, entry.value("index").toInt());
+  }
+  return true;
 }
 
 void BrowserTabs::activateRelative(int offset) {
@@ -424,17 +454,32 @@ void BrowserTabs::closeTab(int index) {
   if (!tab->isAside() && !tab->url().isEmpty() &&
       !tab->url().startsWith("thb://chrome/newtab") &&
       tab->url() != "about:blank") {
-    const QJsonObject entry{{"url", tab->url()}};
-    if (is_private_) {
-      closed_.append(entry);
-    } else {
-      AllTabs::instance()->addRecentlyClosed(entry);
-    }
+    AllTabs::addTo(closedList(), QJsonObject{{"url", tab->url()},
+                                             {"title", tab->title()},
+                                             {"favicon", tab->faviconUrl()},
+                                             {"window", window_id_},
+                                             {"index", index},
+                                             {"groupId", tab->groupId()},
+                                             {"pinned", tab->pinned()}});
   }
   emit tabWillLeave(tabId);
   removeAt(index);
   emit tabClosed(tabId);
   tab->closeForGood();
+}
+
+void BrowserTabs::closeOtherTabs(int id, bool only_behind) {
+  BrowserTab* kept = tabById(id);
+  if (!kept || kept->isAside()) return;
+  if (!kept->isActive()) setActiveById(id);
+  // From the end, so that reopening them one by one puts each in its place.
+  for (int i = stripCount() - 1; i >= 0; --i) {
+    if (tabs_.at(i) == kept) {
+      if (only_behind) return;
+    } else if (!tabs_.at(i)->pinned()) {
+      closeTab(i);
+    }
+  }
 }
 
 void BrowserTabs::removeAt(int index) {

@@ -144,6 +144,7 @@ void UserData::load() {
     settings_.search_engine = "google";
   }
   text("theme", settings_.theme, {"system", "light", "dark"});
+  flag("searchSuggestions", settings_.search_suggestions);
   flag("newTabBlank", settings_.new_tab_blank);
   flag("restoreTabs", settings_.restore_tabs);
   flag("parallelBrowser", settings_.parallel_browser);
@@ -157,6 +158,24 @@ void UserData::load() {
   settings_.lock_vault = saved.value("lockVault").toInt(settings_.lock_vault);
   settings_.download_dir = saved.value("downloadDir").toString();
   settings_.translate_to = saved.value("translateTo").toString("ko");
+
+  if (root.contains("shortcuts")) {
+    for (const QJsonValue& v : root.value("shortcuts").toArray()) {
+      const QJsonObject o = v.toObject();
+      shortcuts_.append({o.value("title").toString(),
+                         o.value("url").toString(),
+                         o.value("favicon").toString()});
+    }
+  } else {
+    shortcuts_ = {
+        {"YouTube", "https://www.youtube.com/", QString()},
+        {"NAVER", "https://www.naver.com/", QString()},
+        {"GitHub", "https://github.com/", QString()},
+        {QStringLiteral("위키백과"), "https://ko.wikipedia.org/", QString()},
+        {"Gmail", "https://mail.google.com/", QString()},
+        {"Google", "https://www.google.com/", QString()},
+    };
+  }
 
   // With a single window its tabs were in the session itself.
   const QJsonObject session = root.value("session").toObject();
@@ -188,6 +207,7 @@ void UserData::applySettings() {
 QJsonObject UserData::settingsJson() const {
   QJsonObject o;
   o["searchEngine"] = settings_.search_engine;
+  o["searchSuggestions"] = settings_.search_suggestions;
   o["newTabBlank"] = settings_.new_tab_blank;
   o["restoreTabs"] = settings_.restore_tabs;
   o["parallelBrowser"] = settings_.parallel_browser;
@@ -208,6 +228,8 @@ QJsonObject UserData::settingsJson() const {
 QString UserData::setSetting(const QString& key, const QString& value) {
   const bool on = value == "1" || value == "true";
   bool* const flag = key == "newTabBlank"       ? &settings_.new_tab_blank
+                     : key == "searchSuggestions"
+                         ? &settings_.search_suggestions
                      : key == "restoreTabs"     ? &settings_.restore_tabs
                      : key == "parallelBrowser" ? &settings_.parallel_browser
                      : key == "sleepTabs"       ? &settings_.sleep_tabs
@@ -526,6 +548,14 @@ void UserData::removeVisit(const QString& url, qint64 time) {
   emit changed();
 }
 
+void UserData::forgetAddress(const QString& url) {
+  if (!history_.removeIf([&url](const Visit& v) { return v.url == url; })) {
+    return;
+  }
+  saveHistory();
+  emit changed();
+}
+
 void UserData::clearHistory(qint64 since) {
   history_.removeIf([since](const Visit& v) { return v.time >= since; });
   AllTabs::instance()->forgetRecentlyClosed();
@@ -554,6 +584,86 @@ void UserData::writeHistory() {
   WriteJson(HistoryPath(), QJsonDocument(historyJson(QString(), kMaxVisits)));
   WriteJson(SitesPath(),
             QJsonDocument(QJsonArray::fromStringList(seen_origins_.values())));
+}
+
+// ---------------------------------------------------------------- shortcuts
+
+namespace {
+constexpr int kMaxShortcuts = 12;
+}
+
+QJsonArray UserData::shortcutsJson() const {
+  QJsonArray array;
+  for (const StartTile& shortcut : shortcuts_) {
+    QJsonObject o;
+    o["title"] = shortcut.title;
+    o["url"] = shortcut.url;
+    if (!shortcut.favicon.isEmpty()) o["favicon"] = shortcut.favicon;
+    array.append(o);
+  }
+  return array;
+}
+
+QString UserData::setShortcut(int index, const QString& title,
+                              const QString& url) {
+  if (index >= shortcuts_.size()) return "no such shortcut";
+  if (index < 0 && shortcuts_.size() >= kMaxShortcuts) {
+    return QStringLiteral("바로 가기는 %1개까지 둘 수 있습니다")
+        .arg(kMaxShortcuts);
+  }
+  const QUrl address(NormalizeUrl(url));
+  if ((address.scheme() != "https" && address.scheme() != "http") ||
+      address.host().isEmpty()) {
+    return QStringLiteral("주소를 확인하세요");
+  }
+  StartTile next;
+  next.url = address.toString(QUrl::FullyEncoded);
+  next.title = title.trimmed().isEmpty() ? address.host() : title.trimmed();
+  if (index < 0) {
+    shortcuts_.append(next);
+    index = shortcuts_.size() - 1;
+  } else {
+    if (QUrl(shortcuts_.at(index).url).host() == address.host()) {
+      next.favicon = shortcuts_.at(index).favicon;
+    }
+    shortcuts_[index] = next;
+  }
+  for (const Favorite& item : std::as_const(favorites_)) {
+    if (next.favicon.isEmpty() && !item.favicon.isEmpty() &&
+        QUrl(item.url).host() == address.host()) {
+      shortcuts_[index].favicon = item.favicon;
+      break;
+    }
+  }
+  save();
+  return QString();
+}
+
+void UserData::moveShortcut(int from, int to) {
+  if (from < 0 || to < 0 || from >= shortcuts_.size() ||
+      to >= shortcuts_.size()) {
+    return;
+  }
+  shortcuts_.move(from, to);
+  save();
+}
+
+void UserData::removeShortcut(int index) {
+  if (index < 0 || index >= shortcuts_.size()) return;
+  shortcuts_.removeAt(index);
+  save();
+}
+
+void UserData::noteFavicon(const QString& url, const QString& favicon) {
+  const QString host = QUrl(url).host();
+  for (StartTile& shortcut : shortcuts_) {
+    if (host.isEmpty() || QUrl(shortcut.url).host() != host ||
+        shortcut.favicon == favicon) {
+      continue;
+    }
+    shortcut.favicon = favicon;
+    save();
+  }
 }
 
 // --------------------------------------------------------------- workspaces
@@ -603,6 +713,7 @@ void UserData::saveNow() {
   root["version"] = kVersion;
   root["favorites"] = favoritesJson();
   root["workspaces"] = workspacesJson();
+  root["shortcuts"] = shortcutsJson();
   root["settings"] = settingsJson();
   if (session_windows_) {
     root["session"] = QJsonObject{{"windows", session_windows_()}};

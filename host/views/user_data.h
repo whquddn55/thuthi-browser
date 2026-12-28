@@ -33,8 +33,17 @@ struct Workspace {
   QStringList urls;
 };
 
+// A tile of the new tab page.
+struct StartTile {
+  QString title;
+  QString url;
+  QString favicon;  // data: URL, once the site was visited
+};
+
 struct Settings {
   QString search_engine = "google";
+  // Ask it how a search may go on while it is being typed.
+  bool search_suggestions = true;
   bool new_tab_blank = false;
   bool restore_tabs = true;
   bool parallel_browser = false;
@@ -107,6 +116,17 @@ class UserData : public QObject {
   // Everything since |since| (ms), or all of it for 0.
   void clearHistory(qint64 since = 0);
 
+  // The same without asking for the time: every visit to |url|.
+  void forgetAddress(const QString& url);
+
+  QJsonArray shortcutsJson() const;
+  // Empty when fine, else what is wrong. |index| -1 adds one.
+  QString setShortcut(int index, const QString& title, const QString& url);
+  void moveShortcut(int from, int to);
+  void removeShortcut(int index);
+  // The icon of the site at |url|, seen just now.
+  void noteFavicon(const QString& url, const QString& favicon);
+
   const QList<Workspace>& workspaces() const { return workspaces_; }
   QJsonArray workspacesJson() const;
   int addWorkspace(const QString& name, const QStringList& urls);
@@ -146,6 +166,7 @@ class UserData : public QObject {
   QSet<QString> seen_origins_;
   QList<Workspace> workspaces_;
   int next_workspace_id_ = 1;
+  QList<StartTile> shortcuts_;
   QJsonArray saved_windows_;
   QJsonObject saved_geometry_;
   std::function<QJsonArray()> session_windows_;

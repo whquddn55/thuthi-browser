@@ -71,27 +71,57 @@
     width: 100%;
     margin-top: 30px;
   }
-  .shortcut {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
+  .shortcut { position: relative; min-width: 0; border-radius: 12px; }
+  .shortcut > :is(a, .add) {
+    width: 100%;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
     padding: 12px 4px 10px;
     border-radius: 12px;
-    text-decoration: none;
-    color: var(--text);
-    font-size: var(--f2);
+    text-decoration: none; color: var(--text); font-size: var(--f2);
     transition: background var(--fast);
   }
-  .shortcut:hover { background: light-dark(rgba(255, 255, 255, .75), var(--hover)); }
+  .shortcut > :is(a, .add):hover { background: light-dark(rgba(255, 255, 255, .75), var(--hover)); }
   .brand, .search, .shortcut, .private { animation: thb-rise var(--slow) backwards; }
   .search { animation-delay: 30ms; }
   .shortcut { animation-delay: calc(60ms + var(--n, 0) * 25ms); }
-  .shortcut:nth-child(2) { --n: 1; } .shortcut:nth-child(3) { --n: 2; } .shortcut:nth-child(4) { --n: 3; }
-  .shortcut:nth-child(5) { --n: 4; } .shortcut:nth-child(6) { --n: 5; }
+  .still .shortcut { animation: none; }
   .shortcut .tile { transition: transform var(--fast); }
-  .shortcut:hover .tile { transform: translateY(-2px); }
-  .shortcut:active .tile { transform: scale(.94); }
+  .shortcut :is(a, .add):hover .tile { transform: translateY(-2px); }
+  .shortcut :is(a, .add):active .tile { transform: scale(.94); }
+  .edit {
+    position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; border-radius: var(--r2);
+    display: flex; align-items: center; justify-content: center; color: var(--muted); opacity: 0;
+    transition: opacity var(--fast), background var(--fast);
+  }
+  .shortcut:hover .edit, .edit:focus-visible { opacity: 1; }
+  .edit:hover { background: var(--pressed); color: var(--text); }
+  .edit svg { width: 16px; height: 16px; }
+  .shortcut.moving { opacity: .4; }
+  .shortcut.before { box-shadow: -2px 0 0 0 var(--accent); }
+  .shortcut.behind { box-shadow: 2px 0 0 0 var(--accent); }
+
+  dialog {
+    width: 340px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r4);
+    background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: var(--f2);
+  }
+  dialog[open] { animation: thb-drop var(--slow); }
+  dialog::backdrop { background: rgba(0, 0, 0, .28); }
+  dialog form { padding: var(--s4); display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: var(--s3) var(--s2); }
+  dialog h2 { grid-column: 1 / -1; margin: 0; font-size: var(--f4); font-weight: 600; }
+  dialog label { color: var(--muted); }
+  dialog input {
+    height: var(--h3); min-width: 0; padding: 0 var(--s2); border: 1px solid var(--line-strong); border-radius: var(--r2);
+    background: var(--raised);
+  }
+  dialog input:focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
+  dialog p { grid-column: 1 / -1; margin: 0; color: var(--danger); }
+  dialog p:empty { display: none; }
+  .actions { grid-column: 1 / -1; display: flex; gap: var(--s2); }
+  .actions span { flex: 1; }
+  .actions button { height: var(--h3); padding: 0 var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r2); background: var(--raised); }
+  .actions button:hover { border-color: var(--muted); }
+  .actions .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .actions .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
   .private { max-width: 460px; margin: 30px 0 0; color: var(--muted); font-size: var(--f3); line-height: 1.7; text-align: center; }
   :root[data-private] body { background: linear-gradient(180deg, #24262b, #1a1b1e); }
   .shortcut .tile {
@@ -103,6 +133,9 @@
     font-weight: 700;
     box-shadow: 0 2px 6px rgba(30,50,90,.14);
   }
+  .tile.icon { background: var(--raised); border: 1px solid var(--line); color: var(--muted); }
+  .tile.icon img { width: 24px; height: 24px; }
+  .tile.icon svg { width: 18px; height: 18px; }
   .shortcut span.label { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .footer { margin-top: auto; padding: 18px 0 16px; color: var(--muted); font-size: var(--f1); }
   @media (max-width: 560px) {
@@ -136,43 +169,124 @@
       <button type="submit">검색</button>
     </form>
     <p class="private" id="private" hidden>시크릿 창입니다. 여기서 본 페이지와 로그인은 시크릿 창을 모두 닫으면 사라지고, 방문 기록에도 남지 않습니다. 내려받은 파일과 추가한 즐겨찾기는 남습니다.</p>
-    <div class="shortcuts" id="shortcuts">
-      <a class="shortcut" href="https://www.youtube.com/">
-        <span class="tile" style="background:#ff3b30">▶</span><span class="label">YouTube</span>
-      </a>
-      <a class="shortcut" href="https://www.naver.com/">
-        <span class="tile" style="background:#03c75a">N</span><span class="label">NAVER</span>
-      </a>
-      <a class="shortcut" href="https://github.com/">
-        <span class="tile" style="background:#24292f">G</span><span class="label">GitHub</span>
-      </a>
-      <a class="shortcut" href="https://ko.wikipedia.org/">
-        <span class="tile" style="background:#4d4d4d">W</span><span class="label">위키백과</span>
-      </a>
-      <a class="shortcut" href="https://mail.google.com/">
-        <span class="tile" style="background:#ea4335">M</span><span class="label">Gmail</span>
-      </a>
-      <a class="shortcut" href="https://www.bing.com/">
-        <span class="tile" style="background:#0f8bd8">b</span><span class="label">Bing</span>
-      </a>
-    </div>
+    <div class="shortcuts" id="shortcuts"></div>
   </div>
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <form id="editorForm" autocomplete="off">
+      <h2 id="editorTitle"></h2>
+      <label for="siteTitle">이름</label><input id="siteTitle" spellcheck="false" placeholder="비워 두면 주소를 씁니다">
+      <label for="siteUrl">주소</label><input id="siteUrl" spellcheck="false" placeholder="example.com">
+      <p id="editorNote" role="alert"></p>
+      <div class="actions"><button type="button" id="removeSite">삭제</button><span></span><button type="button" id="cancelSite">취소</button><button type="submit" class="primary">완료</button></div>
+    </form>
+  </dialog>
   <div class="footer">thuthi-browser</div>
   <script>
-    fetch('/api/state').then((r) => r.json()).then((s) => {
-      if (s.private) {
-        document.documentElement.dataset.private = '';
-        document.getElementById('private').hidden = false;
-        document.getElementById('shortcuts').hidden = true;
-      }
-      const name = { bing: 'Bing', google: 'Google', naver: 'NAVER' }[s.settings.searchEngine];
-      if (name) document.getElementById('q').placeholder = `${name}에서 검색하거나 주소 입력`;
-    }).catch(() => {});
-    document.getElementById('searchForm').addEventListener('submit', (ev) => {
+    const el = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const act = (op, params) => fetch('/api/action?' + new URLSearchParams({ op, ...params })).then((r) => r.json()).catch(() => null);
+
+    // ---------- shortcuts ----------
+    const MOST = 12;
+    // Until the site was visited and its icon is known.
+    const KNOWN = { 'youtube.com': '#e02424', 'naver.com': '#03a64a', 'github.com': '#24292f', 'ko.wikipedia.org': '#4d4d4d', 'mail.google.com': '#d93025', 'google.com': '#1a73e8' };
+    const COLORS = ['#d93f3f', '#c2571a', '#8a6d00', '#2f7d3b', '#0b7a75', '#1f6fc2', '#5b5bd6', '#a13fb5', '#5f6368'];
+    let sites = [];
+    let editable = false;
+    let editing = -1;
+    const colorOf = (host) => KNOWN[host] || COLORS[[...host].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
+    function draw() {
+      const tile = (site, i) => {
+        const host = URL.canParse(site.url) ? new URL(site.url).host.replace(/^(www|m)\./, '') : site.url;
+        const face = site.favicon ? `<span class="tile icon"><img src="${esc(site.favicon)}" alt="" draggable="false"></span>`
+          : `<span class="tile" style="background:${colorOf(host)}">${esc([...(site.title || host)][0].toUpperCase())}</span>`;
+        return `<div class="shortcut" style="--n:${i}" data-index="${i}"><a href="${esc(site.url)}" title="${esc(site.title)}&#10;${esc(site.url)}">${face}<span class="label">${esc(site.title)}</span></a>` +
+          (editable ? `<button class="edit" data-edit="${i}" title="바로 가기 수정" aria-label="${esc(site.title)} 바로 가기 수정"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.6" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.4" cy="8" r="1.2"/></svg></button>` : '') + `</div>`;
+      };
+      const html = sites.map(tile).join('') + (editable && sites.length < MOST
+        ? `<div class="shortcut" style="--n:${sites.length}"><button class="add" data-edit="-1"><span class="tile icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></span><span class="label">추가</span></button></div>` : '');
+      const box = el('shortcuts');
+      if (box.drawn === html) return;
+      if (box.drawn) box.classList.add('still');
+      box.drawn = html;
+      box.innerHTML = html;
+    }
+    function edit(index) {
+      const site = sites[editing = index];
+      el('editorTitle').textContent = site ? '바로 가기 수정' : '바로 가기 추가';
+      el('siteTitle').value = site ? site.title : '';
+      el('siteUrl').value = site ? site.url : '';
+      el('editorNote').textContent = '';
+      el('removeSite').hidden = !site;
+      el('editor').showModal();
+      el(site ? 'siteTitle' : 'siteUrl').focus();
+    }
+    async function change(op, params) {
+      const reply = await act(op, params);
+      if (!reply || !reply.ok) { el('editorNote').textContent = (reply && reply.error) || '바꾸지 못했습니다'; return; }
+      el('editor').close();
+      load();
+    }
+    el('shortcuts').addEventListener('click', (ev) => {
+      const button = ev.target.closest('[data-edit]');
+      if (button) edit(Number(button.dataset.edit));
+    });
+    el('editorForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const q = document.getElementById('q').value.trim();
-      if (!q) return;
-      fetch('/api/action?' + new URLSearchParams({ op: 'navigate', url: q }));
+      change('setShortcut', { index: editing, title: el('siteTitle').value, url: el('siteUrl').value.trim() });
+    });
+    el('removeSite').addEventListener('click', () => change('removeShortcut', { index: editing }));
+    el('cancelSite').addEventListener('click', () => el('editor').close());
+    el('editor').addEventListener('mousedown', (ev) => { if (ev.target === el('editor')) el('editor').close(); });
+
+    // Dragged onto another one, a shortcut takes its place. Elsewhere it is a link.
+    let dragged = -1;
+    const over = (ev) => { const at = ev.target.closest && ev.target.closest('[data-index]'); return at ? Number(at.dataset.index) : -1; };
+    el('shortcuts').addEventListener('dragstart', (ev) => { dragged = editable ? over(ev) : -1; });
+    el('shortcuts').addEventListener('dragend', () => { dragged = -1; draw(); mark(-1); });
+    const mark = (to) => { for (const s of document.querySelectorAll('[data-index]')) {
+      const i = Number(s.dataset.index);
+      s.classList.toggle('moving', i === dragged);
+      s.classList.toggle('before', to >= 0 && to === i && to < dragged);
+      s.classList.toggle('behind', to >= 0 && to === i && to > dragged);
+    } };
+    el('shortcuts').addEventListener('dragover', (ev) => {
+      if (dragged < 0) return;
+      ev.preventDefault();
+      mark(over(ev));
+    });
+    el('shortcuts').addEventListener('drop', (ev) => {
+      const to = over(ev);
+      if (dragged < 0) return;
+      ev.preventDefault();
+      if (to < 0 || to === dragged) return;
+      const from = dragged;
+      sites.splice(to, 0, ...sites.splice(from, 1));
+      dragged = -1;
+      draw();
+      act('moveShortcut', { from, to });
+    });
+
+    function load() {
+      fetch('/api/state').then((r) => r.json()).then((s) => {
+        if (s.private) {
+          document.documentElement.dataset.private = '';
+          el('private').hidden = false;
+        }
+        sites = s.shortcuts || [];
+        editable = !s.private && !s.limited;
+        draw();
+        const name = { bing: 'Bing', google: 'Google', naver: 'NAVER' }[s.settings.searchEngine];
+        if (name) el('q').placeholder = `${name}에서 검색하거나 주소 입력`;
+      }).catch(() => {});
+    }
+    load();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !el('editor').open) load(); });
+
+    el('searchForm').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const url = el('q').value.trim();
+      if (url) act('navigate', { url });
     });
   </script>
 </body>

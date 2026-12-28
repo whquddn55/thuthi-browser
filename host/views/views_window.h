@@ -10,6 +10,9 @@
 #include <functional>
 
 #include "chrome_ui.h"
+#include "link_address.h"
+#include "page_files.h"
+#include "search_suggestions.h"
 #include "include/cef_browser.h"
 #include "include/views/cef_box_layout.h"
 #include "include/views/cef_overlay_controller.h"
@@ -107,6 +110,19 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   QJsonObject clearData(const QJsonObject& params);
   // Shows what the address bar offers for the text in it.
   QJsonObject suggest(const QJsonObject& params);
+  // Shows where the link under the pointer leads.
+  void showLink(int tab_id, const QString& url);
+  void copyImage(int tab_id, const QString& url);
+  void openFile();
+  // Where the user keeps downloads, or where they say.
+  void savePage(PageFile kind);
+  // All tabs of the window into a new folder.
+  void favoriteAll();
+  // A link, text or files dropped on the chrome: {text, title, files, onto}.
+  QJsonObject drop(const QJsonObject& params);
+  QStringList droppedUrls(const QJsonObject& params) const;
+  // A tab let go of at |at| on the screen. False when no window takes it.
+  bool dropTabElsewhere(int tab_id, const CefPoint& at);
   // Asks for a file or a folder; |done| is not called when cancelled.
   void chooseFile(cef_file_dialog_mode_t mode, const QString& title,
                   const QString& start, const QString& filter,
@@ -116,6 +132,9 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   void registerAccelerators();
   void runShortcut(const QString& name);
   void openNewTab();
+  // Another window comes to the front. Asking for the focus of a page here
+  // would bring this one back.
+  void yieldFocus();
   void focusContent();
   void focusAddress();
   // The page the user is looking at: the active tab, or an agent's while their
@@ -222,7 +241,13 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   int overlay_y_ = 0;
   int overlay_w_ = 0;
 
+  LinkAddress link_address_;
+  SearchSuggestions searches_;
+  QStringList found_searches_;  // the last answer
+  int chosen_offer_ = 0;        // the line of the address bar's list
+
   bool focus_content_ = true;    // where focus belongs once a tab is ready
+  bool yielding_ = false;
   QString offered_login_;  // the page a login was last offered for
   bool find_open_ = false;
   bool fullscreen_ = false;       // F11

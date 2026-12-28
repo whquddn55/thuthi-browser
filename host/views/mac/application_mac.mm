@@ -134,6 +134,10 @@ void ShowMacMenu() {
   Add(file, @"새 시크릿 창", @"newPrivateWindow", @"n", kShift);
   Add(file, @"닫은 탭 다시 열기", @"reopenTab", @"t", kShift);
   Line(file);
+  Add(file, @"파일 열기…", @"openFile", @"o");
+  Add(file, @"페이지 저장", @"savePage", @"s");
+  Add(file, @"화면 캡처…", @"capture", @"s", kShift);
+  Line(file);
   Add(file, @"탭 닫기", @"closeTab", @"w");
   Add(file, @"창 닫기", @"closeWindow", @"w", kShift);
   Line(file);
@@ -176,9 +180,11 @@ void ShowMacMenu() {
   NSMenu* go = AddMenu(@"이동");
   Add(go, @"뒤로", @"back", @"[");
   Add(go, @"앞으로", @"forward", @"]");
+  Add(go, @"새 탭 페이지", @"home", @"h", kShift);
   Add(go, @"주소 표시줄", @"focusAddress", @"l");
   Line(go);
   Add(go, @"즐겨찾기에 추가", @"favorite", @"d");
+  Add(go, @"모든 탭을 즐겨찾기에 추가", @"favoriteAll", @"d", kShift);
   Add(go, @"즐겨찾기", @"favorites", @"o", kShift);
   Add(go, @"기록", @"history", @"y");
   Add(go, @"다운로드", @"downloads", @"j");
@@ -188,6 +194,7 @@ void ShowMacMenu() {
   Line(window);
   Add(window, @"다음 탭", @"nextTab", @"]", kShift);
   Add(window, @"이전 탭", @"previousTab", @"[", kShift);
+  Add(window, @"탭 검색", @"tabSearch", @"e", kShift);
   for (int i = 1; i <= 8; ++i) {
     Add(window, [NSString stringWithFormat:@"탭 %d", i],
         [NSString stringWithFormat:@"tab%d", i],

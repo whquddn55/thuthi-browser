@@ -218,3 +218,29 @@ QJsonObject SuggestAddresses(const QString& text, const BrowserTabs* window) {
   reply["items"] = items;
   return reply;
 }
+
+QJsonArray WithSearches(const QJsonArray& items, const QString& text,
+                        const QStringList& found, const QString& engine) {
+  constexpr int kLines = 10;
+  constexpr int kSearches = 4;  // of them at least, if there are as many
+  const QString typed = text.simplified();
+  QList<QJsonValue> searches;
+  for (const QString& word : found) {
+    if (word.compare(typed, Qt::CaseInsensitive) == 0) continue;
+    if (searches.size() == kLines) break;
+    searches.append(QJsonObject{{"kind", "search"},
+                                {"title", word},
+                                {"url", SearchUrl(word, engine)},
+                                {"proposed", true}});
+  }
+  QJsonArray lines = items;
+  while (!searches.isEmpty() &&
+         lines.size() > kLines - std::min<int>(kSearches, searches.size())) {
+    lines.removeLast();
+  }
+  for (const QJsonValue& search : std::as_const(searches)) {
+    if (lines.size() == kLines) break;
+    lines.append(search);
+  }
+  return lines;
+}

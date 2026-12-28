@@ -30,6 +30,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 
 import phone
 
@@ -104,6 +105,23 @@ PAGES = {
                   "const f=()=>document.title=g+i.value;i.oninput=f;i.onkeydown=e=>{"
                   "if(i.value=='abc')navigator.geolocation.getCurrentPosition("
                   "()=>{g='yes';f()},e=>{g='no';f()})}</script>",
+    "/links.html": "<title>links</title><style>body{margin:0}a,p{display:block;width:300px;"
+                   "height:50px;margin:0 0 10px;font-size:30px}</style>"
+                   "<a href=b.html>One link</a><a href='guide.html?%EA%B0%80 b'>two</a>"
+                   "<p>words</p><div style='height:3000px'></div>",
+    "/paste.html": "<title>paste</title><input id=i autofocus style='width:900px'><script>"
+                   "addEventListener('paste',async e=>{const f=e.clipboardData.files[0];if(!f)return;"
+                   "const p=await createImageBitmap(f);document.title=`${p.width}x${p.height}`})"
+                   "</script>",
+    "/picture.html": "<title>picture</title><style>body{margin:0}</style>"
+                     "<img src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" "
+                     "width=\"320\" height=\"200\"><rect width=\"320\" height=\"200\" "
+                     "fill=\"red\"/></svg>'>",
+    "/video.html": "<title>video</title><style>body{margin:0}</style><canvas id=c width=320 "
+                   "height=200 hidden></canvas><video id=v width=320 height=200 muted></video>"
+                   "<script>const g=c.getContext('2d');setInterval(()=>g.fillRect(0,0,9,9),40);"
+                   "v.srcObject=c.captureStream();v.play();setInterval(()=>document.title="
+                   "[v.loop,v.controls,!!document.pictureInPictureElement],100)</script>",
     "/child.html": "<title>child</title><body onclick='window.close()'>"
                    "<script>document.title='child:'+(opener?'opener':'none')</script>",
     "/autopop.html": "<title>autopop</title><script>"
@@ -113,6 +131,7 @@ PAGES = {
                    "setInterval(()=>fetch('/ping'+location.search),200)</script>",
 }
 PINGS = {}
+ASKED = []  # what the search engine was asked
 SHOTS = None
 
 
@@ -128,6 +147,15 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "6")
             self.end_headers()
             return self.wfile.write(b"locked")
+        if path == "/complete":  # as the search engine answers
+            asked = urllib.parse.parse_qs(self.path.split("?")[1], keep_blank_values=True)["q"][0]
+            ASKED.append(asked)
+            answer = json.dumps([asked, [asked + " pie", asked + " tree", "https://x.example/"],
+                                 [], [], {"google:suggesttype": ["QUERY", "QUERY", "NAVIGATION"]}])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            return self.wfile.write(answer.encode())
         if path == "/ping":
             PINGS[self.path] = time.monotonic()
         if path.startswith("/to/"):
@@ -255,7 +283,10 @@ class Browser:
             PB_RELAY_URL="ws://127.0.0.1:1/ext", PC_CTRL_PORT="1",
             # No real updates; Releases below stands in for them.
             CB_UPDATE_URL="http://127.0.0.1:1/update.json",
-            PATH=f"{self.dir}/bin:{os.environ['PATH']}", **env)
+            # Nobody is asked how what the tests type may go on.
+            CB_SUGGEST_URL="http://127.0.0.1:1/?q=",
+            PATH=f"{self.dir}/bin:{os.environ['PATH']}") | {
+                name: value.replace("{web}", self.web) for name, value in env.items()}
         # Stands in for the desktop, and notes what it is asked to open.
         (self.dir / "bin").mkdir()
         opener = self.dir / "bin/xdg-open"
@@ -392,6 +423,32 @@ class Browser:
         self.run("ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab", "-video_size", "1400x900",
                  "-i", self.env["DISPLAY"], "-frames:v", "1", str(path))
 
+    def pixels(self, x, y, width, height):
+        """That part of the screen, three bytes each."""
+        return subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0",
+             "-video_size", f"{width}x{height}", "-i", f"{self.env['DISPLAY']}+{x},{y}",
+             "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+            env=self.env, capture_output=True, timeout=20).stdout
+
+    def point(self, x, y):
+        self.run("xdotool", "mousemove", str(x), str(y))
+        time.sleep(.15)
+
+    def carry(self, *places):
+        """Presses at the first place, moves over the others and lets go at the last."""
+        self.point(*places[0])
+        self.run("xdotool", "mousedown", "1")
+        time.sleep(.1)
+        for (x, y), (to_x, to_y) in zip(places, places[1:]):
+            for step in range(1, 9):
+                self.run("xdotool", "mousemove", str(x + (to_x - x) * step // 8),
+                         str(y + (to_y - y) * step // 8))
+                time.sleep(.05)
+            time.sleep(.3)
+        self.run("xdotool", "mouseup", "1")
+        time.sleep(.4)
+
     # What the user does, at human speed
     def key(self, *keys):
         for key in keys:
@@ -441,7 +498,8 @@ ONLINE = set()  # need the internet, and run only when named
 
 
 def test(*urls, FILES={}, ONLINE=False, **env):
-    """FILES are put into the home folder first, everything else is environment."""
+    """FILES are put into the home folder first, everything else is environment, where
+    {web} is the address of PAGES."""
     def register(function):
         name = function.__name__.removeprefix("test_")
         TESTS[name] = (function, urls, env, FILES)
@@ -1240,6 +1298,398 @@ def test_searches_with_google(b):
     saved.write_text(json.dumps(state))
     b.start("--open=" + b.url("a.html"))
     b.expect("Bing of an older version", lambda: "//www.google.com/" in search(), True, 6)
+
+
+@test("a.html", "b.html", "links.html")
+def test_dropping_links(b):
+    link, words = (250, 160), (120, 275)
+    b.expect("the tabs", b.names, "a b *links")
+    b.carry(link, (330, 90), (340, 72))  # between the first two
+    b.expect("a link between two tabs", b.names, "a *b b links")
+    b.key("ctrl+4")
+    time.sleep(.4)
+    b.carry((250, 220), (240, 90), (200, 72))  # onto the first
+    b.expect("a link on a tab", b.names, "*guide b b links")
+    b.key("ctrl+4")
+    time.sleep(.4)
+    b.carry(link, (1000, 72))
+    b.expect("a link behind the tabs", b.names, "guide b b links *b")
+    b.key("ctrl+w", "ctrl+4")
+    time.sleep(.4)
+    b.carry(link, (1080, 300), (1080, 72))  # where the window is moved by
+    b.expect("a link beside the tabs", b.names, "guide b b links *b")
+    b.key("ctrl+w", "ctrl+4")
+    time.sleep(.4)
+    b.click(*words)  # a double click selects the word
+    b.click(*words)
+    time.sleep(.3)
+    b.carry(words, (600, 116))
+    b.expect("a word on the address bar", lambda: "words" in b.active()["url"], True, 6)
+    b.key("ctrl+l")
+    b.type(b.url("links.html\n"), delay=5)
+    b.key("ctrl+shift+b")
+    time.sleep(1)
+    b.carry((250, 194), (400, 150))
+    b.expect("a link on the favorites bar",
+             lambda: [(f["title"], f["url"]) for f in b.data()["favorites"]],
+             [("One link", b.url("b.html"))])
+
+
+@test("a.html", FILES={".local/share/thuthi-browser/thuthi-ui.json":
+                       {"settings": {"theme": "dark"}}})
+def test_pages_are_white(b):
+    def color():
+        return b.pixels(700, 600, 1, 1).hex()
+
+    b.key("ctrl+t")
+    b.expect("our own page is dark", lambda: color() < "404040", True)
+    b.type(b.url("b.html\n"), delay=5)
+    b.expect("a page that names no colour", color, "ffffff")
+    b.key("alt+Home")
+    b.expect("our own again", lambda: color() < "404040", True)
+    b.key("alt+Left")
+    b.expect("and back", color, "ffffff")
+
+
+@test("a.html", "links.html")
+def test_window_is_moved_by_the_strip(b):
+    def place():
+        return b.run("xdotool", "getactivewindow", "getwindowgeometry", "--shell").split()[1:3]
+
+    before = place()
+    b.carry((250, 160), (800, 300))  # a link, let go in the page it is in
+    b.expect("nothing came of it", b.names, "a *links")
+    b.carry((1000, 72), (1040, 112))
+    b.expect("the window moves", lambda: place() != before, True)
+
+
+@test("links.html", "a.html")
+def test_address_of_a_link(b):
+    corner, right = (104, 822, 200, 20), (1100, 822, 190, 20)
+    b.key("ctrl+1")
+    b.point(600, 500)
+    empty, far = b.pixels(*corner), b.pixels(*right)
+    assert len(empty) == 200 * 20 * 3 and len(set(empty)) == 1, "the page is not empty there"
+    b.point(250, 160)
+    b.expect("shown for a link", lambda: b.pixels(*corner) != empty, True)
+    first = b.pixels(*corner)
+    b.point(250, 220)
+    b.expect("another for the next", lambda: b.pixels(*corner) not in (first, empty), True)
+    b.point(600, 500)
+    b.expect("gone after it", lambda: b.pixels(*corner) == empty, True)
+    b.type("x")  # it has taken no focus
+    b.point(250, 160)
+    b.expect("shown again", lambda: b.pixels(*corner) == first, True)
+    b.point(180, 832)
+    b.expect("it makes way", lambda: b.pixels(*right) != far or b.pixels(*corner) == empty, True)
+    b.point(250, 160)
+    time.sleep(.4)
+    b.key("ctrl+2")
+    b.expect("gone with the tab", lambda: b.pixels(*corner) == empty, True)
+
+
+@test("a.html")
+def test_where_back_leads(b):
+    for page in ("b.html", "guide.html", "type.html"):
+        b.key("ctrl+l")
+        b.type(b.url(page + "\n"), delay=5)
+        b.expect(page, lambda: b.active()["url"], b.url(page))
+        time.sleep(.3)
+    b.click(130, 116, hold=.7)
+    time.sleep(.5)
+    b.key("Down", "Down", "Return")
+    b.expect("held down, the second line", lambda: b.active()["title"], "b")
+    b.click(165, 116, button=3)
+    time.sleep(.5)
+    b.click(250, 184)
+    b.expect("right button, the second line", lambda: b.active()["title"], "type")
+    b.type("abc")
+    b.expect("typing goes to the page", lambda: b.active()["title"], "v:abc")
+    b.click(130, 116, hold=.7)
+    time.sleep(.5)
+    b.click(250, 152, button=2)
+    b.expect("the wheel button", b.names, "*type guide")
+    b.key("Escape")
+    b.click(130, 116)
+    b.expect("a short click goes back", lambda: b.active()["title"], "Guide to apples")
+
+
+@test("a.html", "b.html", "guide.html", "type.html")
+def test_closing_many_tabs(b):
+    def menu(*keys):
+        b.click(480, 70, button=3)  # the second tab
+        time.sleep(.5)
+        b.key(*["Up"] * keys[0], "Return")
+    menu(3)
+    b.expect("those behind it", b.names, "a *b")
+    b.key("ctrl+shift+t", "ctrl+shift+t")
+    b.expect("back in their places", b.names, "a b guide *type")
+    menu(4)
+    b.expect("all others", b.names, "*b")
+    b.key("ctrl+shift+t", "ctrl+shift+t", "ctrl+shift+t")
+    b.expect("and back again", b.names, "a b guide *type")
+    b.key("ctrl+3", "ctrl+w")
+    b.expect("closed", b.names, "a b *type")
+    b.click(480, 70, button=3)
+    time.sleep(.5)
+    b.key("Up", "Up", "Up", "Return")
+    b.expect("from the menu", b.names, "a b *guide type")
+    b.key("ctrl+shift+d")
+    time.sleep(.8)
+    b.key("Escape")
+    b.expect("all as favorites", lambda: [f["title"] for f in b.data()["favorites"]][1:],
+             ["a", "b", "Guide to apples", "type"])
+    b.key("ctrl+shift+Prior")
+    b.expect("moved by keyboard", b.names, "a *guide b type")
+    b.key("ctrl+shift+Next", "ctrl+shift+Next", "ctrl+shift+Next")
+    b.expect("to the end", b.names, "a b type *guide")
+
+
+@test("a.html", "guide.html", "type.html")
+def test_looking_for_a_tab(b):
+    b.key("ctrl+shift+e")
+    time.sleep(.5)
+    b.type("apples")
+    time.sleep(.3)
+    b.key("Return")
+    b.expect("found by its title", lambda: b.active()["title"], "Guide to apples")
+    b.key("ctrl+w", "ctrl+1")
+    b.click(1140, 74)
+    time.sleep(.5)
+    b.type("gui")
+    time.sleep(.3)
+    b.key("Return")
+    b.expect("a closed one", b.names, "a *guide type")
+    b.key("ctrl+n")
+    time.sleep(1)
+    b.key("ctrl+shift+e")
+    time.sleep(.5)
+    b.type("type")
+    time.sleep(.3)
+    b.key("Return")
+    b.expect("one in the other window", lambda: b.active()["title"], "type")
+    time.sleep(.5)
+    b.type("abc")
+    b.expect("typing goes there", lambda: b.active()["title"], "v:abc")
+
+
+@test("a.html", CB_SUGGEST_URL="{web}/complete?q=")
+def test_searches_that_are_proposed(b):
+    ASKED.clear()
+    b.key("ctrl+t")
+    time.sleep(.6)
+    b.type("apple")
+    b.expect("asked", lambda: ASKED[-1:], ["apple"])
+    time.sleep(.4)
+    b.key("Down", "Down", "Return")
+    b.expect("the second proposal", lambda: "q=apple%20tree" in b.active()["url"].replace("+", "%20"),
+             True, 6)
+    ASKED.clear()
+    b.key("ctrl+l")
+    for text in ("127.0.0.1:1/x", "user@site", "http://apple", "secret.example/path"):
+        b.type(text)
+        time.sleep(.4)
+        b.key("ctrl+a")
+    left = [a for a in ASKED if any(c in a for c in "./@:")]
+    assert not left, f"parts of addresses were sent: {left}"
+    b.key("Escape", "Escape", "ctrl+shift+n")
+    time.sleep(1.2)
+    ASKED.clear()
+    b.type("private words")
+    time.sleep(.6)
+    assert not ASKED, f"sent from a private window: {ASKED}"
+    b.key("ctrl+shift+w")
+    time.sleep(.5)
+    b.key("ctrl+t")
+    time.sleep(.6)
+    b.type("apple")
+    b.expect("asked again", lambda: ASKED[-1:], ["apple"])
+
+
+@test("guide.html", "a.html")
+def test_more_in_the_address_bar(b):
+    b.key("ctrl+k")
+    b.type("example")
+    time.sleep(.3)
+    b.key("ctrl+Return")
+    b.expect("completed with Ctrl", lambda: "://www.example.com/" in b.active()["url"], True, 6)
+    b.key("ctrl+1", "ctrl+t")
+    time.sleep(.5)
+    b.type(b.url("b.html\n"), delay=5)
+    b.expect("visited", lambda: b.active()["title"], "b")
+    b.key("ctrl+w", "ctrl+t")
+    time.sleep(.5)
+    visits = lambda: [h["url"] for h in b.data("thuthi-history.json")].count(b.url("b.html"))
+    b.expect("noted", visits, 1)
+    b.type("b.html")
+    time.sleep(.5)
+    b.key("Down", "Down", "shift+Delete")
+    b.expect("forgotten", visits, 0)
+    b.key("Escape", "Escape")
+    # Copied from the page, pasted with the menu.
+    b.key("ctrl+l")
+    b.type(b.url("type.html"), delay=5)
+    b.key("ctrl+a", "ctrl+x")
+    b.click(600, 116, button=3)
+    time.sleep(.5)
+    b.key("Down", "Down", "Down")
+    b.key("Return")
+    b.expect("pasted and gone to", lambda: b.active()["title"], "type")
+    b.type("abc")
+    b.expect("typing goes to the page", lambda: b.active()["title"], "v:abc")
+    b.key("alt+Home")
+    b.expect("the new tab page", lambda: b.active()["url"], "thb://chrome/newtab.html")
+    b.type("a word")
+    time.sleep(.3)
+    b.key("ctrl+a", "ctrl+x", "ctrl+l")
+
+
+@test()
+def test_shortcuts_of_the_new_tab(b):
+    names = lambda: [s["title"] for s in b.data()["shortcuts"]]
+    usual = ["YouTube", "NAVER", "GitHub", "위키백과", "Gmail", "Google"]
+    b.click(410, 540)  # add
+    time.sleep(.5)
+    b.type("not an address\n")
+    time.sleep(.5)
+    b.key("ctrl+a")
+    b.type(b.web[7:] + "/guide.html")
+    b.key("Return")
+    b.expect("added under its address", names, usual + ["127.0.0.1"])
+    time.sleep(.5)
+    b.point(410, 540)
+    time.sleep(.3)
+    b.click(452, 520)
+    time.sleep(.5)
+    b.key("ctrl+a")
+    b.type("Guide\n")
+    b.expect("renamed", names, usual + ["Guide"])
+    time.sleep(.5)
+    b.carry((419, 535), (650, 440), (642, 435))
+    b.expect("moved", names, ["YouTube", "NAVER", "Guide", "GitHub", "위키백과", "Gmail", "Google"])
+    b.click(642, 435)
+    b.expect("opened", lambda: b.active()["title"], "Guide to apples")
+    b.key("ctrl+t")
+    time.sleep(.8)
+    b.click(675, 417)
+    time.sleep(.5)
+    b.click(574, 552)
+    b.expect("removed", names, usual)
+
+
+@test("links.html", "paste.html")
+def test_capturing_and_saving(b):
+    downloads = b.dir / "Downloads"
+    files = lambda: sorted(f.name for f in downloads.glob("*")) if downloads.exists() else []
+    size = lambda name: struct.unpack(">II", (downloads / name).read_bytes()[16:24])
+    b.key("ctrl+1", "ctrl+shift+s")
+    time.sleep(.5)
+    b.key("Down", "Return")
+    b.expect("what can be seen", files, ["links.png"])
+    time.sleep(.5)
+    width, height = size("links.png")
+    assert width == 1192 and 650 < height < 760, f"the picture is {width}x{height}"
+    b.key("ctrl+2")
+    time.sleep(.4)
+    b.key("ctrl+v")
+    b.expect("copied as well", lambda: b.active()["title"], f"{width}x{height}")
+    b.key("ctrl+1", "ctrl+shift+s")
+    time.sleep(.5)
+    b.key("Down", "Down", "Return")
+    b.expect("all of it", files, ["links (1).png", "links.png"])
+    time.sleep(.5)
+    assert size("links (1).png")[1] > 3000, f"the long picture is {size('links (1).png')}"
+    b.key("ctrl+s")
+    b.expect("the page", lambda: "links.mhtml" in files(), True)
+    time.sleep(.5)
+    assert b"One link" in (downloads / "links.mhtml").read_bytes()
+    b.key("ctrl+l")
+    b.type(f"{downloads}/links.mhtml\n", delay=5)
+    b.expect("it opens again", lambda: b.active()["title"], "links", 6)
+
+
+@test("picture.html", "paste.html", "video.html")
+def test_menus_of_pictures_and_videos(b):
+    b.key("ctrl+1")
+    time.sleep(.3)
+    b.click(250, 220, button=3)
+    time.sleep(.5)
+    b.key("Down", "Down", "Down", "Return")
+    time.sleep(.6)
+    b.key("ctrl+2")
+    time.sleep(.4)
+    b.key("ctrl+v")
+    b.expect("a copied picture", lambda: b.active()["title"], "320x200")
+    b.key("ctrl+3")
+    state = lambda: b.active()["title"]
+    b.expect("a video", state, "false,false,false")
+    for line, want in ((1, "true,false,false"), (2, "true,true,false"), (3, "true,true,true")):
+        b.click(250, 180, button=3)
+        time.sleep(.5)
+        b.key(*["Down"] * line, "Return")
+        b.expect(f"line {line} of its menu", state, want)
+
+
+@test("pop.html")
+def test_pausing_a_download(b):
+    slow = lambda: b.dir / "Downloads/slow.bin"
+    got = lambda: sum(f.stat().st_size for f in (b.dir / "Downloads").glob("*"))
+    b.click(200, 400)
+    time.sleep(1.5)
+    b.click(1220, 217)
+    time.sleep(.8)
+    before = got()
+    time.sleep(1.2)
+    assert got() == before, "it goes on while paused"
+    b.click(1220, 217)
+    time.sleep(1.2)
+    b.expect("it goes on", lambda: got() > before, True)
+    b.click(1260, 217)
+    b.expect("cancelled", got, 0)
+    time.sleep(.5)
+    b.click(1220, 217)
+    b.expect("started again", lambda: got() > 0, True)
+
+
+@test("a.html", "b.html", "type.html")
+def test_tab_into_another_window(b):
+    b.key("ctrl+n")
+    time.sleep(1.2)
+    b.key("ctrl+l")
+    b.type(b.url("guide.html\n"), delay=5)
+    b.expect("two windows", b.windows, ["a b *type", "*guide"])
+    # Side by side.
+    one, two = [w for w in b.run("xdotool", "search", "--onlyvisible", "--class", "thuthi").split()][:2]
+    if "Guide" in b.run("xdotool", "getwindowname", one):
+        one, two = two, one
+    for window, x in ((one, 0), (two, 700)):
+        b.run("xdotool", "windowsize", "--sync", window, "690", "600")
+        b.run("xdotool", "windowmove", window, str(x), "100")
+        time.sleep(.6)
+    b.run("xdotool", "windowactivate", "--sync", one)
+    time.sleep(.5)
+    b.carry((100, 122), (300, 300), (800, 122))
+    b.expect("moved over", b.windows, ["b *type", "*a guide"])
+    time.sleep(.8)
+    b.key("ctrl+w")
+    b.expect("the one that came has the focus", b.windows, ["b *type", "*guide"])
+
+
+@test("type.html", ONLINE=True)
+def test_spelling(b):
+    b.key("ctrl+t")
+    time.sleep(.5)
+    b.type(b.url("type.html\n"), delay=5)
+    time.sleep(1)
+    b.type("helllo ")
+    time.sleep(12)  # the dictionary comes from the internet
+    b.key("ctrl+a", "BackSpace")
+    b.type("helllo ")
+    time.sleep(2)
+    b.click(125, 157, button=3)
+    time.sleep(.6)
+    b.key("Down", "Return")
+    b.expect("corrected", lambda: b.active()["title"].strip(), "v:hello")
 
 
 BOOKMARKS = {"roots": {"bookmark_bar": {"type": "folder", "name": "bar", "children": [
