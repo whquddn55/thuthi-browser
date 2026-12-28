@@ -21,6 +21,7 @@
 namespace {
 
 constexpr int kMaxVisits = 3000;
+constexpr int kVersion = 2;  // of the file with the settings
 
 QString StatePath() { return ProfileDir() + "/thuthi-ui.json"; }
 QString HistoryPath() { return ProfileDir() + "/thuthi-history.json"; }
@@ -136,7 +137,12 @@ void UserData::load() {
   const auto flag = [&saved](const char* key, bool& into) {
     into = saved.value(key).toBool(into);
   };
-  text("searchEngine", settings_.search_engine, {"bing", "google", "naver"});
+  text("searchEngine", settings_.search_engine, {"google", "naver", "bing"});
+  // Bing came first until 0.6.1, and was saved whether or not anyone chose it.
+  if (root.value("version").toInt() < kVersion &&
+      settings_.search_engine == "bing") {
+    settings_.search_engine = "google";
+  }
   text("theme", settings_.theme, {"system", "light", "dark"});
   flag("newTabBlank", settings_.new_tab_blank);
   flag("restoreTabs", settings_.restore_tabs);
@@ -215,7 +221,7 @@ QString UserData::setSetting(const QString& key, const QString& value) {
   if (flag) {
     *flag = on;
   } else if (key == "searchEngine") {
-    if (value != "bing" && value != "google" && value != "naver") {
+    if (value != "google" && value != "naver" && value != "bing") {
       return "invalid search engine";
     }
     settings_.search_engine = value;
@@ -594,6 +600,7 @@ void UserData::saveNow() {
   if (stopped_) return;
   save_timer_.stop();
   QJsonObject root;
+  root["version"] = kVersion;
   root["favorites"] = favoritesJson();
   root["workspaces"] = workspacesJson();
   root["settings"] = settingsJson();

@@ -61,9 +61,9 @@ object Urls {
     fun search(query: String, engine: String): String {
         val q = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         return when (engine) {
-            "google" -> "https://www.google.com/search?q=$q"
+            "bing" -> "https://www.bing.com/search?q=$q"
             "naver" -> "https://search.naver.com/search.naver?query=$q"
-            else -> "https://www.bing.com/search?q=$q"
+            else -> "https://www.google.com/search?q=$q"
         }
     }
 

@@ -920,11 +920,25 @@
   };
   window.thbState = (s) => { state = s; render(); };
 
-  // The wheel button opens a favorite in a tab behind this one.
+  // As on a page: the wheel button and Ctrl open in a tab behind, Shift in a
+  // window. For a tab behind the panel stays, as there may be more to open.
+  const where = (ev) => ev.button === 1 || ev.ctrlKey || ev.metaKey ? 'tab' : ev.shiftKey ? 'window' : '';
+  function openElsewhere(el, place) {
+    const open = place === 'tab' ? act : run;
+    const { op, id, url } = el.dataset;
+    const offer = op === 'takeOffer' && OFFERS[el.dataset.index];
+    if (op === 'openFavorite') open(op, { id, where: place });
+    else if (offer) open('openUrl', { url: offer.url, where: place });
+    else if (url && (op === 'navigate' || op === 'newTab')) open('openUrl', { url, where: place });
+    else return false;
+    return true;
+  }
   document.addEventListener('auxclick', (ev) => {
-    const el = ev.button === 1 && ev.target.closest('[data-op=openFavorite]');
-    if (el) act('openFavorite', { id: el.dataset.id, where: 'tab' });
+    const el = ev.button === 1 && ev.target.closest('[data-op]');
+    if (el) openElsewhere(el, 'tab');
   });
+  // Windows would start to scroll with it.
+  document.addEventListener('mousedown', (ev) => { if (ev.button === 1 && !ev.target.closest('input')) ev.preventDefault(); });
   // Tells the browser whether a field gets the keys, or the menu does. One at a
   // time and only what is true by then: moving on from one field to the next is
   // no change, and two messages under way could arrive the wrong way round.
@@ -974,6 +988,7 @@
     if (!el) return;
     const op = el.dataset.op;
     const d = el.dataset;
+    if (where(ev) && !d.where && openElsewhere(el, where(ev))) return;
     switch (op) {
       case 'openOverlay': act('openOverlay', { type: d.sub, ...(d.group ? { groupId: d.group } : {}) }); break;
       case 'clearData': {
@@ -1022,7 +1037,7 @@
       case 'takeOffer': {
         const o = OFFERS[d.index];
         if (o.kind === 'tab') act('activate', { id: o.tabId });
-        else act('navigate', { url: o.url, newTab: ev.ctrlKey || ev.metaKey ? '1' : '0' });
+        else act('navigate', { url: o.url });
         break;
       }
       case 'unfold':
@@ -1030,7 +1045,7 @@
         render();
         break;
       case 'enterFolder': FOLDER = Number(d.id); render(); break;
-      case 'openFavorite': run(op, { id: d.id, where: d.where || (ev.ctrlKey || ev.metaKey ? 'tab' : '') }); break;
+      case 'openFavorite': run(op, { id: d.id, where: d.where || '' }); break;
       case 'editFavorite': act(op); break;
       case 'editFavoriteItem': act('openOverlay', { type: 'favedit', id: d.id }); break;
       case 'removeFavoriteItem': run('removeFavorite', { id: d.id }); break;

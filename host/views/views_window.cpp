@@ -1700,20 +1700,28 @@ void ViewsWindow::openFavorite(int id, const QString& where) {
     urls.append(item->url);
   }
   if (urls.isEmpty()) return;
+  if (openElsewhere(urls, where.isEmpty() && item->folder ? "tab" : where)) {
+    return;
+  }
+  tabs_->navigate(urls.first());
+  focusContent();
+}
+
+bool ViewsWindow::openElsewhere(const QStringList& urls, const QString& where) {
   if (where == "window" || where == "private") {
     WindowOptions options;
     options.is_private = where == "private" || tabs_->isPrivate();
     options.urls = urls;
     open(options);
-  } else if (where == "tab" || item->folder) {
+  } else if (where == "tab") {
     TabOptions options;
     options.activate = false;
     options.opener_id = tabs_->activeTabId();
-    for (const QString& url : std::as_const(urls)) tabs_->openTab(url, options);
+    for (const QString& url : urls) tabs_->openTab(url, options);
   } else {
-    tabs_->navigate(urls.first());
-    focusContent();
+    return false;
   }
+  return true;
 }
 
 QJsonObject ViewsWindow::importFavorites(const QString& source) {
@@ -2426,14 +2434,35 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
       tabs->navigate(raw);
       focusContent();
     }
-  } else if (op == "back") {
-    tabs->goBack();
-    focusContent();
-  } else if (op == "forward") {
-    tabs->goForward();
+  } else if (op == "openUrl") {
+    const QString url = ResolveAddressInput(
+        paramString(params, "url"),
+        UserData::instance()->settings().search_engine);
+    if (url.isEmpty()) return errorReply("empty url");
+    if (!openElsewhere({url}, paramString(params, "where"))) {
+      return errorReply("where must be tab or window");
+    }
+  } else if (op == "back" || op == "forward") {
+    const QString where = paramString(params, "where");
+    if (!where.isEmpty()) {
+      const BrowserTab* tab = tabs->activeTab();
+      const QString url = tab ? tab->urlAway(op == "back" ? -1 : 1) : QString();
+      if (!url.isEmpty()) openElsewhere({url}, where);
+      return reply;
+    }
+    if (op == "back") {
+      tabs->goBack();
+    } else {
+      tabs->goForward();
+    }
     focusContent();
   } else if (op == "reload") {
     const int id = paramInt(params, "id", tabs->activeTabId());
+    const BrowserTab* tab = tabs->tabById(id);
+    // Into another tab: the same page once more.
+    if (tab && openElsewhere({tab->url()}, paramString(params, "where"))) {
+      return reply;
+    }
     tabs->reloadTab(id, paramBool(params, "hard"));
     if (id == tabs->activeTabId()) focusContent();
   } else if (op == "stop") {

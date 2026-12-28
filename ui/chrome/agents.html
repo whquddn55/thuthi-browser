@@ -301,6 +301,8 @@
     const tab = ev.button === 1 && ev.target.closest('[data-tab]');
     if (tab) act('close', { id: tab.dataset.tab });
   });
+  // Windows would start to scroll with it.
+  document.addEventListener('mousedown', (ev) => { if (ev.button === 1 && !ev.target.closest('input')) ev.preventDefault(); });
   document.addEventListener('contextmenu', (ev) => { if (!ev.target.closest('input')) ev.preventDefault(); });
   document.addEventListener('error', (ev) => {
     if (ev.target.tagName !== 'IMG') return;

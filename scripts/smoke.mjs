@@ -15,7 +15,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const server = http.createServer((request, answer) => {
   answer.setHeader('Content-Type', 'text/html');
-  answer.end('<title>no script</title><h1>It works</h1><script>document.title = "ran " + (6 * 7)</script>');
+  answer.end('<title>no script</title><h1>It works</h1><a href="/wheel" style="position:fixed;inset:0"></a><script>document.title = "ran " + (6 * 7)</script>');
 }).listen(0, '127.0.0.1');
 await new Promise((done) => server.once('listening', done));
 const url = `http://127.0.0.1:${server.address().port}/`;
@@ -57,10 +57,38 @@ if (fine) {
   if ((process.platform !== 'linux' || process.env.SANDBOX) && (open || !pages.length)) wrong = 'no sandbox';
 }
 
-// Real keys, where no other test presses any: a new tab, an address, copy and paste.
+const mac = process.platform === 'darwin';
+const run = (file, args) => { try { execFileSync(file, args, { stdio: 'inherit', timeout: 20_000 }); } catch (error) { console.log(String(error)); } };
+
+// The real wheel button, where no other test presses it: the page is one large
+// link, and the middle of the screen is on it.
 if (fine && process.platform !== 'linux') {
-  const mac = process.platform === 'darwin';
-  const run = (file, args) => { try { execFileSync(file, args, { stdio: 'inherit', timeout: 20_000 }); } catch (error) { console.log(String(error)); } };
+  const wheel = mac ? ['osascript', ['-l', 'JavaScript', '-e', `
+      ObjC.import('AppKit'); ObjC.import('CoreGraphics');
+      const size = $.NSScreen.mainScreen.frame.size, at = $.CGPointMake(size.width / 2, size.height / 2);
+      for (const what of [$.kCGEventMouseMoved, $.kCGEventOtherMouseDown, $.kCGEventOtherMouseUp]) {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), what, at, $.kCGMouseButtonCenter)); delay(0.2);
+      }`]]
+    : ['powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+      Add-Type -Namespace W -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int what, int x, int y, int data, IntPtr more);'
+      $all = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($all.Width / 2), [int]($all.Height / 2))
+      Start-Sleep -Milliseconds 300; [W.Mouse]::mouse_event(0x20, 0, 0, 0, [IntPtr]::Zero)
+      Start-Sleep -Milliseconds 90; [W.Mouse]::mouse_event(0x40, 0, 0, 0, [IntPtr]::Zero)`]];
+  let opened = [];
+  for (let i = 0; i < 3 && !opened.length; i++) {
+    await sleep(1500);
+    run(...wheel);
+    await sleep(2500);
+    last = await tabs() || last;
+    opened = last.filter((tab) => tab.url === `${url}wheel`);
+  }
+  console.log(`wheel: opened ${opened.length}, in front ${opened.filter((tab) => tab.active).length}`);
+  if (opened.length !== 1 || opened[0].active) wrong = 'the wheel button opens no tab behind';
+}
+
+// Real keys as well: a new tab, an address, copy and paste.
+if (fine && process.platform !== 'linux') {
   const key = async (letter) => {
     if (mac) run('osascript', ['-e', `tell application "System Events" to keystroke "${letter}" using command down`]);
     else type(`^${letter}`);

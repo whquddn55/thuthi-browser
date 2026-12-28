@@ -82,11 +82,11 @@ bool LooksLikeUrl(const QString& raw) {
 
 QString SearchUrl(const QString& query, const QString& engine) {
   const QString q = QString::fromLatin1(QUrl::toPercentEncoding(query));
-  if (engine == "google") return "https://www.google.com/search?q=" + q;
+  if (engine == "bing") return "https://www.bing.com/search?q=" + q;
   if (engine == "naver") {
     return "https://search.naver.com/search.naver?query=" + q;
   }
-  return "https://www.bing.com/search?q=" + q;
+  return "https://www.google.com/search?q=" + q;
 }
 
 QString ResolveAddressInput(const QString& raw, const QString& engine) {

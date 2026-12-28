@@ -1175,6 +1175,73 @@ def test_suggestions(b):
     b.expect("typed quickly", lambda: b.active()["url"], b.web + "/a.html")
 
 
+@test("pop.html", "guide.html")
+def test_the_wheel_opens_tabs(b):
+    """Behind the one in front, wherever something can be opened."""
+    b.click(1000, 500)
+    b.key("ctrl+l")
+    b.type(b.url("a.html\n"), delay=5)
+    b.expect("a page to go back from", b.names, "pop *a")
+    b.click(130, 116, button=2)
+    b.expect("back", b.names, "pop *a guide")
+    b.click(200, 116, button=2)
+    b.expect("the same page again", b.names, "pop *a guide a")
+    b.key("alt+Left")
+    b.expect("went back", b.names, "pop *guide guide a")
+    b.run("xdotool", "keydown", "ctrl")
+    b.click(165, 116)
+    b.run("xdotool", "keyup", "ctrl")
+    b.expect("forward, with Ctrl", b.names, "pop *guide guide a a")
+    b.key("ctrl+h")
+    time.sleep(.8)
+    for _ in range(2):  # it stays open for more
+        b.click(1000, 258, button=2)
+        time.sleep(.4)
+    b.expect("history", b.names, "pop *guide guide a a a a")
+    b.key("Escape", "ctrl+l")
+    b.type("guide to")
+    time.sleep(.6)
+    b.click(400, 197, button=2)
+    b.expect("suggestion", b.names, "pop *guide guide a a a a guide")
+    b.key("Escape", "Escape")
+    count = len(b.tabs())
+    b.key("ctrl+w", "ctrl+1")
+    b.expect("the first tab", lambda: b.active()["title"], "pop")
+    b.run("xdotool", "keydown", "shift")
+    b.click(200, 165)
+    b.run("xdotool", "keyup", "shift")
+    b.expect("a window, with Shift", lambda: (len(b.windows()), len(b.tabs())), (2, count))
+
+
+@test("a.html")
+def test_searches_with_google(b):
+    def engine():
+        return b.data()["settings"]["searchEngine"]
+
+    def search():
+        b.key("ctrl+l")
+        b.type("some words\n")
+        time.sleep(.3)
+        return b.active()["url"]
+    b.expect("by default", lambda: "//www.google.com/" in search(), True, 6)
+    b.quit()
+    # Bing had been the default, and was saved without being chosen.
+    saved = b.profile / "thuthi-ui.json"
+    state = json.loads(saved.read_text())
+    assert state["settings"]["searchEngine"] == "google"
+    state["settings"]["searchEngine"] = "bing"
+    saved.write_text(json.dumps(state))
+    b.start("--open=" + b.url("a.html"))
+    b.expect("chosen Bing stays", lambda: "//www.bing.com/" in search(), True, 6)
+    b.quit()
+    state = json.loads(saved.read_text())
+    assert state["settings"]["searchEngine"] == "bing"
+    del state["version"]
+    saved.write_text(json.dumps(state))
+    b.start("--open=" + b.url("a.html"))
+    b.expect("Bing of an older version", lambda: "//www.google.com/" in search(), True, 6)
+
+
 BOOKMARKS = {"roots": {"bookmark_bar": {"type": "folder", "name": "bar", "children": [
     {"type": "url", "name": "Imported", "url": "https://a.example/"},
     {"type": "folder", "name": "Work", "children": [

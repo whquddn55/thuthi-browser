@@ -123,6 +123,25 @@ void BrowserTab::toggleDevTools() {
 
 namespace {
 
+// Notes the address of every page the tab can go back or forward to.
+class EntryList : public CefNavigationEntryVisitor {
+ public:
+  bool Visit(CefRefPtr<CefNavigationEntry> entry,
+             bool current,
+             int index,
+             int total) override {
+    if (current) at = urls.size();
+    urls.append(QString::fromStdString(entry->GetURL().ToString()));
+    return true;
+  }
+
+  QStringList urls;
+  int at = -1;
+
+ private:
+  IMPLEMENT_REFCOUNTING(EntryList);
+};
+
 class DevToolsWindow : public CefWindowDelegate {
  public:
   DevToolsWindow(CefRefPtr<CefBrowserView> view, const QString& page_title)
@@ -796,6 +815,13 @@ void BrowserTab::destroyView() {
 void BrowserTab::setDriven() {
   if (std::exchange(driven_, true)) return;
   emit metaChanged();
+}
+
+QString BrowserTab::urlAway(int steps) const {
+  if (!browser_) return QString();
+  CefRefPtr<EntryList> list = new EntryList;
+  browser_->GetHost()->GetNavigationEntries(list, false);
+  return list->at < 0 ? QString() : list->urls.value(list->at + steps);
 }
 
 bool BrowserTab::ofTheUser() const {

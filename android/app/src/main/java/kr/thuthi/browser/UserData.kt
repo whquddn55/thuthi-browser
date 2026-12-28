@@ -31,7 +31,7 @@ class UserData(context: Context) {
     private val writer = Executors.newSingleThreadExecutor()
     private var historyChanged = false
 
-    val settings: JSONObject = JSONObject(DEFAULTS)
+    val settings: JSONObject
     val favorites = mutableListOf<Favorite>()
     val history = ArrayDeque<Visit>() // newest first
     val workspaces = mutableListOf<Workspace>()
@@ -41,9 +41,7 @@ class UserData(context: Context) {
 
     init {
         val saved = read("thuthi-ui.json")
-        saved.optJSONObject("settings")?.let { s ->
-            for (key in s.keys()) if (valid(key, s.get(key))) settings.put(key, s.get(key))
-        }
+        settings = settingsFrom(saved)
         for (o in saved.optJSONArray("favorites").objects()) {
             favorites += Favorite(o.getInt("id"), o.optInt("parent"), o.optBoolean("folder"),
                 o.optString("title"), o.optString("url"), o.optString("icon"))
@@ -73,16 +71,9 @@ class UserData(context: Context) {
     fun text(key: String): String = settings.optString(key)
     fun number(key: String) = settings.optInt(key)
 
-    private fun valid(key: String, value: Any): Boolean {
-        val choices = CHOICES[key]
-        return if (key == "toolbar") value is String && Toolbar.valid(value)
-        else if (choices != null) value.toString() in choices
-        else settings.has(key) && settings.get(key) is Boolean && value is Boolean
-    }
-
     fun set(key: String, value: Any): Boolean {
         val typed: Any = if (settings.opt(key) is Int) value.toString().toIntOrNull() ?: return false else value
-        if (!valid(key, typed)) return false
+        if (!valid(settings, key, typed)) return false
         settings.put(key, typed)
         save()
         return true
@@ -247,7 +238,7 @@ class UserData(context: Context) {
         handler.removeCallbacks(saveNow)
         saving = false
         saved()
-        val o = JSONObject().put("settings", settings)
+        val o = JSONObject().put("version", VERSION).put("settings", settings)
         o.put("favorites", favoritesJson())
         o.put("workspaces", workspacesJson())
         o.put("permissions", JSONObject(permissions as Map<*, *>))
@@ -289,12 +280,34 @@ class UserData(context: Context) {
         JSONObject().put("title", v.title).put("url", v.url).put("time", v.time)
 
     companion object {
-        private const val DEFAULTS = """{"searchEngine":"bing","theme":"system","restoreTabs":true,
+        const val VERSION = 2 // of the file
+
+        /** The settings in |saved|, which may be damaged or from an older version. */
+        fun settingsFrom(saved: JSONObject): JSONObject {
+            val settings = JSONObject(DEFAULTS)
+            saved.optJSONObject("settings")?.let { s ->
+                for (key in s.keys()) if (valid(settings, key, s.get(key))) settings.put(key, s.get(key))
+            }
+            // Bing came first until 0.6.1, and was saved whether or not anyone chose it.
+            if (saved.optInt("version") < VERSION && settings.optString("searchEngine") == "bing") {
+                settings.put("searchEngine", "google")
+            }
+            return settings
+        }
+
+        private fun valid(settings: JSONObject, key: String, value: Any): Boolean {
+            val choices = CHOICES[key]
+            return if (key == "toolbar") value is String && Toolbar.valid(value)
+            else if (choices != null) value.toString() in choices
+            else settings.has(key) && settings.get(key) is Boolean && value is Boolean
+        }
+
+        private const val DEFAULTS = """{"searchEngine":"google","theme":"system","restoreTabs":true,
             "addressBottom":false,"fixToolbar":true,"fixAddress":false,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"uiSize":100,"desktopSites":false,"blockPopups":false,
             "askDownload":false,"savePasswords":true,"linkComputer":true,"lockVault":15,"translateTo":"ko",
             "offerTranslation":true,"remote":false,"autoUpdate":true}"""
         private val CHOICES = mapOf(
-            "searchEngine" to listOf("bing", "google", "naver"),
+            "searchEngine" to listOf("google", "naver", "bing"),
             "theme" to listOf("system", "light", "dark"),
             "textSize" to (50..200 step 5).map { "$it" },
             "uiSize" to (80..150 step 5).map { "$it" },

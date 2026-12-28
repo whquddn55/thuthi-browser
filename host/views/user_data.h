@@ -34,7 +34,7 @@ struct Workspace {
 };
 
 struct Settings {
-  QString search_engine = "bing";
+  QString search_engine = "google";
   bool new_tab_blank = false;
   bool restore_tabs = true;
   bool parallel_browser = false;

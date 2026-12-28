@@ -287,7 +287,7 @@ const VIEWS = {
     return { title: '설정', html: `
       <h2>기본</h2><div class="card">
         <button class="row wide" data-op="becomeDefault" ${S.isDefault ? 'disabled' : ''}><span class="text"><span class="name">기본 브라우저로 쓰기</span><span class="desc">${S.isDefault ? '이미 기본 브라우저입니다' : '다른 앱의 링크를 여기서 엽니다'}</span></span></button>
-        ${pick('searchEngine', '검색 엔진', [['bing', 'Bing'], ['google', 'Google'], ['naver', 'NAVER']])}
+        ${pick('searchEngine', '검색 엔진', [['google', 'Google'], ['naver', 'NAVER'], ['bing', 'Bing']])}
         ${flag('restoreTabs', '이전 탭 다시 열기')}</div>
       <h2>모양</h2><div class="card">
         ${pick('theme', '테마', [['system', '시스템'], ['light', '밝게'], ['dark', '어둡게']])}

@@ -12,7 +12,7 @@ QString NormalizeUrl(const QString& raw);
 bool LooksLikeUrl(const QString& raw);
 
 // Address bar input -> URL. Falls back to a search with |engine|
-// ("bing" | "google" | "naver").
+// ("google" | "naver" | "bing").
 QString ResolveAddressInput(const QString& raw, const QString& engine);
 
 QString SearchUrl(const QString& query, const QString& engine);

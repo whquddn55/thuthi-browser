@@ -136,6 +136,8 @@ class BrowserTab : public QObject,
   void dismissPrompt(int promptId);
   CefRefPtr<CefBrowser> browser() const { return browser_; }
   CefRefPtr<CefBrowserView> browserView() const { return browser_view_; }
+  // The page that many steps back (negative) or forward, if there is one.
+  QString urlAway(int steps) const;
 
   void createBrowser(const QString& url);
   void loadUrl(const QString& url);

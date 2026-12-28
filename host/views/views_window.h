@@ -92,6 +92,9 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   // Adds the page if it is not one yet, and opens its details.
   void editFavorite();
   void openFavorite(int id, const QString& where);
+  // In tabs behind this one ("tab") or in a window ("window", "private"). False
+  // when |where| says neither.
+  bool openElsewhere(const QStringList& urls, const QString& where);
   QJsonObject importFavorites(const QString& source);
   // Asks whether to keep the login just made in that tab.
   void offerToSave(int tab_id);

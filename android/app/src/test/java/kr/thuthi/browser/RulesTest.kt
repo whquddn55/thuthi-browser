@@ -1,5 +1,6 @@
 package kr.thuthi.browser
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -8,6 +9,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RulesTest {
+    @Test fun settings() {
+        fun engine(saved: String) = UserData.settingsFrom(JSONObject(saved)).getString("searchEngine")
+        assertEquals("google", engine("{}"))
+        assertEquals("google", engine("""{"settings":{"searchEngine":"no such"}}"""))
+        // Bing had been the default, and was saved without being chosen.
+        assertEquals("google", engine("""{"settings":{"searchEngine":"bing"}}"""))
+        assertEquals("naver", engine("""{"settings":{"searchEngine":"naver"}}"""))
+        assertEquals("bing", engine("""{"version":${UserData.VERSION},"settings":{"searchEngine":"bing"}}"""))
+        val kept = UserData.settingsFrom(JSONObject("""{"settings":{"textSize":130,"autoUpdate":false,"uiSize":7}}"""))
+        assertEquals(listOf(130, false, 100), listOf("textSize", "autoUpdate", "uiSize").map { kept.get(it) })
+    }
+
     @Test fun addresses() {
         val expected = mapOf(
             "example.com" to "https://example.com",
@@ -26,6 +39,7 @@ class RulesTest {
             else assertEquals(url, Urls.resolve(typed, "bing"))
         }
         assertEquals("https://www.bing.com/search?q=a%20b%26c", Urls.search("a b&c", "bing"))
+        assertEquals("https://www.google.com/search?q=a", Urls.search("a", "google"))
     }
 
     @Test fun origins() {

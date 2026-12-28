@@ -966,6 +966,9 @@
       if (!ev.target.closest || !ev.target.closest('input, [data-panel]')) act('restoreFocus');
     });
 
+    // As on a page: the wheel button and Ctrl open in a tab behind, Shift in a window.
+    const where = (ev) => ev.button === 1 || ev.ctrlKey || ev.metaKey ? 'tab' : ev.shiftKey ? 'window' : '';
+
     document.addEventListener('click', (ev) => {
       const hit = (selector) => ev.target.closest(selector);
       let el;
@@ -973,7 +976,7 @@
       else if ((el = hit('[data-mute]'))) act('muteTab', { id: el.closest('[data-tab]').dataset.tab, muted: el.dataset.mute });
       else if (favDropped && hit('#favbar')) return;
       else if ((el = hit('[data-fav]')) && (!el.dataset.folder || ev.ctrlKey || ev.metaKey)) {
-        act('openFavorite', { id: el.dataset.fav, where: ev.ctrlKey || ev.metaKey ? 'tab' : ev.shiftKey ? 'window' : '' });
+        act('openFavorite', { id: el.dataset.fav, where: where(ev) });
       } else if (hit('[data-import]')) act('openSettings', { section: 'import' });
       else if ((el = hit('[data-panel]'))) {
         const r = el.getBoundingClientRect();
@@ -989,20 +992,30 @@
       else if (hit('#verticalToggle')) act('setLayout', { layout: 'left' });
       else if (hit('#horizontalToggle')) act('setLayout', { layout: 'top' });
       else if ((el = hit('[data-window]'))) act({ minimize: 'windowMinimize', maximize: 'windowMaximize', close: 'windowClose' }[el.dataset.window]);
-      else if (hit('#navBack')) act('back');
-      else if (hit('#navForward')) act('forward');
-      else if (hit('#navReload')) act(state && state.loading ? 'stop' : 'reload', { hard: ev.shiftKey ? '1' : '0' });
+      else if (hit('#navBack')) act('back', { where: where(ev) });
+      else if (hit('#navForward')) act('forward', { where: where(ev) });
+      else if (hit('#navReload')) {
+        if (where(ev) === 'tab') act('reload', { where: 'tab' });
+        else act(state && state.loading ? 'stop' : 'reload', { hard: ev.shiftKey ? '1' : '0' });
+      }
       else if ((el = hit('[data-find]'))) act('findNext', { forward: el.dataset.find });
       else if (hit('#findClose')) act('findClose');
     });
 
-    // Middle click closes a tab, and opens a favorite in a new one.
+    // The wheel button closes a tab, and opens everything else in a new one.
     document.addEventListener('auxclick', (ev) => {
-      const fav = ev.button === 1 && ev.target.closest('[data-fav]');
-      if (fav) act('openFavorite', { id: fav.dataset.fav, where: 'tab' });
-      const tab = ev.button === 1 && ev.target.closest('[data-tab]');
-      if (tab) act('close', { id: tab.dataset.tab });
+      if (ev.button !== 1) return;
+      const hit = (selector) => ev.target.closest(selector);
+      let el;
+      if ((el = hit('[data-fav]'))) act('openFavorite', { id: el.dataset.fav, where: 'tab' });
+      else if ((el = hit('[data-tab]'))) act('close', { id: el.dataset.tab });
+      else if (hit('[data-newtab], #newTabBtn')) act('newTab');
+      else if (hit('#navBack')) act('back', { where: 'tab' });
+      else if (hit('#navForward')) act('forward', { where: 'tab' });
+      else if (hit('#navReload')) act('reload', { where: 'tab' });
     });
+    // Windows would start to scroll with it.
+    document.addEventListener('mousedown', (ev) => { if (ev.button === 1 && !ev.target.closest('input')) ev.preventDefault(); });
 
     // A vertical wheel scrolls the horizontal strip.
     const strip = document.getElementById('tabs');

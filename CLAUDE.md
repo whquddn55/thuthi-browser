@@ -62,6 +62,8 @@ scripts/strip-runtime.sh
     닫힌 탭은 참조가 모두 풀린 뒤 `BrowserTabs::reapTab`이 지운다.
   - `all_tabs.*`: 모든 창의 탭. 시크릿 창은 제어 소켓·CDP에 보이지 않는다(`scriptTabs`).
   - `user_data.*`: 즐겨찾기·기록·작업 공간·설정·세션을 저장한다. 창이 여럿이어도 하나다.
+    - 설정은 고르지 않은 것까지 저장된다. 기본값을 바꾸면 이미 쓰는 사람에게도 가도록 `kVersion`(폰은 `UserData.VERSION`)을 올리고 옮긴다.
+  - 무엇을 여는 자리든 휠 버튼·Ctrl은 뒤쪽 새 탭, Shift는 새 창이다(`where`, `openElsewhere`). `openUrl`은 에이전트가 다루는 탭에 주지 않는다.
   - `vault.*`: 비밀번호 금고. `site_data.*`: 사이트 권한과 쿠키·저장소 지우기.
   - `suggestions.*`: 주소창 제안. `favorites_import.*`: 다른 브라우저 즐겨찾기 가져오기.
   - `page_script.*`: 렌더러에서 `ui/page/page.js`를 모든 웹 페이지에 넣고 `thb.page` 메시지로 주고받는다. Qt를 쓰지 않는다(맥 Helper에도 들어간다).
@@ -197,7 +199,7 @@ scripts/strip-runtime.sh
 - macOS: `mac/application_mac.mm`이 `NSApplication`(`CefAppProtocol`)과 메뉴를 만든다. ⌘ 단축키는 메뉴에만 있다(CEF 단축키에는 ⌘이 없다).
   `kShortcuts`를 바꾸면 메뉴도 바꾼다. Qt는 CoreFoundation 디스패처로 같은 루프에 붙는다. CEF 라이브러리를 불러오기 전에는 CEF 함수를 부르지 않는다.
 - Windows: 샌드박스 때문에 본체는 `thuthi_browser_views.dll`이고, 같은 이름의 exe는 CEF의 `bootstrap.exe`에 아이콘만 바꾼 것이다.
-- Windows·macOS는 이 PC에서 돌려 볼 수 없다. CI의 `scripts/smoke.mjs`(페이지, 샌드박스, 기본 키)와 화면 사진(`started-*`)으로 확인한다.
+- Windows·macOS는 이 PC에서 돌려 볼 수 없다. CI의 `scripts/smoke.mjs`(페이지, 샌드박스, 휠 버튼, 기본 키)와 화면 사진(`started-*`)으로 확인한다.
 
 ## 검증
 
