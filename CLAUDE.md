@@ -60,6 +60,7 @@ scripts/strip-runtime.sh
   - `browser_tab.*`: 탭 1개. 팝업(`window.opener` 유지), 권한·로그인 요청(`TabPrompt`), 다운로드, 개발자 도구 창,
     오류 페이지, 재우기(`discard`). **QObject가 수명을 소유**하므로 `AddRef`/`Release`를 직접 구현한다(`delete this` 금지).
     닫힌 탭은 참조가 모두 풀린 뒤 `BrowserTabs::reapTab`이 지운다.
+    `url_`은 가려는 주소, `arrived_url_`은 화면에 있는 페이지의 주소다. 방문 기록은 둘이 같을 때만 남긴다(`arrived()`).
   - `all_tabs.*`: 모든 창의 탭. 시크릿 창은 제어 소켓·CDP에 보이지 않는다(`scriptTabs`).
   - `user_data.*`: 즐겨찾기·기록·작업 공간·설정·세션을 저장한다. 창이 여럿이어도 하나다.
     - 설정은 고르지 않은 것까지 저장된다. 기본값을 바꾸면 이미 쓰는 사람에게도 가도록 `kVersion`(폰은 `UserData.VERSION`)을 올리고 옮긴다.
@@ -131,6 +132,8 @@ scripts/strip-runtime.sh
     - 닫은 메뉴는 `kOverlayFade` 동안만 더 보인다. 그 사이 다른 것을 열면 곧바로 접는다.
   - `chrome.html`(탭 줄·툴바·찾기 막대·사이드바), `agents.html`(에이전트 창의 틀), `popup.html`(메뉴·패널·권한·로그인), `newtab.html`(바로 가기는 `UserData`의 `shortcuts`), `settings.html`, `error.html`.
   - 번역은 `popup.html`이 Chromium의 `Translator`로 한다. 나눠 보내고 되돌리는 일은 `page.js`가 한다. 처음에는 라이브러리를 받아야 해서 `updateTranslator`를 거친다.
+  - 누르고 있는 동안에는 다시 그리지 않는다(`pressed`). 창의 `blur`만 듣고 입력칸의 `blur`는 듣지 않는다. 그것까지 들으면 입력한 뒤의 첫 클릭이 사라진다.
+  - 되지 않은 일은 `attempt()`로 패널에 이유를 보여 준다. 할 수 없는 버튼은 `cannot()`으로 끈다. 콘솔에만 남기지 않는다.
   - 오버레이(`popup.html`)는 하나를 미리 만들어 1px로 접어 두고(`kOverlayFolded`) 다시 쓴다. `SetVisible(true)`나 재생성은 포커스를 빼앗는다.
 - `scripts/thuthi-browser.mjs` — 제어 소켓 CLI (`tabs`, `open`, `activate`, `close`, `move`, `navigate`, `groups`, `group ...`, `layout`)
 - `host/app/` — 리눅스 QML OSR 에디션 (`thuthi_browser_app`). Qt Quick 소프트웨어 scene graph,

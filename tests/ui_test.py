@@ -1084,6 +1084,7 @@ def test_history(b):
     time.sleep(.6)
     b.click(1000, 258)
     b.expect("found and opened by the first click", b.names, "*guide guide b type")
+    time.sleep(.3)
     b.key("ctrl+h")
     time.sleep(.7)
     b.type("html")

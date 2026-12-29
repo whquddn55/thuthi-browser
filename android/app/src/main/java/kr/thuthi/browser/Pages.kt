@@ -253,7 +253,7 @@ class Pages(private val app: MainActivity) {
                 val typed = try { JSONObject(value).optString("typed") } catch (_: Exception) { return }
                 tab.loginFrame = from
                 tab.loginOrigin = origin
-                if (typed.isEmpty()) app.offerLogin(tab)
+                if (typed.isEmpty() && !app.justFilled()) app.offerLogin(tab)
             }
             "user" -> tab.lastUser = value.trim().take(500)
             "login" -> {

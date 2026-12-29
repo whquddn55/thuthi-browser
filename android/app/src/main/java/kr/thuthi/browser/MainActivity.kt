@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
@@ -1187,7 +1188,13 @@ class MainActivity : ComponentActivity() {
     fun fill(tab: Tab, user: String) {
         val password = vault.password(tab.loginOrigin, user) ?: return
         pages.fill(tab, user, password)
+        filledAt = SystemClock.elapsedRealtime()
+        if (noticeShown && noticeAbout == "login" to tab.id) closeNotice()
     }
+
+    // The page gets the focus back about then, in the field that is being filled.
+    private var filledAt = 0L
+    fun justFilled() = SystemClock.elapsedRealtime() - filledAt < 1500
 
     fun offerSaving(tab: Tab) {
         val made = tab.made ?: return
