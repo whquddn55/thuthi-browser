@@ -246,6 +246,10 @@ fetch() {
   local objects=false
   if restore_objects; then objects=true; fi
 
+  if [[ $OWN_DECODERS != true ]]; then
+    git -C "$SRC" apply --verbose "$ROOT/patches/system_decoders.patch"
+  fi
+
   # What automate-git.py does before it builds: translate CEF's API files,
   # apply CEF's patches to Chromium, write args.gn and run gn gen. Only the
   # one Release configuration.
@@ -376,6 +380,23 @@ prune() {
   rm -rf "$trash"
 }
 
+# Compiles what our patch changes before anything else: a mistake in it shows
+# now and not after half a day.
+try_patches() {
+  local source targets=()
+  if [[ $OWN_DECODERS == true ]]; then return; fi
+  while read -r source; do
+    # Not every file belongs to every platform. "x.cc^" is what x.cc becomes.
+    if "$NINJA" -C "$OUT" -t query "../../$source" > /dev/null 2>&1; then
+      targets+=("../../$source^")
+    fi
+  done < <(sed -nE 's/^\+\+\+ b\/(.*\.cc)\r?$/\1/p' "$ROOT/patches/system_decoders.patch")
+  (( ${#targets[@]} )) || fail "The build has none of the files that the patch changes."
+  echo "First the patched files: ${targets[*]}"
+  NINJA_STATUS="[patched %f/%t %e] " "$NINJA" -C "$OUT" -j "$(platform_cpus)" "${targets[@]}" ||
+    fail "The patched files do not compile."
+}
+
 # Builds BUILD_TARGETS until BUILD_UNTIL_MINUTE minutes after JOB_START. Sets
 # the step output "status" to "finished", or to "running" when the next job has
 # to carry on.
@@ -391,6 +412,8 @@ build() {
     return
   fi
   echo "Building for at most $(( budget / 60 )) minutes. Disk: $(disk)"
+
+  try_patches
 
   # Ninja carries on by design: stopped, the next job's ninja redoes only the
   # steps that did not finish. A watchdog stops it when the time is up.

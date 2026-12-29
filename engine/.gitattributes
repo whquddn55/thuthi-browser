@@ -1,0 +1,5 @@
+*.patch text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+CEF_VERSION text eol=lf
+BUILD_NOW text eol=lf

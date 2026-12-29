@@ -1,0 +1,367 @@
+diff --git a/media/BUILD.gn b/media/BUILD.gn
+--- a/media/BUILD.gn
++++ b/media/BUILD.gn
+@@ -89,7 +89,8 @@
+ 
+ if (proprietary_codecs && media_use_ffmpeg) {
+   assert(
+-      ffmpeg_branding != "Chromium",
++      # On Windows and macOS the system decodes what FFmpeg does not.
++      ffmpeg_branding != "Chromium" || is_win || is_mac,
+       "proprietary codecs and ffmpeg_branding set to Chromium are incompatible")
+ }
+ 
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -447,7 +447,6 @@
+     case VideoCodec::kTheora:
+       return IsDecoderBuiltInVideoCodec(type.codec);
+     case VideoCodec::kH264:
+-      return true;
+     case VideoCodec::kVP8:
+       return IsDecoderBuiltInVideoCodec(type.codec)
+                  ? true
+@@ -579,7 +578,10 @@
+ }
+ 
+ bool IsDecoderBuiltInVideoCodec(VideoCodec codec) {
+-#if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
++  // On Windows and macOS only the system decodes it.
++#if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && \
++    BUILDFLAG(USE_PROPRIETARY_CODECS) && !BUILDFLAG(IS_WIN) && \
++    !BUILDFLAG(IS_MAC)
+   if (codec == VideoCodec::kH264) {
+     return true;
+   }
+diff --git a/media/ffmpeg/ffmpeg_common.cc b/media/ffmpeg/ffmpeg_common.cc
+--- a/media/ffmpeg/ffmpeg_common.cc
++++ b/media/ffmpeg/ffmpeg_common.cc
+@@ -403,6 +403,14 @@
+ #else
+       NOTREACHED();
+ #endif
++#if BUILDFLAG(USE_PROPRIETARY_CODECS)
++    case AudioCodec::kAAC:
++      // FFmpeg fills it in only when it has the decoder.
++      if (sample_format == kUnknownSampleFormat) {
++        sample_format = kSampleFormatPlanarF32;
++      }
++      break;
++#endif
+ #if BUILDFLAG(ENABLE_PLATFORM_MPEG_H_AUDIO)
+     case AudioCodec::kMpegHAudio:
+       channel_layout = CHANNEL_LAYOUT_BITSTREAM;
+@@ -482,8 +490,9 @@
+ 
+   // Verify that AudioConfig.bytes_per_channel was calculated correctly for
+   // codecs that have |sample_fmt| set by FFmpeg.
+-  DCHECK_EQ(av_get_bytes_per_sample(codec_context->sample_fmt),
+-            config->bytes_per_channel());
++  DCHECK(codec_context->sample_fmt == AV_SAMPLE_FMT_NONE ||
++         av_get_bytes_per_sample(codec_context->sample_fmt) ==
++             config->bytes_per_channel());
+   return true;
+ }
+ 
+diff --git a/media/filters/mac/audio_toolbox_audio_decoder.cc b/media/filters/mac/audio_toolbox_audio_decoder.cc
+--- a/media/filters/mac/audio_toolbox_audio_decoder.cc
++++ b/media/filters/mac/audio_toolbox_audio_decoder.cc
+@@ -24,6 +24,7 @@
+ #include "media/base/media_log.h"
+ #include "media/base/status.h"
+ #include "media/base/timestamp_constants.h"
++#include "media/formats/mp4/aac.h"
+ #include "media/formats/mp4/es_descriptor.h"
+ #include "media/media_buildflags.h"
+ 
+@@ -40,13 +41,13 @@
+     return true;
+   }
+ #endif
+-  // We use AudioToolbox for decoding xHE-AAC content and that's available on
+-  // macOS 10.15 or higher.
+-  return config.profile() == AudioCodecProfile::kXHE_AAC;
++  return config.codec() == AudioCodec::kAAC;
+ }
+ 
+ struct InputData {
+   raw_ptr<DecoderBuffer> buffer = nullptr;
++  // The bytes of `buffer` before the frame.
++  size_t header_size = 0;
+   AudioStreamPacketDescription packet = {};
+ };
+ 
+@@ -67,11 +68,12 @@
+ 
+   *num_packets = buffer_list->mNumberBuffers = 1;
+   buffer_list->mBuffers[0].mNumberChannels = 0;
+-  buffer_list->mBuffers[0].mDataByteSize = input_data->buffer->size();
++  const auto frame =
++      base::span(*input_data->buffer).subspan(input_data->header_size);
++  buffer_list->mBuffers[0].mDataByteSize = frame.size();
+ 
+   // No const version of this API unfortunately, so we need const_cast().
+-  buffer_list->mBuffers[0].mData =
+-      const_cast<uint8_t*>(base::span(*input_data->buffer).data());
++  buffer_list->mBuffers[0].mData = const_cast<uint8_t*>(frame.data());
+ 
+   if (packets)
+     *packets = &input_data->packet;
+@@ -116,7 +118,7 @@
+                                           const WaitingCB& waiting_cb) {
+   if (!CanUseAudioToolbox(config)) {
+     DLOG(WARNING)
+-        << "Only xHE-AAC/AC3/E-AC3 decoding is supported by this decoder.";
++        << "Only AAC/AC3/E-AC3 decoding is supported by this decoder.";
+     std::move(init_cb).Run(DecoderStatus::Codes::kUnsupportedCodec);
+     return;
+   }
+@@ -171,7 +173,12 @@
+       return;
+     }
+     last_input_timestamp_ = buffer->timestamp();
+-    input_data.packet.mDataByteSize = buffer->size();
++    if (is_aac_) {
++      input_data.header_size =
++          buffer->size() -
++          mp4::AAC::SkipAdtsHeader(base::span(*buffer)).size();
++    }
++    input_data.packet.mDataByteSize = buffer->size() - input_data.header_size;
+   }
+ 
+   // Must be filled in each time in case AudioConverterFillComplexBuffer()
+@@ -269,13 +276,48 @@
+ bool AudioToolboxAudioDecoder::CreateDecoder(const AudioDecoderConfig& config) {
+   AudioStreamBasicDescription input_format = {};
+   std::vector<uint8_t> magic_cookie;
++  is_aac_ = config.codec() == AudioCodec::kAAC;
++  const bool is_xhe_aac =
++      is_aac_ && config.profile() == AudioCodecProfile::kXHE_AAC;
+ 
+   switch (config.codec()) {
+     case AudioCodec::kAAC: {
++      if (config.extra_data().empty()) {
++        MEDIA_LOG(ERROR, media_log_) << "AAC without its description";
++        return false;
++      }
++      magic_cookie = mp4::ESDescriptor::CreateEsds(config.extra_data());
++
++      if (!is_xhe_aac) {
++        // The same stream can be several formats: HE-AAC is also AAC of half the
++        // sample rate. The richest comes first.
++        AudioFormatInfo info = {};
++        info.mASBD.mFormatID = kAudioFormatMPEG4AAC;
++        info.mMagicCookie = magic_cookie.data();
++        info.mMagicCookieSize = magic_cookie.size();
++        UInt32 list_size = 0;
++        auto list_status = AudioFormatGetPropertyInfo(
++            kAudioFormatProperty_FormatList, sizeof(info), &info, &list_size);
++        std::vector<AudioFormatListItem> formats(list_size /
++                                                 sizeof(AudioFormatListItem));
++        if (list_status == noErr && !formats.empty()) {
++          list_status =
++              AudioFormatGetProperty(kAudioFormatProperty_FormatList,
++                                     sizeof(info), &info, &list_size,
++                                     formats.data());
++        }
++        if (list_status != noErr || formats.empty() ||
++            list_size < sizeof(AudioFormatListItem)) {
++          OSSTATUS_MEDIA_LOG(ERROR, list_status, media_log_)
++              << "AudioFormatGetProperty() found no format";
++          return false;
++        }
++        input_format = formats[0].mASBD;
++        break;
++      }
++
+       // Input is xHE-AAC / USAC.
+-      CHECK_EQ(config.profile(), AudioCodecProfile::kXHE_AAC);
+       input_format.mFormatID = kAudioFormatMPEGD_USAC;
+-      magic_cookie = mp4::ESDescriptor::CreateEsds(config.extra_data());
+ 
+       // Have macOS fill in the rest of the input_format for us.
+       UInt32 format_size = sizeof(input_format);
+@@ -424,7 +466,9 @@
+           << "AudioConverterSetProperty() failed";
+       return false;
+     }
+-
++  }
++
++  if (is_xhe_aac) {
+     // macOS doesn't provide a default target loudness. Use the value
+     // recommended by Fraunhofer. AC3/E-AC3 doesn't support set this,
+     // so limit this to xHE-AAC only.
+diff --git a/media/filters/mac/audio_toolbox_audio_decoder.h b/media/filters/mac/audio_toolbox_audio_decoder.h
+--- a/media/filters/mac/audio_toolbox_audio_decoder.h
++++ b/media/filters/mac/audio_toolbox_audio_decoder.h
+@@ -61,6 +61,8 @@
+ 
+   std::unique_ptr<MediaLog> media_log_;
+ 
++  bool is_aac_ = false;
++
+   // "Converter" for turning encoded samples into raw audio.
+   ScopedAudioConverterRef decoder_;
+ 
+diff --git a/media/filters/win/media_foundation_audio_decoder.cc b/media/filters/win/media_foundation_audio_decoder.cc
+--- a/media/filters/win/media_foundation_audio_decoder.cc
++++ b/media/filters/win/media_foundation_audio_decoder.cc
+@@ -26,6 +26,11 @@
+ #include "media/base/win/hresults.h"
+ #include "media/base/win/mf_helpers.h"
+ #include "media/base/win/mf_initializer.h"
++#include "media/media_buildflags.h"
++
++#if BUILDFLAG(USE_PROPRIETARY_CODECS)
++#include "media/formats/mp4/aac.h"
++#endif
+ 
+ namespace media {
+ 
+@@ -57,13 +62,16 @@
+     return true;
+   }
+ 
+-  // Sometimes HE-AAC configurations may be off by a factor of two, so allow
+-  // such cases -- they'll reconfigure upon first decoded frame.
+-  if (config.codec() == AudioCodec::kAAC &&
+-      2 * config.channels() == format.nChannels &&
+-      2 * config.samples_per_second() ==
+-          static_cast<int>(format.nSamplesPerSec)) {
+-    return true;
++  // Sometimes HE-AAC configurations may be off by a factor of two, in the rate,
++  // the channels or both, so allow such cases -- they'll reconfigure upon first
++  // decoded frame.
++  if (config.codec() == AudioCodec::kAAC) {
++    const int rate = static_cast<int>(format.nSamplesPerSec);
++    return (config.channels() == format.nChannels ||
++            2 * config.channels() == format.nChannels) &&
++           (config.samples_per_second() == rate ||
++            2 * config.samples_per_second() == rate ||
++            config.samples_per_second() == 2 * rate);
+   }
+ 
+   // For AC3/EAC3, we expect channel config changes, no need to compare channels
+@@ -101,10 +109,10 @@
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
+     case AudioCodec::kAAC:
+       if (config.profile() == AudioCodecProfile::kXHE_AAC &&
+-          base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
+-        return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
++          base::win::GetVersion() < base::win::Version::WIN11_22H2) {
++        return std::nullopt;
+       }
+-      [[fallthrough]];
++      return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
+ #endif
+ #if BUILDFLAG(ENABLE_PLATFORM_AC4_AUDIO)
+     case AudioCodec::kAC4:
+@@ -115,7 +123,20 @@
+   }
+ }
+ 
+-bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
++// What the decoder gets of `buffer`.
++base::span<const uint8_t> GetInput(AudioCodec codec,
++                                   const DecoderBuffer& buffer) {
++#if BUILDFLAG(USE_PROPRIETARY_CODECS)
++  if (codec == AudioCodec::kAAC) {
++    return mp4::AAC::SkipAdtsHeader(base::span(buffer));
++  }
++#endif
++  return base::span(buffer);
++}
++
++bool PopulateInputSample(IMFSample* sample,
++                         const DecoderBuffer& input,
++                         base::span<const uint8_t> data) {
+   Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+   HRESULT hr = sample->GetBufferByIndex(0, &buffer);
+   RETURN_ON_HR_FAILURE(hr, "Failed to get buffer from sample", false);
+@@ -131,11 +152,11 @@
+   auto destination = UNSAFE_BUFFERS(base::span(destination_ptr, max_length));
+ 
+   RETURN_ON_FAILURE(!current_length, "Input length is zero", false);
+-  RETURN_ON_FAILURE(input.size() <= max_length, "Input length is too long",
++  RETURN_ON_FAILURE(data.size() <= max_length, "Input length is too long",
+                     false);
+-  destination.copy_prefix_from(input);
+-
+-  hr = buffer->SetCurrentLength(input.size());
++  destination.copy_prefix_from(data);
++
++  hr = buffer->SetCurrentLength(data.size());
+   RETURN_ON_HR_FAILURE(hr, "Failed to set buffer length", false);
+ 
+   hr = buffer->Unlock();
+@@ -263,13 +284,14 @@
+     has_reset_ = false;
+   }
+ 
+-  auto sample = CreateEmptySampleWithBuffer(buffer->size(), 0);
++  const auto input = GetInput(config_.codec(), *buffer);
++  auto sample = CreateEmptySampleWithBuffer(input.size(), 0);
+   if (!sample) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+ 
+-  if (!PopulateInputSample(sample.Get(), *buffer)) {
++  if (!PopulateInputSample(sample.Get(), *buffer, input)) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+@@ -380,6 +402,9 @@
+   Microsoft::WRL::ComPtr<IMFMediaType> input_type;
+   if (config_.codec() == AudioCodec::kAAC) {
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
++    if (config_.extra_data().empty()) {
++      return MF_E_INVALIDMEDIATYPE;
++    }
+     RETURN_IF_FAILED(GetAacAudioType(config_, &input_type));
+ #else
+     return E_NOTIMPL;
+diff --git a/media/formats/mp4/aac.cc b/media/formats/mp4/aac.cc
+--- a/media/formats/mp4/aac.cc
++++ b/media/formats/mp4/aac.cc
+@@ -220,6 +220,23 @@
+   adts[4] = static_cast<uint8_t>((total_size & 0x7ff) >> 3);
+   adts[5] = ((total_size & 7) << 5) + 0x1f;
+   adts[6] = 0xfc;
++}
++
++// static
++base::span<const uint8_t> AAC::SkipAdtsHeader(base::span<const uint8_t> frame) {
++  // A raw frame cannot begin like this: its first three bits set mean its end.
++  if (frame.size() < kADTSHeaderMinSize || frame[0] != 0xff ||
++      (frame[1] & 0xf6) != 0xf0) {
++    return frame;
++  }
++  const size_t frame_size =
++      ((frame[3] & 0x03) << 11) | (frame[4] << 3) | (frame[5] >> 5);
++  // Without the "protection absent" bit, a checksum follows.
++  const size_t header_size = kADTSHeaderMinSize + ((frame[1] & 0x01) ? 0 : 2);
++  if (frame_size != frame.size() || frame_size < header_size) {
++    return frame;
++  }
++  return frame.subspan(header_size);
+ }
+ 
+ AudioCodecProfile AAC::GetProfile() const {
+diff --git a/media/formats/mp4/aac.h b/media/formats/mp4/aac.h
+--- a/media/formats/mp4/aac.h
++++ b/media/formats/mp4/aac.h
+@@ -65,6 +65,11 @@
+   base::HeapArray<uint8_t> CreateAdtsFromEsds(base::span<const uint8_t> buffer,
+                                               size_t* adts_header_size) const;
+ 
++  // The frame without the ADTS header in front of it, if it has one: decoders of
++  // the system take it that way, and learn the rest from the AudioSpecificConfig.
++  static base::span<const uint8_t> SkipAdtsHeader(
++      base::span<const uint8_t> frame);
++
+   // If known, returns the AudioCodecProfile.
+   AudioCodecProfile GetProfile() const;
+ 
