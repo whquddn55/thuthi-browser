@@ -2,3 +2,4 @@
 linux64 e11582f9ae84582154949d3d87da9a05cfa60b6b83413477a1a9c0e1f97038d4 https://github.com/whquddn55/thuthi-browser/releases/download/engine-158.0.7/cef-158.0.7-linux64-ffmpeg.tar.bz2
 windows64 5d879e8d24b85f7ea863a66c68e8cfbbb990a934cef4597f03075e0e93d577f7 https://github.com/whquddn55/thuthi-browser/releases/download/engine-158.0.7/cef-158.0.7-windows64.tar.bz2
 macosarm64 9ee1df3e215c7fb9d69c846c0ea72caaad2d69615fd2bd2b0ad0675727779088 https://github.com/whquddn55/thuthi-browser/releases/download/engine-158.0.7/cef-158.0.7-macosarm64.tar.bz2
+macosx64 5c70425db3bac9a307488c1de6d7a0291157ed6baa7cef12fbf113c81b74c6dc https://github.com/whquddn55/thuthi-browser/releases/download/engine-158.0.7/cef-158.0.7-macosx64.tar.bz2
