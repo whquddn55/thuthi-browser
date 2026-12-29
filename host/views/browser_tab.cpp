@@ -784,7 +784,23 @@ void BrowserTab::onLoginMessage(CefRefPtr<CefFrame> frame, const QString& kind,
   if (kind == "form") {
     login_origin_ = origin;
     login_frame_ = QString::fromStdString(frame->GetIdentifier().ToString());
-    emit loginShown();
+    emit metaChanged();
+    // The page keeps Chromium's own list away where ours is going to be.
+    const Vault* vault = Vault::instance();
+    if (!driven() && (vault->state() == Vault::State::kLocked ||
+                      !vault->loginsFor(origin).isEmpty())) {
+      Tell(frame, "logins", QString());
+    }
+    return;
+  }
+  if (kind == "field") {
+    const QJsonObject field = QJsonDocument::fromJson(value.toUtf8()).object();
+    if (!field.isEmpty()) {
+      login_origin_ = origin;
+      login_frame_ =
+          QString::fromStdString(frame->GetIdentifier().ToString());
+    }
+    emit loginField(field);
     return;
   }
   if (manager_->isPrivate() ||
@@ -1111,6 +1127,16 @@ CefSize BrowserTab::GetPdfPaperSize(CefRefPtr<CefBrowser> browser,
   // A4 portrait (210 x 297 mm) in device units.
   const double dpi = device_units_per_inch > 0 ? device_units_per_inch : 96.0;
   return CefSize(static_cast<int>(8.27 * dpi), static_cast<int>(11.69 * dpi));
+}
+
+bool BrowserTab::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                               const CefKeyEvent& event,
+                               CefEventHandle os_event,
+                               bool* is_keyboard_shortcut) {
+  constexpr uint32_t kHeld = EVENTFLAG_SHIFT_DOWN | EVENTFLAG_CONTROL_DOWN |
+                             EVENTFLAG_ALT_DOWN | EVENTFLAG_COMMAND_DOWN;
+  return event.type == KEYEVENT_RAWKEYDOWN && !(event.modifiers & kHeld) &&
+         manager_->takesKey(id_, event.windows_key_code);
 }
 
 bool BrowserTab::OnKeyEvent(CefRefPtr<CefBrowser> browser,

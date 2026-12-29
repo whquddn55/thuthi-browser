@@ -446,6 +446,10 @@
         (o.kind === 'history' ? `<span class="icon-btn forget" data-op="suggestForget" data-url="${esc(o.url)}" title="방문 기록에서 삭제 (Shift+Delete)">${I.close}</span>` : '') + `</button>`;
     }).join('') + `</div>`;
   }
+  // The saved logins, below the field of the page.
+  function renderFill() {
+    return `<div class="menu">` + OFFERS.map((o, i) => `<button class="item offer ${i === OFFER_AT ? 'current' : ''}" data-op="takeFill" data-index="${i}"><span class="ico">${o.locked ? I.lock : I.key}</span><span class="name">${o.locked ? '금고를 열어 비밀번호 채우기' : esc(o.user || '(아이디 없음)')}</span>${o.locked ? '' : '<span class="hint">••••••••</span>'}</button>`).join('') + `</div>`;
+  }
   window.thbSelect = (index) => { OFFER_AT = index; select(app.querySelectorAll('.offer')[index]); };
 
   // ---------- tabs that were closed, and all that are open ----------
@@ -848,7 +852,7 @@
   const RENDER = {
     main: renderMain, tab: renderTabMenu, group: renderGroupMenu, favorites: renderFavorites,
     history: renderHistory, workspaces: renderWorkspaces, downloads: renderDownloads,
-    suggest: renderSuggest, favfolder: renderFavFolder, favmenu: renderFavMenu, favedit: renderFavEdit,
+    suggest: renderSuggest, fill: renderFill, favfolder: renderFavFolder, favmenu: renderFavMenu, favedit: renderFavEdit,
     cleardata: renderClearData, savelogin: renderSaveLogin, logins: renderLogins, translate: renderTranslate,
     tabsearch: renderTabSearch, pages: renderPages, capture: renderCapture, pageinfo: renderPageInfo, print: renderPrint, prompt: renderPrompt,
     phone: renderPhone, update: renderUpdate,
@@ -954,7 +958,7 @@
     OPENED = o;
     SENT = false;
     OFFERS = o.items || [];
-    OFFER_AT = 0;
+    OFFER_AT = o.type === 'fill' ? -1 : 0;  // the page has the keys, until one asks for the list
     if (o.type === 'suggest' && TYPE === 'suggest') {  // typing on
       document.documentElement.style.setProperty('--max', `${o.maxHeight}px`);
       state = o.state;
@@ -1051,6 +1055,9 @@
       }
       const now = await act('refresh');
       if (now && now.state) state = now.state;
+      // It was opened to log in here, and there is nothing to choose from.
+      const users = (state.page || {}).users || [];
+      if (open && type === 'logins' && OPENED.fill && users.length === 1) { act('fillLogin', { user: users[0] }); closePanel(type); return; }
       render(true);
       return;
     }
@@ -1109,6 +1116,7 @@
         break;
       }
       case 'showOriginal': run(op); break;
+      case 'takeFill': act('takeFill', { index: d.index }); break;
       case 'takeOffer': {
         const o = OFFERS[d.index];
         if (o.kind === 'tab') act('activate', { id: o.tabId });

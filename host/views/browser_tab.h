@@ -305,6 +305,10 @@ class BrowserTab : public QObject,
   bool OnSetFocus(CefRefPtr<CefBrowser> browser, FocusSource source) override;
 
   // CefKeyboardHandler
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                     const CefKeyEvent& event,
+                     CefEventHandle os_event,
+                     bool* is_keyboard_shortcut) override;
   bool OnKeyEvent(CefRefPtr<CefBrowser> browser,
                   const CefKeyEvent& event,
                   CefEventHandle os_event) override;
@@ -392,7 +396,9 @@ class BrowserTab : public QObject,
   void willDiscard();
   void promptsChanged();
   void fullscreenRequested(bool fullscreen);
-  void loginShown();
+  // The user is in a field of a login: {typed, x, y, w, h}, in pixels of the
+  // screen from the corner of the page. Empty once they are not.
+  void loginField(const QJsonObject& field);
   void loginMade();
   // The pointer is on a link to |url|, or on none any more.
   void linkPointed(const QString& url);

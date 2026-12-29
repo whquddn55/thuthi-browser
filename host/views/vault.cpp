@@ -546,6 +546,35 @@ bool Vault::save(const QString& origin, const QString& user,
   return ok;
 }
 
+std::optional<int> Vault::saveAll(const QList<NewLogin>& logins) {
+  if (!key_) return std::nullopt;
+  SecretKey login_key;
+  SubKey(*key_, "login passwords", login_key);
+  const QList<Login> before = logins_;
+  int count = 0;
+  for (const NewLogin& from : logins) {
+    if (!accepts(from.origin) || from.password.isEmpty()) continue;
+    Login* login = find(from.origin, from.user);
+    if (login && login->used >= from.changed) continue;
+    if (login && password(from.origin, from.user) == from.password) continue;
+    if (!login) {
+      logins_.append({from.origin, from.user, 0, QByteArray()});
+      login = &logins_.last();
+    }
+    Wiped plain(from.password.toUtf8());
+    login->used = from.changed;
+    login->sealed = Seal(login_key.data(), plain.bytes(),
+                         AboutLogin(from.origin, from.user));
+    ++count;
+  }
+  touch();
+  if (count == 0) return 0;
+  const bool ok = write();
+  if (!ok) logins_ = before;
+  emit changed();
+  return ok ? std::optional<int>(count) : std::nullopt;
+}
+
 bool Vault::remove(const QString& origin, const QString& user) {
   if (!key_) return false;
   const QList<Login> before = logins_;

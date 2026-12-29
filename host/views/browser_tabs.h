@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <functional>
 
 class BrowserTab;
 
@@ -60,6 +61,13 @@ class BrowserTabs : public QObject {
   const QList<TabGroup>& groupList() const { return groups_; }
   TabGroup* groupById(int id);
   bool hasPopupsOf(int tabId) const;
+  // Keys that are not for the page, although it has the keyboard.
+  void setKeyTaker(std::function<bool(int id, int key)> taker) {
+    key_taker_ = std::move(taker);
+  }
+  bool takesKey(int id, int key) const {
+    return key_taker_ && key_taker_(id, key);
+  }
   void requestCopy(const QString& text) { emit copyRequested(text); }
   void requestImageCopy(int id, const QString& url) {
     emit imageCopyRequested(id, url);
@@ -165,7 +173,7 @@ class BrowserTabs : public QObject {
   // The last tab is to be closed, which takes the window along.
   void closeRequested();
   void promptsChanged(int id);
-  void loginShown(int id);
+  void loginField(int id, const QJsonObject& field);
   void loginMade(int id);
   void textsToTranslate(int id, const QString& frame, const QString& json);
   void fullscreenRequested(bool fullscreen);
@@ -190,6 +198,7 @@ class BrowserTabs : public QObject {
   mutable QList<QJsonObject> closed_;  // a private window keeps its own
   bool shutting_down_ = false;
   int activeIndex_ = -1;
+  std::function<bool(int id, int key)> key_taker_;
   int aside_id_ = 0;
   QString find_text_;
   bool find_case_ = false;

@@ -97,8 +97,10 @@ void BrowserTabs::connectTab(BrowserTab* tab) {
           [this, tab]() { emit tabFocusLost(tab->id()); });
   connect(tab, &BrowserTab::promptsChanged, this,
           [this, tab]() { emit promptsChanged(tab->id()); });
-  connect(tab, &BrowserTab::loginShown, this,
-          [this, tab]() { emit loginShown(tab->id()); });
+  connect(tab, &BrowserTab::loginField, this,
+          [this, tab](const QJsonObject& field) {
+            emit loginField(tab->id(), field);
+          });
   connect(tab, &BrowserTab::loginMade, this,
           [this, tab]() { emit loginMade(tab->id()); });
   connect(tab, &BrowserTab::linkPointed, this,

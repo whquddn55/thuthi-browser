@@ -37,6 +37,7 @@ add_custom_command(
 
 set(CEF_APP_TARGET "thuthi_browser_views")
 set(MONOCYPHER_DIR "${CMAKE_SOURCE_DIR}/third_party/monocypher")
+set(SQLITE_DIR "${CMAKE_SOURCE_DIR}/third_party/sqlite")
 set(VIEWS_SRCS
   main.cpp
   agent_files.cpp
@@ -47,6 +48,8 @@ set(VIEWS_SRCS
   app.h
   ask_engine.cpp
   ask_engine.h
+  browser_import.cpp
+  browser_import.h
   browser_tab.cpp
   browser_tab.h
   browser_tabs.cpp
@@ -61,8 +64,6 @@ set(VIEWS_SRCS
   edit_menu.h
   page_script.cpp
   page_script.h
-  favorites_import.cpp
-  favorites_import.h
   favorites_merge.cpp
   favorites_merge.h
   link_address.cpp
@@ -73,6 +74,8 @@ set(VIEWS_SRCS
   pb_bridge.h
   phone_link.cpp
   phone_link.h
+  safe_storage.cpp
+  safe_storage.h
   search_suggestions.cpp
   search_suggestions.h
   site_data.cpp
@@ -98,6 +101,8 @@ set(VIEWS_SRCS
   "${MONOCYPHER_DIR}/monocypher.h"
   "${MONOCYPHER_DIR}/monocypher-ed25519.c"
   "${MONOCYPHER_DIR}/monocypher-ed25519.h"
+  "${SQLITE_DIR}/sqlite3.c"
+  "${SQLITE_DIR}/sqlite3.h"
   "${CHROME_ASSETS_H}"
 )
 set(CMAKE_AUTOMOC ON)
@@ -105,6 +110,9 @@ set(CMAKE_AUTOMOC ON)
 set_source_files_properties("${MONOCYPHER_DIR}/monocypher.c"
   "${MONOCYPHER_DIR}/monocypher-ed25519.c" PROPERTIES
   SKIP_AUTOMOC ON COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
+set_source_files_properties("${SQLITE_DIR}/sqlite3.c" PROPERTIES
+  SKIP_AUTOMOC ON COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>"
+  COMPILE_DEFINITIONS "SQLITE_THREADSAFE=2;SQLITE_DQS=0;SQLITE_OMIT_LOAD_EXTENSION;SQLITE_OMIT_DEPRECATED;SQLITE_DEFAULT_MEMSTATUS=0")
 
 # One version for every platform, the phone included.
 file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" THB_VERSION LIMIT_COUNT 1)
@@ -125,7 +133,7 @@ if(OS_LINUX)
 
   add_executable(${CEF_APP_TARGET} ${VIEWS_SRCS} linux_codecs.cpp)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR} ${SQLITE_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   # What libcef.so needs is next to it, and libffmpeg.so may need linux_codecs.cpp.
@@ -166,13 +174,13 @@ elseif(OS_WINDOWS)
     add_executable(${CEF_APP_TARGET} WIN32 ${VIEWS_SRCS} icon/thuthi-browser.rc)
     SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
   endif()
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR} ${SQLITE_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)
   target_link_libraries(${CEF_APP_TARGET} PRIVATE
     Qt6::Core Qt6::Network
-    libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS}
+    libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} bcrypt crypt32
   )
   set_target_properties(${CEF_APP_TARGET} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CEF_TARGET_OUT_DIR}
@@ -208,7 +216,7 @@ elseif(OS_MAC)
   set_source_files_properties(icon/thuthi-browser.icns PROPERTIES
     MACOSX_PACKAGE_LOCATION Resources)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
-  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
+  target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR} ${SQLITE_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
   add_dependencies(${CEF_APP_TARGET} libcef_dll_wrapper)

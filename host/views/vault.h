@@ -18,6 +18,14 @@ struct Login {
   QByteArray sealed;  // the password, encrypted on its own
 };
 
+// One that comes from elsewhere.
+struct NewLogin {
+  QString origin;
+  QString user;
+  QString password;
+  qint64 changed = 0;  // 0 when it is not known
+};
+
 // A key in memory that other processes cannot read, and that is neither
 // swapped out nor part of a crash dump, as far as the system can do that.
 class SecretKey {
@@ -84,6 +92,9 @@ class Vault : public QObject {
                                   const QString& user) const;
   bool save(const QString& origin, const QString& user,
             const QString& password);
+  // Many at once. Of two for the same user the one that was changed last stays.
+  // Returns how many are new or were replaced, or nothing if it went wrong.
+  std::optional<int> saveAll(const QList<NewLogin>& logins);
   bool remove(const QString& origin, const QString& user);
   void noteUse(const QString& origin, const QString& user);
 

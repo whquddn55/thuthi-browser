@@ -107,6 +107,8 @@ class UserData : public QObject {
   QJsonArray historyJson(const QString& search, int limit) const;
   // |is_new| is false when only the title of a page already visited changed.
   void recordVisit(const QString& url, const QString& title, bool is_new);
+  // Puts |visits| in between, by their time. Returns how many were not there.
+  int importHistory(const QList<Visit>& visits);
   void removeVisit(const QString& url, qint64 time);
   // The origins of all frames ever loaded, for clearing what sites stored.
   // They stay after the history was cleared, but not after that.

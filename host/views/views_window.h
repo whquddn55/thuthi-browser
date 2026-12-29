@@ -9,6 +9,7 @@
 #include <atomic>
 #include <functional>
 
+#include "browser_import.h"
 #include "chrome_ui.h"
 #include "link_address.h"
 #include "page_files.h"
@@ -98,11 +99,15 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   // In tabs behind this one ("tab") or in a window ("window", "private"). False
   // when |where| says neither.
   bool openElsewhere(const QStringList& urls, const QString& where);
-  QJsonObject importFavorites(const QString& source);
+  // Takes a while, so the answer has the number of the operation.
+  QJsonObject importFrom(const ImportSource& source, const QStringList& what);
+  void importFile(bool passwords);
   // Asks whether to keep the login just made in that tab.
   void offerToSave(int tab_id);
   // Shows the accounts kept for the login form in that tab.
-  void offerToFill(int tab_id);
+  void offerToFill(int tab_id, const QJsonObject& field);
+  bool takeFillKey(int key);
+  void takeFill(int index);
   bool fillLogin(const QString& user);
   void fillLoginShortcut();
   // What has to do with kept passwords; empty when |op| does not.
@@ -244,11 +249,11 @@ class ViewsWindow : public QObject, public CefWindowDelegate {
   LinkAddress link_address_;
   SearchSuggestions searches_;
   QStringList found_searches_;  // the last answer
-  int chosen_offer_ = 0;        // the line of the address bar's list
+  int chosen_offer_ = 0;        // the line of such a list
 
   bool focus_content_ = true;    // where focus belongs once a tab is ready
   bool yielding_ = false;
-  QString offered_login_;  // the page a login was last offered for
+  int fill_above_ = 0;          // where the field of a login begins
   bool find_open_ = false;
   bool fullscreen_ = false;       // F11
   bool page_fullscreen_ = false;  // Element.requestFullscreen()

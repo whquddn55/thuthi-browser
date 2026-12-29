@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr int kMaxVisits = 3000;
+constexpr int kMaxVisits = 20000;
 constexpr int kVersion = 2;  // of the file with the settings
 
 QString StatePath() { return ProfileDir() + "/thuthi-ui.json"; }
@@ -69,7 +69,6 @@ UserData::UserData() {
   save_timer_.setInterval(500);
   connect(&save_timer_, &QTimer::timeout, this, &UserData::saveNow);
   history_timer_.setSingleShot(true);
-  history_timer_.setInterval(3000);
   connect(&history_timer_, &QTimer::timeout, this, &UserData::writeHistory);
 }
 
@@ -536,6 +535,27 @@ void UserData::recordVisit(const QString& url, const QString& title,
   saveHistory();
 }
 
+int UserData::importHistory(const QList<Visit>& visits) {
+  QSet<std::pair<QString, qint64>> known;
+  for (const Visit& visit : std::as_const(history_)) {
+    known.insert({visit.url, visit.time});
+  }
+  int added = 0;
+  for (const Visit& visit : visits) {
+    if (visit.url.isEmpty() || known.contains({visit.url, visit.time})) continue;
+    known.insert({visit.url, visit.time});
+    history_.append(visit);
+    ++added;
+  }
+  if (added == 0) return 0;
+  std::stable_sort(history_.begin(), history_.end(),
+                   [](const Visit& a, const Visit& b) { return a.time > b.time; });
+  while (history_.size() > kMaxVisits) history_.removeLast();
+  saveHistory();
+  emit changed();
+  return added;
+}
+
 void UserData::removeVisit(const QString& url, qint64 time) {
   for (int i = 0; i < history_.size(); ++i) {
     if (history_.at(i).url == url &&
@@ -576,7 +596,10 @@ void UserData::forgetSeenOrigins() {
 }
 
 void UserData::saveHistory() {
-  if (!stopped_ && !history_timer_.isActive()) history_timer_.start();
+  // A long one is a large file, not to be written with every page.
+  if (!stopped_ && !history_timer_.isActive()) {
+    history_timer_.start(history_.size() > 4000 ? 20000 : 3000);
+  }
 }
 
 void UserData::writeHistory() {

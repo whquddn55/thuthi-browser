@@ -17,5 +17,9 @@ constexpr char kTakeCookieKeySwitch[] = "--take-cookie-key";
 // In the running version. |program| is the executable of the next one.
 void GiveCookieKeyTo(const std::string& program);
 
+// The password that "Microsoft Edge", say, keeps in the keychain for its cookies
+// and passwords, or nothing. macOS asks the user whether we may have it.
+std::string KeyOfOtherBrowser(const std::string& browser);
+
 // In the next one, started with the switch above. The exit code.
 int TakeCookieKey();

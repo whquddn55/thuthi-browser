@@ -21,7 +21,7 @@
   section:first-of-type h2 { padding-top: 0; }
   .card { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r3); }
   .row { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); min-height: 60px; }
-  .row + .row, .list + .row, .row + .list, #vault > :first-child, #sources:not(:empty) + .row { border-top: 1px solid var(--line); }
+  .row + .row, .list + .row, .row + .list, #vault > :first-child, #sources:not(:empty) + .row, .source + .source { border-top: 1px solid var(--line); }
   .info { flex: 1; min-width: 0; }
   .desc { color: var(--muted); font-size: var(--f2); }
   .path { word-break: break-all; user-select: text; }
@@ -67,6 +67,11 @@
   .bad { color: var(--danger); }
   form.row { flex-wrap: wrap; }
   .form { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; flex: none; }
+  .choices { display: flex; flex-direction: column; padding: 0 var(--s4) var(--s3); }
+  .choices label { display: flex; align-items: flex-start; gap: var(--s2); padding: 6px 0; }
+  .choices input { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+  .choices .buttons { justify-content: flex-end; margin-top: var(--s2); }
+  #importResult ul { margin: 0; padding-left: 1.2em; }
   .ua { font-size: var(--f2); color: var(--muted); word-break: break-all; user-select: text; }
 </style>
 </head>
@@ -140,13 +145,17 @@
     </div>
     </section>
 
-    <section id="import" data-name="즐겨찾기 가져오기">
-    <h2>즐겨찾기 가져오기</h2>
+    <section id="import" data-name="가져오기">
+    <h2>다른 브라우저에서 가져오기</h2>
     <div class="card">
       <div id="sources"></div>
       <div class="row">
-        <div class="info"><div>HTML 파일</div><div class="desc">Firefox나 Safari처럼 목록에 없는 브라우저에서는 즐겨찾기를 HTML로 내보낸 뒤 그 파일을 고르세요.</div></div>
+        <div class="info"><div>즐겨찾기 파일</div><div class="desc">Firefox나 Safari처럼 목록에 없는 브라우저에서는 즐겨찾기를 HTML로 내보낸 뒤 그 파일을 고르세요.</div></div>
         <button class="btn" id="importFile">파일 선택</button>
+      </div>
+      <div class="row">
+        <div class="info"><div>비밀번호 파일</div><div class="desc">다른 브라우저의 비밀번호 설정에서 내보낸 CSV 파일을 고르세요. 그 파일에는 비밀번호가 그대로 적혀 있으니 가져온 뒤 지우세요.</div></div>
+        <button class="btn" id="importPasswords">파일 선택</button>
       </div>
       <div class="row" id="importResult" role="status" hidden></div>
     </div>
@@ -328,6 +337,7 @@
         $('updateNotes').hidden = !u.next || op === 'page';
         $('autoRow').hidden = u.state === 'off';
       }
+      let afterVault = null;  // the import that goes on once the vault is open
       let pressed = false;
       window.addEventListener('mousedown', () => { pressed = true; }, true);
       for (const end of ['mouseup', 'dragend', 'blur']) window.addEventListener(end, () => setTimeout(() => { pressed = false; }), true);
@@ -358,20 +368,74 @@
       }
 
       // ---------- importing ----------
-      function imported(result, name) {
-        $('importResult').hidden = false;
-        $('importResult').textContent = !result.ok ? result.error || '가져오지 못했습니다'
-          : result.added ? `${name ? name + '에서 ' : ''}즐겨찾기 ${result.added}개를 가져왔습니다.` : '새로 가져올 즐겨찾기가 없습니다. 이미 모두 있습니다.';
+      const WHAT = {
+        favorites: ['즐겨찾기', ''],
+        history: ['방문 기록', ''],
+        passwords: ['저장한 비밀번호', '비밀번호 금고에 넣습니다'],
+        logins: ['로그인 상태', '로그인해 둔 사이트가 여기서도 로그인되어 있습니다. 이 브라우저에서 이미 로그인한 사이트는 그 브라우저의 계정으로 바뀝니다'],
+      };
+      let sources = [];
+      let chosen = -1;        // whose choices are open
+      let importing = false;
+      function renderSources() {
+        $('sources').innerHTML = sources.map((s, i) => `<div class="source"><div class="row"><div class="info">${esc(s.name)}</div>${i === chosen ? '' : `<button class="btn" data-source="${i}" ${importing ? 'disabled' : ''}>가져오기</button>`}</div>${i === chosen ? `<div class="choices">
+          ${Object.entries(WHAT).map(([id, [name, note]]) => `<label><input type="checkbox" name="${id}" checked ${importing ? 'disabled' : ''}><span>${name}${note ? `<div class="desc">${note}</div>` : ''}</span></label>`).join('')}
+          <div class="buttons"><button class="btn" data-import="cancel" ${importing ? 'disabled' : ''}>취소</button><button class="btn primary" data-import="go" ${importing ? 'disabled' : ''}>${importing ? '가져오는 중' : '가져오기'}</button></div></div>` : ''}</div>`).join('');
       }
-      window.thbImported = (result) => imported(result, '');
-      call('importSources').then(({ sources }) => {
-        $('sources').innerHTML = (sources || []).map((s, i) => `<div class="row"><div class="info">${esc(s.name)}</div><button class="btn" data-source="${i}">가져오기</button></div>`).join('');
-        $('sources').addEventListener('click', async (ev) => {
-          const s = ev.target.closest('[data-source]') && sources[ev.target.closest('[data-source]').dataset.source];
-          if (s) imported(await act('importFavorites', { source: s.id }), s.name);
-        });
+      function imported(result, source) {
+        const said = [];
+        const bad = [];
+        const many = (n, what, is) => said.push(n ? `${what} ${n.toLocaleString()}개를 가져왔습니다.` : `새로 가져올 ${what}${is} 없습니다.`);
+        if ('favorites' in result) many(result.favorites, '즐겨찾기', '가');
+        if ('history' in result) many(result.history, '방문 기록', '이');
+        if ('passwords' in result && (result.passwords || !result.passwordsLocked)) many(result.passwords, '비밀번호', '가');
+        if (result.passwordsOpenly) said.push(`암호화되지 않은(http) 사이트의 비밀번호 ${result.passwordsOpenly}개는 넣지 않았습니다.`);
+        if (result.logins) said.push(`사이트 ${result.logins.toLocaleString()}곳의 로그인 상태를 가져왔습니다. 열려 있던 페이지는 새로 고치세요.`);
+        else if ('logins' in result && !result.loginsLocked) said.push('가져올 로그인 상태가 없습니다.');
+        if (result.file) said.push('가져온 파일에는 비밀번호가 그대로 적혀 있습니다. 이제 지우세요.');
+        const browser = source ? source.browser : '';
+        if (result.passwordsLocked) bad.push(`비밀번호 ${result.passwordsLocked.toLocaleString()}개는 ${browser}만 열 수 있게 잠겨 있습니다. ${browser}의 비밀번호 설정에서 CSV 파일로 내보낸 뒤 아래 '비밀번호 파일'로 가져오세요.`);
+        if (result.loginsLocked) bad.push(result.logins ? `쿠키 ${result.loginsLocked.toLocaleString()}개는 ${browser}만 열 수 있어 가져오지 못했습니다.` : `로그인 상태는 ${browser}만 열 수 있게 잠겨 있어 가져오지 못했습니다. 사이트마다 한 번씩 로그인해야 합니다.`);
+        if (result.inUse) bad.push(`${browser}가 쓰고 있어 읽지 못한 파일이 있습니다. ${browser}를 완전히 닫고 다시 하세요.`);
+        if (result.passwordsFailed) bad.push('비밀번호를 금고에 넣지 못했습니다.');
+        if (result.error) bad.push(result.error);
+        $('importResult').hidden = false;
+        $('importResult').innerHTML = `<div class="info">${said.map((t) => `<div>${esc(t)}</div>`).join('')}${bad.map((t) => `<div class="bad">${esc(t)}</div>`).join('')}</div>`;
+        $('importResult').scrollIntoView({ block: 'nearest' });
+      }
+      window.thbImported = (result) => { imported(result); refresh(); };
+      // Passwords have nowhere to go without an open vault. It goes on by itself then.
+      function withVault(then) {
+        if (vault.state === 'open') { then(); return; }
+        afterVault = then;
+        form = vault.state === 'none' ? 'create' : '';
+        message = '';
+        redraw();
+        $('vault').scrollIntoView({ block: 'center' });
+      }
+      async function importFrom(source, what) {
+        importing = true;
+        renderSources();
+        const result = await perform('import', { source: source.id, what: what.join() });
+        importing = false;
+        chosen = -1;
+        renderSources();
+        imported(result.success ? result : { error: result.message || '가져오지 못했습니다' }, source);
+        refresh();
+      }
+      call('importSources').then((reply) => { sources = reply.sources || []; renderSources(); });
+      $('sources').addEventListener('click', (ev) => {
+        const b = ev.target.closest('button');
+        if (!b || importing) return;
+        if (b.dataset.source) { chosen = Number(b.dataset.source); $('importResult').hidden = true; renderSources(); return; }
+        if (b.dataset.import === 'cancel') { chosen = -1; renderSources(); return; }
+        const source = sources[chosen];
+        const what = [...$('sources').querySelectorAll('input:checked')].map((e) => e.name);
+        if (!what.length) return;
+        if (what.includes('passwords')) withVault(() => importFrom(source, what)); else importFrom(source, what);
       });
       $('importFile').addEventListener('click', () => call('importFile'));
+      $('importPasswords').addEventListener('click', () => withVault(() => call('importFile', { what: 'passwords' })));
 
       $('chooseDir').addEventListener('click', () => call('chooseDownloadDir'));
       let command = {};
@@ -425,7 +489,7 @@
           if (!busy) form = '';
         }
         const kind = form || (vault.state === 'locked' ? 'unlock' : '');
-        const key = JSON.stringify([kind, vault.state, message, busy, logins, never, shown]);
+        const key = JSON.stringify([kind, vault.state, message, busy, !!afterVault, logins, never, shown]);
         if (!force && (key === vaultKey || (key.slice(0, 40) === vaultKey.slice(0, 40) && $('vault').contains(document.activeElement) && document.activeElement.tagName === 'INPUT'))) return;
         vaultKey = key;
         let html = '';
@@ -442,7 +506,7 @@
         }
         if (FORMS[kind]) {
           const [title, note, fields, button] = FORMS[kind];
-          html += `<form class="row" id="vaultForm"><div class="info"><div>${title}</div><div class="desc">${note}</div>${message ? `<div class="desc bad" role="alert">${esc(message)}</div>` : ''}</div>
+          html += `<form class="row" id="vaultForm"><div class="info"><div>${title}</div><div class="desc">${afterVault ? `가져올 비밀번호를 넣을 곳입니다. ${kind === 'create' ? '만들면' : '열면'} 이어서 가져옵니다. ` : ''}${note}</div>${message ? `<div class="desc bad" role="alert">${esc(message)}</div>` : ''}</div>
             <div class="form">${fields()}<div class="buttons">${kind === 'unlock' ? '<button type="button" class="btn danger" data-vault="forget">비밀번호를 잊음</button>' : '<button type="button" class="btn" data-vault="cancel">취소</button>'}
             <button class="btn primary" ${busy ? 'disabled' : ''}>${busy ? '확인하는 중' : button}</button></div></div></form>`;
         }
@@ -489,7 +553,7 @@
         const index = Number(b.dataset.index);
         if (what === 'lock') { shown = {}; act('vaultLock'); }
         else if (what === 'destroy') { form = ''; act('vaultDestroy'); }
-        else if (what) { form = what === 'cancel' ? '' : what; message = ''; redraw(); }
+        else if (what) { form = what === 'cancel' ? '' : what; if (form !== 'create') afterVault = null; message = ''; redraw(); }
         if (b.dataset.login === 'show' && shown[index] !== undefined) { delete shown[index]; redraw(); }
         else if (b.dataset.login === 'show' || b.dataset.login === 'copy') {
           await reveal(b.dataset.login, index);
@@ -521,6 +585,9 @@
         wanted = null;
         await refresh();
         redraw();
+        const go = afterVault;
+        afterVault = null;
+        if (go && (kind === 'create' || kind === 'unlock')) { $('import').scrollIntoView(); go(); }
         if (next) { await reveal(...next); if (next[0] === 'copy') copied(next[1]); }
       });
 

@@ -12,6 +12,7 @@ DejaVu Sans and Noto Sans CJK (clicks go to fixed places, and other fonts move t
 import argparse
 import base64
 import concurrent.futures
+import contextlib
 import hashlib
 import http.client
 import http.server
@@ -24,6 +25,7 @@ import re
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -90,6 +92,7 @@ PAGES = {
                     "<input id=p name=p type=password><br><button>Log in</button></form><script>"
                     "u.oninput=p.oninput=()=>document.title=u.value+':'+p.value</script>",
     "/welcome.html": "<title>welcome</title>",
+    "/session.html": "<script>document.title=document.cookie</script>",
     "/english.html": "<html lang=en><title>Spring weather</title><h1>The weather in spring</h1>"
                      "<p id=p1>Click <a href=a.html>here</a> to <b>continue</b> reading the "
                      "article about the weather.</p><p id=p2>The committee said on Monday that "
@@ -275,7 +278,10 @@ class Browser:
         self.profile = self.dir / ".local/share/thuthi-browser"
         for name, content in self.files.items():
             (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.dir / name).write_text(json.dumps(content))
+            if callable(content):
+                content(self.dir / name, self.web)
+            else:
+                (self.dir / name).write_text(json.dumps(content))
         while True:
             self.display = random.randint(3000, 9000)
             if not os.path.exists(f"/tmp/.X{self.display}-lock"):
@@ -515,7 +521,8 @@ ONLINE = set()  # need the internet, and run only when named
 
 
 def test(*urls, FILES={}, ONLINE=False, **env):
-    """FILES are put into the home folder first, everything else is environment, where
+    """FILES are put into the home folder first, as JSON or by a function that gets
+    the path and the address of PAGES. Everything else is environment, where
     {web} is the address of PAGES."""
     def register(function):
         name = function.__name__.removeprefix("test_")
@@ -1763,6 +1770,95 @@ def test_favorites(b):
              ["Imported", "Work", "Inner"])
 
 
+def sealed(text):
+    """As Edge encrypts on a computer without a keyring."""
+    key = hashlib.pbkdf2_hmac("sha1", b"peanuts", b"saltysalt", 1, 16)
+    return b"v10" + subprocess.run(
+        ["openssl", "enc", "-aes-128-cbc", "-K", key.hex(), "-iv", (b" " * 16).hex()],
+        input=text, stdout=subprocess.PIPE, check=True).stdout
+
+
+def edge_time(ago=0):
+    return int((time.time() - ago + 11644473600) * 1000000)
+
+
+def edge_database(*lines):
+    def write(path, web):
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            for line, *values in lines:
+                db.execute(line.replace("{web}", web), values)
+            db.commit()
+    return write
+
+
+EDGE = ".config/microsoft-edge/Default/"
+EDGE_FILES = {
+    EDGE + "Bookmarks": BOOKMARKS,
+    EDGE + "History": edge_database(
+        ("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, hidden INTEGER)",),
+        ("CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER)",),
+        ("INSERT INTO urls VALUES (1, 'https://first.example/', 'First', 0), "
+         "(2, 'https://second.example/', '두 번째', 0), (3, 'https://frame.example/', 'Frame', 0), "
+         "(4, 'edge://settings/', 'Settings', 0)",),
+        # A link, typed twice on one day, a frame, and a page of Edge itself.
+        ("INSERT INTO visits VALUES (1, 1, ?, 0x30000000), (2, 2, ?, 0x30000001), "
+         "(3, 2, ?, 0x30000001), (4, 3, ?, 0x30000003), (5, 4, ?, 0x30000001)",
+         edge_time(9e6), edge_time(3), edge_time(2), edge_time(1), edge_time())),
+    EDGE + "Login Data": edge_database(
+        ("CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB, "
+         "date_created INTEGER, date_password_modified INTEGER, blacklisted_by_user INTEGER, scheme INTEGER)",),
+        ("INSERT INTO logins VALUES ('https://shop.example/in', 'https://shop.example/', 'hong', ?, 1, 1, 0, 0), "
+         "('http://127.0.0.1/', '{web}/', 'edge@example.com', ?, 1, 1, 0, 0), "
+         "('http://127.0.0.1/', '{web}/', 'other@example.com', ?, 1, 1, 0, 0), "
+         "('http://open.example/', 'http://open.example/', 'hong', ?, 1, 1, 0, 0), "
+         "('https://never.example/', 'https://never.example/', '', X'', 1, 1, 1, 0)",
+         sealed(b"p1"), sealed("비밀 pw".encode()), sealed(b"p3"), sealed(b"p4"))),
+    EDGE + "Cookies": edge_database(
+        ("CREATE TABLE meta (key TEXT, value TEXT)",), ("INSERT INTO meta VALUES ('version', '24')",),
+        ("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, "
+         "creation_utc INTEGER, expires_utc INTEGER, has_expires INTEGER, is_secure INTEGER, is_httponly INTEGER, "
+         "last_access_utc INTEGER, priority INTEGER, samesite INTEGER, top_frame_site_key TEXT)",),
+        ("INSERT INTO cookies VALUES ('127.0.0.1', 'session', '', ?, '/', ?, ?, 1, 0, 0, ?, 1, 1, ''), "
+         "('.wide.example', 'id', '', ?, '/', ?, ?, 1, 1, 1, ?, 1, 0, ''), "
+         "('old.example', 'id', '', ?, '/', 1, 2, 1, 1, 1, 1, 1, 0, '')",
+         sealed(hashlib.sha256(b"127.0.0.1").digest() + b"signed-in"), edge_time(9), edge_time(-9e6), edge_time(9),
+         sealed(hashlib.sha256(b".wide.example").digest() + b"7"), edge_time(9), edge_time(-9e6), edge_time(9),
+         sealed(b"x"))),
+}
+
+
+@test("a.html", FILES=EDGE_FILES)
+def test_import_from_edge(b):
+    title = lambda: b.active()["title"]
+    b.key("ctrl+l")
+    b.type("thb://chrome/settings.html#import\n")
+    time.sleep(1.5)
+    b.click(1095, 214)
+    time.sleep(.5)
+    b.click(1095, 429)
+    time.sleep(.8)
+    b.type(f"{VAULT}\t{VAULT}\n")  # the passwords need a vault, and then it goes on
+    b.expect("a vault", (b.profile / "thuthi-vault.json").exists, True, 10)
+    b.expect("visits", lambda: [v["title"] for v in b.data("thuthi-history.json")],
+             ["a", "두 번째", "First"], 6)
+    b.expect("favorites", lambda: [f["title"] for f in b.data()["favorites"]], ["Imported", "Work", "Inner"])
+    b.key("ctrl+l")
+    b.type(b.web + "/session.html\n")
+    b.expect("signed in there", title, "session=signed-in")
+    b.key("ctrl+l")
+    b.type(b.web + "/signin.html\n")
+    b.expect("the form", title, "signin")
+    b.click(230, 232)
+    time.sleep(.6)
+    b.key("Down", "Return")
+    b.expect("a password", title, "edge@example.com:비밀 pw")
+    b.key("ctrl+a", "BackSpace", "shift+Tab", "ctrl+a", "BackSpace")
+    b.type("o")
+    time.sleep(.6)
+    b.click(230, 267)
+    b.expect("the other one", title, "other@example.com:p3")
+
+
 @test("theme.html", FILES={".local/share/thuthi-browser/thuthi-ui.json":
                            {"settings": {"theme": "dark"}}})
 def test_dark_theme(b):
@@ -1921,7 +2017,22 @@ def test_passwords(b):
     b.type(b.web + "/signin.html\n")
     time.sleep(2)
     b.expect("nothing by itself", title, "signin")
-    b.click(1140, 215)
+    b.click(230, 200)
+    time.sleep(.6)
+    b.key("Escape")
+    time.sleep(.4)
+    b.click(230, 235)
+    b.expect("only a list, and that is closed", title, "signin")
+    b.click(230, 200)
+    time.sleep(.6)
+    b.type("other")
+    time.sleep(.4)
+    b.click(230, 235)
+    b.expect("nobody of that name", title, "other:")
+    b.click(230, 200)
+    b.key("ctrl+a", "BackSpace")
+    time.sleep(.6)
+    b.click(230, 235)
     b.expect("filled in by a click", title, "hong@example.com:s3cret-pw")
     b.key("Return")
     b.expect("Enter logs in", title, "welcome")
@@ -1934,15 +2045,15 @@ def test_passwords(b):
     b.type(b.web + "/signin.html\n")
     b.expect("after a restart", title, "signin")
     time.sleep(1)
-    b.key("ctrl+shift+l")
+    b.click(230, 200)
+    time.sleep(.6)
+    b.key("Down", "Return")  # opens the vault first
     time.sleep(.6)
     b.type("wrong password\n")
     time.sleep(2)
     b.key("Down", "Return")
     b.expect("a wrong password opens nothing", title, "signin")
     b.type(VAULT + "\n")
-    time.sleep(2.2)
-    b.key("Down", "Return")
     b.expect("the right one does", title, "hong@example.com:newer-pw")
 
 
@@ -1997,6 +2108,10 @@ def test_passwords_stay_with_the_user(b):
     b.type(b.web + "/signin.html\n")
     b.expect("the form", title, "signin")
     time.sleep(1)
+    b.click(230, 221)
+    time.sleep(.6)
+    b.click(230, 256)
+    b.expect("no list", title, "signin")
     b.key("ctrl+shift+l")
     time.sleep(.6)
     b.key("Return")

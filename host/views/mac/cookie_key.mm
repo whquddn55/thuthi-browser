@@ -56,6 +56,23 @@ void GiveCookieKeyTo(const std::string& program) {
   }
 }
 
+std::string KeyOfOtherBrowser(const std::string& browser) {
+  @autoreleasepool {
+    NSDictionary* query = @{
+      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
+      (__bridge id)kSecAttrService : @((browser + " Safe Storage").c_str()),
+      (__bridge id)kSecReturnData : @YES,
+    };
+    CFTypeRef found = nullptr;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &found) !=
+        errSecSuccess) {
+      return std::string();
+    }
+    NSData* data = CFBridgingRelease(found);
+    return std::string(static_cast<const char*>(data.bytes), data.length);
+  }
+}
+
 int TakeCookieKey() {
   @autoreleasepool {
     SecKeychainSetUserInteractionAllowed(false);

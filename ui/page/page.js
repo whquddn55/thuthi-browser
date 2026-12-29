@@ -50,12 +50,12 @@
     const fields = [...(secret.form || document).querySelectorAll('input')];
     const before = fields.slice(0, fields.indexOf(secret))
       .filter((e) => isText(e) && !secrets.has(e)).reverse();
-    return before.find((e) => /\b(username|email)\b/.test(e.autocomplete)) || before.find(visible) || null;
+    return before.find((e) => /\b(username|email)\b/.test(nameOf(e))) || before.find(visible) || null;
   }
   // The first step of a login that asks for the password on its next page.
   function loneUserField() {
-    return [...document.querySelectorAll('input[autocomplete~=username]')]
-      .find((e) => isText(e) && visible(e)) || null;
+    return [...document.querySelectorAll('input[autocomplete]')]
+      .find((e) => isText(e) && /\busername\b/.test(nameOf(e)) && visible(e)) || null;
   }
 
   let watching = 0;
@@ -105,10 +105,77 @@
     tell('form', secret ? 'password' : 'user');
   }
   listen('focusin', (ev) => { if (ev.target instanceof HTMLInputElement) offer(); });
+
+  // The field of a login the user is in. The browser puts the saved ones below
+  // it, so it is told where that is, in pixels of the screen.
+  let filling = false;
+  let inField = false;
+  // Chromium has a list of its own, of what was typed into such a field before.
+  // It stays away from fields that ask for that, so ours do while they are used.
+  let ourList = false;
+  const said = new WeakMap();
+  const nameOf = (e) => said.get(e) ?? e.autocomplete;
+  function keepForUs(e) {
+    if (!ourList || said.has(e) || loginField(e) !== 'user') return;
+    const was = e.getAttribute('autocomplete');
+    said.set(e, e.autocomplete);
+    e.setAttribute('autocomplete', 'off');
+    e.addEventListener('blur', () => {
+      if (e.getAttribute('autocomplete') === 'off') {
+        if (was === null) e.removeAttribute('autocomplete'); else e.setAttribute('autocomplete', was);
+      }
+      said.delete(e);
+    }, { once: true });
+  }
+  function loginField(e) {
+    if (!(e instanceof HTMLInputElement) || e.disabled || e.readOnly || !visible(e)) return '';
+    const all = secretFields(e.form);
+    if (!all.length) return e === loneUserField() ? 'user' : '';
+    // Two of them, or one that says so, are for choosing a new password.
+    const old = all.filter((s) => !s.autocomplete.includes('new-password'));
+    if (!old.length || (all.length === 2 && old.length === 2)) return '';
+    return e === old[0] ? 'password' : e === userField(old[0]) ? 'user' : '';
+  }
+  function placeOf(e) {
+    const r = e.getBoundingClientRect();
+    let [x, y] = [r.left, r.top];
+    for (let w = window; w !== w.top; w = w.parent) {
+      if (!w.frameElement) return null;
+      const f = w.frameElement.getBoundingClientRect();
+      x += f.left + w.frameElement.clientLeft;
+      y += f.top + w.frameElement.clientTop;
+    }
+    const seen = window.top.visualViewport;
+    const by = devicePixelRatio * seen.scale;
+    return { x: (x - seen.offsetLeft) * by, y: (y - seen.offsetTop) * by, w: r.width * by, h: r.height * by };
+  }
+  function outOfField() {
+    if (inField) tell('field', '');
+    inField = false;
+  }
+  function tellField() {
+    const e = document.activeElement;
+    const kind = !filling && loginField(e);
+    const place = kind && placeOf(e);
+    if (!place) { outOfField(); return; }
+    inField = true;
+    // Who types a password does not want another one.
+    tell('field', kind === 'password' && e.value ? '' : JSON.stringify({ typed: kind === 'user' ? e.value.slice(0, 200) : '', ...place }));
+  }
+  listen('focusin', (ev) => {
+    keepForUs(ev.target);
+    if (!filling) tellField();
+  });
+  listen('focusout', outOfField);
+  listen('click', (ev) => { if (ev.isTrusted && ev.target === document.activeElement) tellField(); });
+  listen('input', (ev) => { if (inField && ev.isTrusted) tellField(); });
+  listen('scroll', outOfField);
+  listen('resize', outOfField);
   document.addEventListener('DOMContentLoaded', () => {
     offer();
     later(() => { offer(); tell('page', secretFields().length ? 'password' : ''); }, 800);
     later(offer, 2500);
+    later(() => { if (!inField) tellField(); }, 300);
   });
 
   function type(field, value) {
@@ -127,7 +194,11 @@
     if (secret && secret.form && location.protocol === 'https:' && sendsOpenly(secret.form)) return;
     if (field && user && field.value !== user && !field.readOnly) type(field, user);
     if (secret) type(secret, password);
-    if (secret || field) (secret || field).focus();  // Enter logs in
+    if (!secret && !field) return;
+    outOfField();
+    filling = true;
+    (secret || field).focus();  // Enter logs in
+    filling = false;
   }
 
   // ---- Translating. The browser has it done, this decides what to translate
@@ -362,6 +433,7 @@
 
   return (kind, value, password) => {
     if (kind === 'fill') fill(value, password);
+    else if (kind === 'logins') { ourList = true; keepForUs(document.activeElement); }
     else if (kind === 'translate') translate(value);
     else if (kind === 'original') original();
     else if (kind === 'pointed') media(value);

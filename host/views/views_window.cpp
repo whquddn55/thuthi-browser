@@ -4,6 +4,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -11,6 +12,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QSet>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -23,6 +25,7 @@
 #include "all_tabs.h"
 #include "app.h"
 #include "ask_engine.h"
+#include "browser_import.h"
 #include "browser_tab.h"
 #include "browser_tabs.h"
 #include "include/base/cef_callback.h"
@@ -34,7 +37,6 @@
 #include "include/views/cef_display.h"
 #include "include/views/cef_fill_layout.h"
 #include "include/wrapper/cef_closure_task.h"
-#include "favorites_import.h"
 #include "pb_bridge.h"
 #include "phone_link.h"
 #include "site_data.h"
@@ -161,7 +163,10 @@ int panelWidth(const QString& type) {
 }
 
 // Belongs to the text in the address bar, which goes on being typed.
-bool isSuggest(const QString& type) { return type == "suggest"; }
+// Lists that go with what is typed elsewhere and leave the keyboard there.
+bool isSuggest(const QString& type) {
+  return type == "suggest" || type == "fill";
+}
 
 bool isInternalUiUrl(const QString& url) {
   return url.startsWith("thb://chrome/") || url == "about:blank";
@@ -562,7 +567,10 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   });
   connect(tabs, &BrowserTabs::promptsChanged, this,
           [this](int) { syncPrompt(); });
-  connect(tabs, &BrowserTabs::loginShown, this, &ViewsWindow::offerToFill);
+  connect(tabs, &BrowserTabs::loginField, this, &ViewsWindow::offerToFill);
+  tabs->setKeyTaker([this](int id, int key) {
+    return id == tabs_->activeTabId() && takeFillKey(key);
+  });
   connect(tabs, &BrowserTabs::loginMade, this, &ViewsWindow::offerToSave);
   connect(Vault::instance(), &Vault::changed, this, &ViewsWindow::notifyUi);
   connect(Updater::instance(), &Updater::changed, this,
@@ -1989,20 +1997,139 @@ bool ViewsWindow::openElsewhere(const QStringList& urls, const QString& where) {
   return true;
 }
 
-QJsonObject ViewsWindow::importFavorites(const QString& source) {
+namespace {
+
+QJsonObject ImportFavorites(const QList<Favorite>& items) {
+  UserData* data = UserData::instance();
+  QJsonObject result;
+  result["favorites"] = data->importFavorites(items, 0);
+  if (!items.isEmpty() && !data->settings().favorites_bar) {
+    data->setSetting("favoritesBar", "1");
+  }
+  return result;
+}
+
+QJsonObject ImportLogins(const QList<NewLogin>& logins) {
+  QJsonObject result;
+  const std::optional<int> saved = Vault::instance()->saveAll(logins);
+  if (saved) {
+    result["passwords"] = *saved;
+  } else {
+    result["passwordsFailed"] = true;
+  }
+  result["passwordsOpenly"] = static_cast<int>(
+      std::count_if(logins.begin(), logins.end(), [](const NewLogin& login) {
+        return !Vault::accepts(login.origin);
+      }));
+  return result;
+}
+
+}  // namespace
+
+QJsonObject ViewsWindow::importFrom(const ImportSource& source,
+                                    const QStringList& what) {
+  const bool passwords = what.contains("passwords");
+  if (passwords && Vault::instance()->state() != Vault::State::kOpen) {
+    return errorReply("vault");
+  }
+  static bool busy = false;
+  if (std::exchange(busy, true)) {
+    return errorReply(QStringLiteral("아직 가져오는 중입니다"));
+  }
+  const bool history = what.contains("history");
+  const bool logins = what.contains("logins");
+  const int operation = StartOperation();
+  auto result = std::make_shared<QJsonObject>();
+  if (what.contains("favorites")) {
+    *result = ImportFavorites(ReadChromiumBookmarks(source.id));
+  }
+  auto found = std::make_shared<Imported>();
+  QThread* reader =
+      QThread::create([found, source, history, passwords, logins]() {
+        *found = ReadBrowser(source, history, passwords, logins);
+      });
+  QObject::connect(
+      reader, &QThread::finished, qApp,
+      [reader, found, result, operation, history, passwords, logins]() {
+        reader->deleteLater();
+        const auto add = [&result](const QJsonObject& more) {
+          for (auto it = more.begin(); it != more.end(); ++it) {
+            result->insert(it.key(), it.value());
+          }
+        };
+        if (history) {
+          add({{"history", UserData::instance()->importHistory(found->visits)}});
+        }
+        if (passwords) {
+          add(ImportLogins(found->logins));
+          add({{"passwordsLocked", found->locked_logins}});
+        }
+        if (found->in_use) add({{"inUse", true}});
+        const auto finish = [result, operation]() {
+          busy = false;
+          result->insert("ok", true);
+          result->insert("done", true);
+          result->insert("success", true);
+          g_operations.insert(operation, *result);
+        };
+        if (!logins) {
+          finish();
+          return;
+        }
+        add({{"loginsLocked", found->locked_cookies}});
+        KeepCookies(found->cookies, [result, finish](int sites) {
+          result->insert("logins", sites);
+          finish();
+        });
+      });
+  reader->start();
   QJsonObject reply;
   reply["ok"] = true;
-  const bool html = source.endsWith(".html", Qt::CaseInsensitive) ||
-                    source.endsWith(".htm", Qt::CaseInsensitive);
-  const QList<Favorite> items =
-      html ? ReadBookmarksHtml(source) : ReadChromiumBookmarks(source);
-  if (items.isEmpty()) {
-    return errorReply(QStringLiteral("이 파일에는 즐겨찾기가 없습니다"));
-  }
-  UserData* data = UserData::instance();
-  reply["added"] = data->importFavorites(items, 0);
-  if (!data->settings().favorites_bar) data->setSetting("favoritesBar", "1");
+  reply["operation"] = operation;
   return reply;
+}
+
+void ViewsWindow::importFile(bool passwords) {
+  chooseFile(
+      FILE_DIALOG_OPEN,
+      passwords ? QStringLiteral("비밀번호 파일 가져오기")
+                : QStringLiteral("즐겨찾기 파일 가져오기"),
+      QString(), passwords ? ".csv" : ".html",
+      [self = QPointer<ViewsWindow>(this), passwords](const QString& path) {
+        if (!self) return;
+        QJsonObject result;
+        if (passwords) {
+          QFile file(path);
+          const QList<NewLogin> logins =
+              file.size() < 16 * 1024 * 1024 && file.open(QIODevice::ReadOnly)
+                  ? ReadPasswordsCsv(file.readAll())
+                  : QList<NewLogin>();
+          if (logins.isEmpty()) {
+            result["error"] = QStringLiteral("이 파일에는 비밀번호가 없습니다");
+          } else {
+            result = ImportLogins(logins);
+            result["file"] = true;
+          }
+        } else {
+          const QList<Favorite> items = ReadBookmarksHtml(path);
+          if (items.isEmpty()) {
+            result["error"] = QStringLiteral("이 파일에는 즐겨찾기가 없습니다");
+          } else {
+            result = ImportFavorites(items);
+          }
+        }
+        BrowserTab* tab = self->tabs_->activeTab();
+        if (!tab || !tab->browser() || !tab->url().startsWith(kSettingsUrl)) {
+          return;
+        }
+        tab->browser()->GetMainFrame()->ExecuteJavaScript(
+            "window.thbImported&&thbImported(" +
+                QJsonDocument(result)
+                    .toJson(QJsonDocument::Compact)
+                    .toStdString() +
+                ")",
+            CefString(), 0);
+      });
 }
 
 // ------------------------------------------------------------------- logins
@@ -2029,15 +2156,95 @@ void ViewsWindow::offerToSave(int tab_id) {
   }
 }
 
-void ViewsWindow::offerToFill(int tab_id) {
-  notifyUi();
+// The saved logins below the field the user is in, like the list of the address
+// bar: the page keeps the keyboard, and nothing is filled in until one is chosen.
+void ViewsWindow::offerToFill(int tab_id, const QJsonObject& field) {
+  const auto close = [this]() {
+    if (overlay_type_ == "fill") closeOverlay();
+  };
+  if (field.isEmpty()) {
+    // Pressing the mouse on the list takes the focus from the field as well.
+    if (!overlay_focused_) close();
+    return;
+  }
   BrowserTab* tab = tabs_->tabById(tab_id);
-  if (!tab || !tab->isActive() || !overlay_type_.isEmpty()) return;
-  if (tab->isAgent() || tab->driven()) return;
-  if (Vault::instance()->loginsFor(tab->loginOrigin()).isEmpty()) return;
-  const QString page = QString::number(tab_id) + ' ' + tab->url();
-  if (std::exchange(offered_login_, page) == page) return;
-  showOverlay("logins", QJsonObject(), true);
+  Vault* vault = Vault::instance();
+  if (!tab || !tab->isActive() || tab->isAgent() || tab->driven() ||
+      !window_ || !content_ || aside_open_ || !focus_content_ ||
+      vault->state() == Vault::State::kNone ||
+      (!overlay_type_.isEmpty() && overlay_type_ != "fill")) {
+    return;
+  }
+  QJsonArray items;
+  if (vault->state() == Vault::State::kLocked) {
+    items.append(QJsonObject{{"locked", true}});
+  }
+  const QString typed = field["typed"].toString();
+  for (const Login& login : vault->loginsFor(tab->loginOrigin())) {
+    if (!login.user.startsWith(typed, Qt::CaseInsensitive)) continue;
+    items.append(QJsonObject{{"user", login.user}});
+    if (items.size() == 6) break;
+  }
+  if (items.isEmpty()) {
+    close();
+    return;
+  }
+  CefRefPtr<CefDisplay> display = window_->GetDisplay();
+  const double scale = display ? display->GetDeviceScaleFactor() : 1;
+  CefPoint origin(0, 0);
+  content_->ConvertPointToWindow(origin);
+  const CefSize size = content_->GetSize();
+  // The page says where it is, so it is kept inside of the page.
+  const auto at = [&field, scale](const char* key, int most) {
+    return static_cast<int>(
+        std::clamp(field[QLatin1String(key)].toDouble() / scale, 0.0,
+                   static_cast<double>(std::max(0, most))));
+  };
+  const int frame = std::max(0, frame_);
+  const int top = at("y", size.height - 40);
+  fill_above_ = origin.y + top;
+  QJsonObject shown;
+  shown["items"] = items;
+  shown["x"] = origin.x + at("x", size.width - 200) - frame;
+  shown["y"] = origin.y + top + at("h", 80) + 2 - frame;
+  shown["w"] = std::clamp(at("w", 420), 260, 420);
+  if (overlay_type_ == "fill" && overlay_params_ == shown) return;
+  chosen_offer_ = 0;
+  showOverlay("fill", shown);
+}
+
+// The keys of that list, while the page has the keyboard.
+bool ViewsWindow::takeFillKey(int key) {
+  if (overlay_type_ != "fill" || !overlay_ui_) return false;
+  const int count =
+      static_cast<int>(overlay_params_["items"].toArray().size());
+  if (key == 0x1B) {
+    closeOverlay();
+  } else if (key == 0x28 || key == 0x26) {
+    chosen_offer_ = key == 0x28 ? chosen_offer_ % count + 1
+                                : (chosen_offer_ + count) % (count + 1);
+    if (chosen_offer_ == 0) chosen_offer_ = count;
+    overlay_ui_->ExecuteJavaScript(
+        QStringLiteral("window.thbSelect&&thbSelect(%1)")
+            .arg(chosen_offer_ - 1));
+  } else if (key == 0x0D && chosen_offer_ > 0) {
+    takeFill(chosen_offer_ - 1);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+void ViewsWindow::takeFill(int index) {
+  if (overlay_type_ != "fill") return;
+  const QJsonObject item =
+      overlay_params_["items"].toArray().at(index).toObject();
+  closeOverlay();
+  if (item["locked"].toBool()) {
+    showOverlay("logins", QJsonObject{{"fill", true}});
+  } else if (!item.isEmpty()) {
+    fillLogin(item["user"].toString());
+  }
 }
 
 bool ViewsWindow::fillLogin(const QString& user) {
@@ -2193,7 +2400,7 @@ QJsonObject ViewsWindow::suggest(const QJsonObject& params) {
   chosen_offer_ = 0;
   const QJsonArray known = reply.value("items").toArray();
   if (known.isEmpty()) {
-    if (isSuggest(overlay_type_)) closeOverlay();
+    if (overlay_type_ == "suggest") closeOverlay();
     return reply;
   }
   // The user has moved on to the page in the meantime.
@@ -2201,7 +2408,7 @@ QJsonObject ViewsWindow::suggest(const QJsonObject& params) {
   const auto show = [this, params](const QJsonArray& items) {
     QJsonObject shown = params;
     shown["items"] = items;
-    if (isSuggest(overlay_type_)) {
+    if (overlay_type_ == "suggest") {
       overlay_params_ = shown;
       sendOverlayOpen();
     } else {
@@ -2227,7 +2434,7 @@ QJsonObject ViewsWindow::suggest(const QJsonObject& params) {
                 [this, text, engine, known, show](const QStringList& found) {
                   found_searches_ = found;
                   // Nothing moves under a line that was chosen already.
-                  if (!isSuggest(overlay_type_) || chosen_offer_ || !top_ui_) {
+                  if (overlay_type_ != "suggest" || chosen_offer_ || !top_ui_) {
                     return;
                   }
                   const QJsonArray items =
@@ -2352,7 +2559,8 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
                   tab->prompts().first().kind == "permission");
   overlay_focused_ = false;
   overlay_opened_.start();
-  overlay_w_ = isSuggest(type) ? std::max(320, paramInt(params, "w", 320))
+  overlay_w_ = type == "fill"    ? paramInt(params, "w", 260)
+               : isSuggest(type) ? std::max(320, paramInt(params, "w", 320))
                                : panelWidth(type);
 
   const CefSize win = window_->GetSize();
@@ -2423,7 +2631,11 @@ void ViewsWindow::placeOverlay(int height) {
   if (!overlay_controller_ || overlay_type_.isEmpty()) return;
   const CefSize win = window_->GetSize();
   height = std::clamp(height, 32, std::max(32, win.height - 8));
-  const int y = std::max(4, std::min(overlay_y_, win.height - height - 4));
+  int y = std::max(4, std::min(overlay_y_, win.height - height - 4));
+  // Above the field when there is no room below, never on top of it.
+  if (overlay_type_ == "fill" && y < overlay_y_) {
+    y = std::max(4, fill_above_ - height - 2);
+  }
   overlay_controller_->SetBounds(CefRect(
       overlay_x_ - kOverlayMargin, y - kOverlayMargin,
       overlay_w_ + 2 * kOverlayMargin, height + 2 * kOverlayMargin));
@@ -2433,7 +2645,6 @@ void ViewsWindow::placeOverlay(int height) {
     const QString type = overlay_type_;
     const int shown_for = type == "fullscreen"  ? 3000
                           : type == "savelogin" ? 20000
-                          : type == "logins"    ? 12000
                           : type == "phonepage" ? 10000
                                                 : 5000;
     QTimer::singleShot(shown_for, this,
@@ -2712,6 +2923,7 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
   // Anything else that is done ends what the address bar offers.
   if (isSuggest(overlay_type_) && !op.startsWith("suggest") &&
       !op.startsWith("overlay") && op != "chromeFocus" && op != "theme" &&
+      op != "takeFill" &&
       op != "restoreFocus" && op != "favorites") {
     closeOverlay();
   }
@@ -2901,9 +3113,13 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
       top_ui_->ExecuteJavaScript("window.thbAskAgain&&thbAskAgain()");
     }
     return reply;
+  } else if (op == "takeFill") {
+    takeFill(paramInt(params, "index", 0));
+    focusContent();
+    return reply;
   } else if (op == "suggestSelect") {
     chosen_offer_ = paramInt(params, "index", 0);
-    if (isSuggest(overlay_type_) && overlay_ui_) {
+    if (overlay_type_ == "suggest" && overlay_ui_) {
       overlay_ui_->ExecuteJavaScript(QStringLiteral("window.thbSelect&&thbSelect(%1)")
                                          .arg(paramInt(params, "index")));
     }
@@ -3024,35 +3240,20 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
       QJsonObject o;
       o["id"] = source.id;
       o["name"] = source.name;
+      o["browser"] = source.browser;
       sources.append(o);
     }
     reply["sources"] = sources;
     return reply;
-  } else if (op == "importFavorites") {
+  } else if (op == "import") {
     const QString wanted = paramString(params, "source");
     for (const ImportSource& source : FindImportSources()) {
-      if (source.id == wanted) return importFavorites(wanted);
+      if (source.id != wanted) continue;
+      return importFrom(source, paramString(params, "what").split(','));
     }
     return errorReply("no such source");
   } else if (op == "importFile") {
-    chooseFile(FILE_DIALOG_OPEN, QStringLiteral("즐겨찾기 파일 가져오기"),
-               QString(), ".html", [self = QPointer<ViewsWindow>(this)](
-                                       const QString& path) {
-                 if (!self) return;
-                 const QJsonObject result = self->importFavorites(path);
-                 BrowserTab* tab = self->tabs_->activeTab();
-                 if (!tab || !tab->browser() ||
-                     !tab->url().startsWith(kSettingsUrl)) {
-                   return;
-                 }
-                 tab->browser()->GetMainFrame()->ExecuteJavaScript(
-                     "window.thbImported&&thbImported(" +
-                         QJsonDocument(result)
-                             .toJson(QJsonDocument::Compact)
-                             .toStdString() +
-                         ")",
-                     CefString(), 0);
-               });
+    importFile(paramString(params, "what") == "passwords");
   } else if (op == "searchHistory") {
     reply["history"] = data->historyJson(paramString(params, "text"), 200);
     return reply;
