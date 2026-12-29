@@ -1,20 +1,31 @@
 diff --git a/media/BUILD.gn b/media/BUILD.gn
 --- a/media/BUILD.gn
 +++ b/media/BUILD.gn
-@@ -89,7 +89,8 @@
+@@ -89,7 +89,9 @@
  
  if (proprietary_codecs && media_use_ffmpeg) {
    assert(
 -      ffmpeg_branding != "Chromium",
-+      # On Windows and macOS the system decodes what FFmpeg does not.
-+      ffmpeg_branding != "Chromium" || is_win || is_mac,
++      # On Windows and macOS the system decodes what FFmpeg does not, and as a
++      # file of its own it can be replaced by one that does.
++      ffmpeg_branding != "Chromium" || is_win || is_mac || is_component_ffmpeg,
        "proprietary codecs and ffmpeg_branding set to Chromium are incompatible")
  }
  
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
-@@ -447,7 +447,6 @@
+@@ -295,7 +295,8 @@
+ 
+ bool IsDecoderAACSupported(const AudioType& type) {
+   if (type.profile != AudioCodecProfile::kXHE_AAC) {
+-    return true;
++    // The systems of these have a decoder of their own.
++    return BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || FFmpegDecodesAac();
+   }
+ #if BUILDFLAG(ENABLE_MOJO_AUDIO_DECODER) && \
+     (BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN))
+@@ -447,7 +448,6 @@
      case VideoCodec::kTheora:
        return IsDecoderBuiltInVideoCodec(type.codec);
      case VideoCodec::kH264:
@@ -22,22 +33,52 @@ diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
      case VideoCodec::kVP8:
        return IsDecoderBuiltInVideoCodec(type.codec)
                   ? true
-@@ -579,7 +578,10 @@
- }
- 
+@@ -581,7 +581,7 @@
  bool IsDecoderBuiltInVideoCodec(VideoCodec codec) {
--#if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
-+  // On Windows and macOS only the system decodes it.
-+#if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && \
-+    BUILDFLAG(USE_PROPRIETARY_CODECS) && !BUILDFLAG(IS_WIN) && \
-+    !BUILDFLAG(IS_MAC)
+ #if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
    if (codec == VideoCodec::kH264) {
-     return true;
+-    return true;
++    return FFmpegDecodesH264();
    }
+ #endif  // BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) &&
+         // BUILDFLAG(USE_PROPRIETARY_CODECS)
+diff --git a/media/base/supported_types.h b/media/base/supported_types.h
+--- a/media/base/supported_types.h
++++ b/media/base/supported_types.h
+@@ -36,6 +36,12 @@
+ // the binary or not.
+ MEDIA_EXPORT bool IsDecoderBuiltInVideoCodec(VideoCodec codec);
+ 
++// Whether the FFmpeg at hand has these decoders. It may be a file of its own,
++// which can be another one than the one built here (is_component_ffmpeg). Defined
++// in media/ffmpeg/ffmpeg_common.cc.
++bool FFmpegDecodesH264();
++bool FFmpegDecodesAac();
++
+ // This function describe if the specific video encoder codec is likely to have
+ // a platform software encoder, and we also allow to select this encoder.
+ MEDIA_EXPORT bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec);
 diff --git a/media/ffmpeg/ffmpeg_common.cc b/media/ffmpeg/ffmpeg_common.cc
 --- a/media/ffmpeg/ffmpeg_common.cc
 +++ b/media/ffmpeg/ffmpeg_common.cc
-@@ -403,6 +403,14 @@
+@@ -174,6 +174,16 @@
+   return AudioCodec::kUnknown;
+ }
+ 
++bool FFmpegDecodesH264() {
++  static const bool has_it = avcodec_find_decoder(AV_CODEC_ID_H264) != nullptr;
++  return has_it;
++}
++
++bool FFmpegDecodesAac() {
++  static const bool has_it = avcodec_find_decoder(AV_CODEC_ID_AAC) != nullptr;
++  return has_it;
++}
++
+ AVCodecID AudioCodecToCodecID(AudioCodec audio_codec,
+                               SampleFormat sample_format) {
+   switch (audio_codec) {
+@@ -403,6 +413,14 @@
  #else
        NOTREACHED();
  #endif
@@ -52,7 +93,7 @@ diff --git a/media/ffmpeg/ffmpeg_common.cc b/media/ffmpeg/ffmpeg_common.cc
  #if BUILDFLAG(ENABLE_PLATFORM_MPEG_H_AUDIO)
      case AudioCodec::kMpegHAudio:
        channel_layout = CHANNEL_LAYOUT_BITSTREAM;
-@@ -482,8 +490,9 @@
+@@ -482,8 +500,9 @@
  
    // Verify that AudioConfig.bytes_per_channel was calculated correctly for
    // codecs that have |sample_fmt| set by FFmpeg.

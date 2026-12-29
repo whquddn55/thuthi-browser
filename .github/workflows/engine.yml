@@ -55,7 +55,7 @@ jobs:
     uses: ./.github/workflows/engine-platform.yml
     with:
       platform: ${{ matrix.platform }}
-      runner: ${{ matrix.platform == 'linux64' && 'ubuntu-24.04' || matrix.platform == 'windows64' && 'windows-2025' || 'xcode-27' }}
+      runner: ${{ startsWith(matrix.platform, 'linux64') && 'ubuntu-24.04' || matrix.platform == 'windows64' && 'windows-2025' || 'xcode-27' }}
       resume_run: ${{ inputs.resume_run }}
       resume_part: ${{ inputs.resume_part }}
       clean: ${{ inputs.clean == true }}

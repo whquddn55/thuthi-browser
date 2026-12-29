@@ -5,7 +5,10 @@ version so that it does, from the official sources of CEF and Chromium, on the r
 
 The formats are covered by patents in many countries, and whoever hands out a decoder is responsible for that. Windows and
 macOS have their own decoders, so the engines for them know the formats and carry no decoder (`OWN_DECODERS=false`).
-Chromium does this for H.264 already; `patches/system_decoders.patch` does it for AAC. The one for Linux carries FFmpeg's. It is for one's own computer and must not be published.
+Chromium does this for H.264 already; `patches/system_decoders.patch` does it for AAC. On Linux there is
+no such thing to count on. `linux64` carries FFmpeg's decoders; it is for one's own computer and must not be published.
+`linux64-ffmpeg` carries none and has FFmpeg as a file of its own, `libffmpeg.so`, which the user's computer replaces by
+one with the decoders.
 
 - `CEF_VERSION`: the version, as in the names of the official archives.
 - `BUILD_NOW`: the platforms to build. Changing it starts `.github/workflows/engine.yml`.

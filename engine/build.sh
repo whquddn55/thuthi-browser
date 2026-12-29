@@ -139,6 +139,9 @@ platform_stop_build() { :; }
 # archive, for instance).
 platform_restore_failed() { return 1; }
 
+# Adds files to the folder that make_distrib.py made.
+platform_distrib() { return 1; }
+
 platform_cpus() { getconf _NPROCESSORS_ONLN; }
 
 # Prints what else the objects depend on that ninja does not watch, such as the
@@ -159,7 +162,8 @@ load_platform() {
   SRC="$WORK/chromium/src"
   OUT="$SRC/out/$OUT_CONFIG"
   NINJA="$SRC/third_party/ninja/ninja"
-  DIST_NAME="cef_binary_${CEF_VERSION}_${PLATFORM}_minimal"
+  # As make_distrib.py names it.
+  DIST_NAME="cef_binary_${CEF_VERSION}_${PLATFORM%-*}_minimal"
   # The artifact of the objects that the next build of the branch starts from.
   OBJECTS_NAME="cef-objects-$PLATFORM-$CEF_BRANCH"
   export PATH="$WORK/depot_tools:$PATH"
@@ -492,6 +496,9 @@ distrib() {
   (cd "$SRC/cef/tools" && CEF_ARCHIVE_FORMAT=tar.bz2 "$PY" make_distrib.py \
     --output-dir="$out" --ninja-build "$ARCH_FLAG" --minimal --no-symbols --no-docs)
   [[ -f "$out/$DIST_NAME.tar.bz2" ]] || fail "Expected $DIST_NAME.tar.bz2, got: $(ls "$out")"
+  if platform_distrib "$out/$DIST_NAME"; then
+    tar_cmd -C "$out" -cjf "$out/$DIST_NAME.tar.bz2" "$DIST_NAME"
+  fi
   mv "$out/$DIST_NAME.tar.bz2" "$DIST_DIR/"
   cp "$OUT/args.gn" "$DIST_DIR/$DIST_NAME.args.gn"
   (cd "$DIST_DIR" && sha256 "$DIST_NAME.tar.bz2" > "$DIST_NAME.tar.bz2.sha256")
