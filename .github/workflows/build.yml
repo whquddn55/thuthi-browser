@@ -249,6 +249,13 @@ jobs:
               exit 1
             }
 
+      # Whether the graphics card decodes the picture. Only to read: "plays: ..."
+      - name: Play video with the graphics card (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node scripts/smoke.mjs "$RUNNER_TEMP/try/thuthi-browser.app/Contents/MacOS/thuthi_browser_views"
+
       # With the keychain and the list of permissions of a real Mac.
       - name: Install it and let it update itself (macOS)
         if: runner.os == 'macOS'
