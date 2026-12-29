@@ -7,6 +7,9 @@
 # Adapted from the Windows parts of scripts/cef-build.sh of
 # https://github.com/qinuoyun/bottreas-cef (MIT).
 
+# Media Foundation and D3D11 decode H.264 and AAC.
+OWN_DECODERS=false
+
 # A short path (Chromium's paths are long) on the drive with the most room,
 # which platform_prepare chooses in every job and hands to the next steps
 # through GITHUB_ENV. In its MSYS form: Git Bash turns it into C:/cef for the

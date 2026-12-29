@@ -64,6 +64,10 @@ PRUNE_DIRS="third_party/blink/web_tests chrome/test/data content/test/data"
 # ffmpeg_generated.gni; checked at Chromium 150.0.7871.289's FFmpeg, ad41607):
 # the H.264 and AAC decoders. See check_configured_codecs and check_codecs.
 CODEC_SOURCES="libavcodec/h264dec.c libavcodec/aac/aacdec_float.c"
+# Whether the engine carries those decoders. Where the system has its own
+# (Windows, macOS), the engine knows the formats and leaves the decoding to it:
+# a platform sets this to false.
+OWN_DECODERS=true
 
 output() {
   echo "$1"
@@ -169,7 +173,13 @@ disk() {
 # is_component_build=false, enable_widevine and so on); these are on top.
 gn_defines() {
   local defines platform_defines
-  defines="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome"
+  defines="is_official_build=true proprietary_codecs=true"
+  if [[ $OWN_DECODERS == true ]]; then
+    defines="$defines ffmpeg_branding=Chrome"
+  else
+    # Without the decoders of FFmpeg and the encoder of OpenH264.
+    defines="$defines ffmpeg_branding=Chromium media_use_openh264=false"
+  fi
   # No debug symbols: the minimal distribution has none, and the tree that the
   # jobs hand to each other is smaller.
   defines="$defines symbol_level=0"
@@ -243,7 +253,9 @@ fetch() {
     "$ARCH_ENV=1" "$PY" tools/gclient_hook.py)
   cat "$OUT/args.gn"
   grep -q 'proprietary_codecs *= *true' "$OUT/args.gn" || fail "args.gn lacks proprietary_codecs = true."
-  grep -q 'ffmpeg_branding *= *"Chrome"' "$OUT/args.gn" || fail "args.gn lacks ffmpeg_branding = \"Chrome\"."
+  local branding=Chromium
+  if [[ $OWN_DECODERS == true ]]; then branding=Chrome; fi
+  grep -q "ffmpeg_branding *= *\"$branding\"" "$OUT/args.gn" || fail "args.gn lacks ffmpeg_branding = \"$branding\"."
   check_configured_codecs
 
   # Once everything that writes into the sources has run (CEF's patches, its
@@ -410,18 +422,22 @@ build() {
 }
 
 # Checks, once gn has written the build files, that FFmpeg's build compiles the
-# CODEC_SOURCES: a mistake costs half an hour here, a day at check_codecs.
+# CODEC_SOURCES, or leaves them out (OWN_DECODERS): a mistake costs half an hour here, a day at check_codecs.
 check_configured_codecs() {
   local source
   for source in $CODEC_SOURCES; do
-    grep -rqsF --include='*.ninja' "third_party/ffmpeg/$source" "$OUT/obj/third_party/ffmpeg" ||
-      fail "The build files of FFmpeg do not compile $source: the proprietary decoders would not be in it."
-    echo "Configured: $source"
+    if grep -rqsF --include='*.ninja' "third_party/ffmpeg/$source" "$OUT/obj/third_party/ffmpeg"; then
+      [[ $OWN_DECODERS == true ]] || fail "The build files of FFmpeg compile $source, which this engine must not carry."
+      echo "Configured: $source"
+    else
+      [[ $OWN_DECODERS != true ]] || fail "The build files of FFmpeg do not compile $source: the proprietary decoders would not be in it."
+      echo "Left out: $source"
+    fi
   done
 }
 
-# Checks that the CODEC_SOURCES were compiled. Their objects are the proof that
-# the codecs are in the binary, whatever its symbols were stripped of.
+# Checks that the CODEC_SOURCES were compiled, or were not (OWN_DECODERS). Their
+# objects are the proof, whatever the binary's symbols were stripped of.
 check_codecs() {
   local objects="$OUT/obj/third_party/ffmpeg" source name object found
   [[ -d "$objects" ]] || fail "No $objects: FFmpeg was not built."
@@ -432,6 +448,11 @@ check_codecs() {
       found="$(find "$objects" -name "$object" | head -n 1)"
       if [[ -n "$found" ]]; then break; fi
     done
+    if [[ $OWN_DECODERS != true ]]; then
+      [[ -z "$found" ]] || fail "FFmpeg was built with $source, which this engine must not carry."
+      echo "Left out: $source"
+      continue
+    fi
     [[ -n "$found" ]] || fail "FFmpeg was built without $source: the proprietary decoders are not in it."
     echo "Compiled: ${found#"$OUT/"}"
   done

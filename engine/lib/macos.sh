@@ -4,6 +4,9 @@
 # ARCH_FLAG, OUT_CONFIG and ARCH_ENV. macosx64 is cross-compiled, which
 # Chromium supports on an arm64 Mac (target_cpu="x64").
 
+# AudioToolbox and VideoToolbox decode H.264 and AAC.
+OWN_DECODERS=false
+
 WORK="$HOME/cef"
 
 # The Xcode of the SDK that CEF's branch is built with: 8127 (Chromium 158)
