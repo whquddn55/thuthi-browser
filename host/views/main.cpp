@@ -88,6 +88,9 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[],
 #endif
   QCoreApplication qt_app(argc, argv);
   qt_app.setApplicationName("thuthi-browser");
+#if defined(OS_LINUX)
+  GetCodecs(argv);
+#endif
 
   const QStringList args = QCoreApplication::arguments().mid(1);
   const QStringList initialUrls = UrlsFromArguments(args, QDir::currentPath());
@@ -173,10 +176,6 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[],
 
   PbBridge::instance()->setSockets(cdp_server.serverName(),
                                    control_server.serverName());
-
-#if defined(OS_LINUX)
-  GetCodecs();
-#endif
 
   QTimer pump_timer;
   if (!cef_loop) {

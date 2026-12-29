@@ -1,22 +1,46 @@
 #include "linux_codecs.h"
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QProcess>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 
-void GetCodecs() {
+#include "app.h"
+
+void GetCodecs(char* argv[]) {
   // Of the engine's FFmpeg, when that is a file of its own.
   using Find = const void* (*)(int);
   const auto find =
       reinterpret_cast<Find>(dlsym(RTLD_DEFAULT, "avcodec_find_decoder"));
   constexpr int kH264 = 27;  // AV_CODEC_ID_H264
   if (!find || find(kH264)) return;
-  QProcess::startDetached(
-      "/bin/sh", {QCoreApplication::applicationDirPath() + "/get-codecs.sh"});
+
+  const QStringList script{QCoreApplication::applicationDirPath() +
+                           "/get-codecs.sh"};
+  // Versions before 0.7.1 do not get them when they update. So the first start
+  // waits, once: without a connection it would be slow every time.
+  QFile tried(ProfileDir() + "/codecs-tried");
+  if (!tried.exists() && QDir().mkpath(ProfileDir()) &&
+      tried.open(QIODevice::WriteOnly)) {
+    tried.close();
+    QProcess get;
+    get.setProcessChannelMode(QProcess::ForwardedChannels);
+    get.start("/bin/sh", script);
+    if (!get.waitForFinished(15000)) {
+      get.kill();
+      get.waitForFinished();
+    } else if (get.exitStatus() == QProcess::NormalExit &&
+               get.exitCode() == 0) {
+      execv(qPrintable(QCoreApplication::applicationFilePath()), argv);
+    }
+  }
+  QProcess::startDetached("/bin/sh", script);
 }
 
 // Canonical's FFmpeg is built for glibc 2.38 and takes these from it, the same
