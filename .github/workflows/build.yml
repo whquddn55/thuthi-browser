@@ -122,9 +122,11 @@ jobs:
           cp -L "$QT_ROOT_DIR"/lib/libicu{data,i18n,uc}.so.[0-9]* . || true
           cp "$GITHUB_WORKSPACE/host/views/icon/thuthi-browser.svg" .
           cp "$GITHUB_WORKSPACE/packaging/install.sh" .
+          # The engine's own again: the browser that the tests started has put Canonical's here.
+          rm -f libffmpeg.so && cp "$GITHUB_WORKSPACE"/third_party/cef/cef_binary_*/Release/libffmpeg.so .
           tar czf "$GITHUB_WORKSPACE/thuthi-browser-linux64.tar.gz" --transform 's,^,thuthi-browser/,' \
             thuthi_browser_views install.sh get-codecs.sh thuthi-browser.svg libcef.so chrome-sandbox \
-            $(ls libffmpeg.so 2>/dev/null) \
+            libffmpeg.so \
             $(ls libQt6*.so.6 libicu*.so.* 2>/dev/null) \
             chrome_100_percent.pak chrome_200_percent.pak resources.pak \
             icudtl.dat v8_context_snapshot.bin libvk_swiftshader.so \
@@ -139,7 +141,7 @@ jobs:
           mkdir "$RUNNER_TEMP/try" shots && tar xzf thuthi-browser-linux64.tar.gz -C "$RUNNER_TEMP/try"
           # As install.sh does. What is packaged must not have the decoders itself.
           cd "$RUNNER_TEMP/try/thuthi-browser"
-          if nm -D libffmpeg.so 2>/dev/null | grep -qi 'ff_h264_decoder\|ff_aac_decoder'; then echo "It carries the decoders"; exit 1; fi
+          if nm -D libffmpeg.so | grep -qi 'ff_h264_decoder\|ff_aac_decoder'; then echo "It carries the decoders"; exit 1; fi
           sh get-codecs.sh && cd "$GITHUB_WORKSPACE"
           xvfb-run -a -s "-screen 0 1300x900x24" node scripts/smoke.mjs "$RUNNER_TEMP/try/thuthi-browser/thuthi_browser_views" \
             'ffmpeg -v error -f x11grab -video_size 1300x900 -i "$DISPLAY" -frames:v 1 shots/linux64.png'
