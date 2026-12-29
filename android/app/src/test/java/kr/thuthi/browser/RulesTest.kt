@@ -144,6 +144,14 @@ class RulesTest {
         for (bad in listOf("100.63.0.1", "100.128.0.1", "10.0.0.1", "192.168.0.2", "127.0.0.1", "fd7a:115c:a1e1::1", "::1")) assertFalse(bad, own(bad))
     }
 
+    @Test fun passwordFiles() {
+        val read = PasswordFile.read("\uFEFFname,url,username,password,note\r\nShop,https://shop.example/in?x=1,hong,\"a,\"\"b\"\"\nc\",\r\n" +
+            "App,android://x@app/,hong,pw,\r\nNone,https://none.example/,hong,,\r\nBare,https://bare.example,,비밀 pw")
+        assertEquals(listOf("https://shop.example|hong|a,\"b\"\nc", "https://bare.example||비밀 pw"), read.map { "${it.origin}|${it.user}|${it.password}" })
+        assertTrue(PasswordFile.read("a,b\n1,2").isEmpty())
+        assertTrue(PasswordFile.read("").isEmpty())
+    }
+
     @Test fun toolbars() {
         assertTrue(Toolbar.valid("back,forward,newTab,tabs,menu"))
         assertTrue(Toolbar.valid("menu"))

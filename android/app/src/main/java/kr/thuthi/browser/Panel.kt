@@ -56,7 +56,8 @@ class Panel(private val app: MainActivity) {
         // The password of the vault is not for the password manager of the phone.
         view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         view.visibility = View.INVISIBLE
-        view.setOnLongClickListener { true }
+        // Fields keep theirs, for pasting. Elsewhere it ends as a tap, see panel.js.
+        view.setOnLongClickListener { view.hitTestResult.type != WebView.HitTestResult.EDIT_TEXT_TYPE }
         view.isHapticFeedbackEnabled = false
         view.addJavascriptInterface(Calls(), "thbApp")
         view.webViewClient = object : WebViewClient() {
@@ -163,6 +164,9 @@ class Panel(private val app: MainActivity) {
         run("thbHide()")
         if (had) app.tabs.active?.web?.requestFocus()
     }
+
+    /** The notice of the window lies behind the panel. */
+    fun say(text: String) = run("thbSay(${JSONObject.quote(text)})")
 
     fun back() = view.evaluateJavascript("thbBack()") { if (it != "true") close() }
 
@@ -452,6 +456,17 @@ class Panel(private val app: MainActivity) {
             "vaultImport" -> app.chooseFile { uri ->
                 val fine = read(uri, 16 shl 20)?.let(vault::adopt) == true
                 app.notice(if (fine) "금고를 가져왔습니다. 만들 때 쓴 비밀번호로 여세요" else "금고 파일이 아니거나 이미 금고가 있습니다")
+            }
+            "passwordsImport" -> app.chooseFile { uri ->
+                val entries = read(uri, 16 shl 20)?.let(PasswordFile::read).orEmpty()
+                val count = vault.saveAll(entries)
+                app.notice(when {
+                    !vault.isOpen -> "금고가 잠겨서 가져오지 못했습니다. 금고를 열고 다시 해 주세요"
+                    entries.isEmpty() -> "비밀번호가 들어 있는 파일이 아닙니다"
+                    count == null -> "비밀번호를 저장하지 못했습니다"
+                    else -> "비밀번호 ${count}개를 가져왔습니다. 그 파일에는 비밀번호가 그대로 적혀 있으니 지우세요"
+                })
+                push(true)
             }
             "vaultFill" -> tab?.let { close(); app.fill(it, a.getString("user")) }
             "vaultSave" -> tab?.let { close(); app.saveLogin(it) }

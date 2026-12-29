@@ -65,7 +65,12 @@ scripts/strip-runtime.sh
     - 설정은 고르지 않은 것까지 저장된다. 기본값을 바꾸면 이미 쓰는 사람에게도 가도록 `kVersion`(폰은 `UserData.VERSION`)을 올리고 옮긴다.
   - 무엇을 여는 자리든 휠 버튼·Ctrl은 뒤쪽 새 탭, Shift는 새 창이다(`where`, `openElsewhere`). `openUrl`은 에이전트가 다루는 탭에 주지 않는다.
   - `vault.*`: 비밀번호 금고. `site_data.*`: 사이트 권한과 쿠키·저장소 지우기.
-  - `suggestions.*`: 주소창 제안. `favorites_import.*`: 다른 브라우저 즐겨찾기 가져오기.
+  - `suggestions.*`: 주소창 제안.
+  - `browser_import.*`: 다른 브라우저의 즐겨찾기·방문 기록·비밀번호·쿠키 가져오기. 원본은 건드리지 않고 프로필 폴더에 복사해 읽은 뒤 지운다. `safe_storage.*`가 그 브라우저의 열쇠로 푼다.
+    - 윈도우의 `v20`(앱에 묶은 암호화)은 풀지 않는다. 우회하지 말고 그렇다고 알린다.
+    - 시험은 지어낸 프로필로 한다(`EDGE_FILES`). 사용자의 진짜 프로필과 키링을 쓰지 않는다.
+  - 로그인 칸의 목록(`fill`): 페이지가 `field`로 칸의 자리를 알리면 창이 그 아래에 띄운다. 주소창 제안처럼 포커스는 페이지에 남고, 고르는 키만 `takeFillKey()`가 가져간다. 고르기 전에는 채우지 않는다.
+    Chromium도 같은 자리에 예전에 친 글을 띄우므로, 우리 목록이 있을 때는 `page.js`가 그 칸의 `autocomplete`를 잠시 끈다.
   - `search_suggestions.*`: 치는 동안 검색 엔진에 묻는 것. Enter 전에 글자가 밖으로 나가는 곳은 여기뿐이다. `mayAsk()`가 막는 것(주소로 보이는 글)과
     시크릿 창에서는 보내지 않는다. 답은 늘 목록 뒤에만 붙인다. 위에 끼우면 고르던 줄이 바뀐다. 시험은 `CB_SUGGEST_URL`로 한다.
   - `ask_engine.*`: CEF에 함수가 없는 것을 DevTools로 한 번 묻는다(뒤로 목록, 캡처, 페이지 저장). 어떤 답은 호출이 돌아오기 전에 온다.
@@ -157,6 +162,9 @@ scripts/strip-runtime.sh
   - `Vault.kt`는 `host/views/vault.*`와 파일 형식이 같다. 한쪽을 바꾸면 다른 쪽도 바꾼다. 안드로이드 키 저장소를 쓰지 않는다.
   - 하단 도구 모음의 버튼은 `Toolbar.kt`(이름)와 `panel.js`의 `PATHS`(아이콘)에 있다. 숨길 때 페이지 크기는 한 번만 바꾼다(`moveBars`).
   - 움직임은 `Motion`(네이티브)과 `panel.js`의 `move()`로만 한다. 애니메이션을 끈 폰에서는 멈춘다. 끝나면 아무것도 그리지 않아야 한다.
+  - WebView는 0.4초 넘게 누른 것을 탭으로 치지 않는다. 그래서 `panel.js`의 `press`가 손을 뗄 때 대신 누른다. 버튼에 길게 누르기 뜻을 따로 붙이지 않는다.
+  - `notice()`는 창에 있어 패널에 가린다. 패널이 열려 있으면 `thbSay`가 패널 아래쪽에 보여 준다.
+  - 이동이 취소되거나 다운로드가 되면 `stayed()`가 주소를 지금 페이지 것으로 되돌린다.
   - 누르고 있는 동안 패널을 다시 그리면 탭이 사라진다. `render()`가 손을 뗄 때까지 미룬다(PC의 `popup.html`, `settings.html`도 같다).
   - `Updater.kt`: 같은 `update.json`을 본다. 설치 결과는 밖에서 부를 수 없는 `Updater$Answer`·`Updater$Report`만 받는다. `MainActivity`는 아무 앱이나 부를 수 있으므로 거기서 받지 않는다.
   - `ui/mobile/inject.js`가 `ui/page/page.js`를 감싼다. `page.js`를 바꾸면 PC와 폰 둘 다 확인한다.

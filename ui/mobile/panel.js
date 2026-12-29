@@ -264,7 +264,8 @@ const VIEWS = {
         const now = at.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
         const head = now === day ? '' : `<h2>${day = now}</h2>`;
         return `${head}<div class="line">${row('open', `data-url="${esc(h.url)}"`, site('', h.title || host(h.url)), h.title || host(h.url), `${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} · ${host(h.url)}`)}${button('close', '기록에서 지우기', 'forget', `data-url="${esc(h.url)}" data-time="${h.time}"`)}</div>`;
-      }).join('') || `<div class="empty">${v.search ? '찾는 기록이 없습니다.' : '방문 기록이 없습니다.'}</div>`) + '</div>' };
+      }).join('') || `<div class="empty">${v.search ? '찾는 기록이 없습니다.' : '방문 기록이 없습니다.'}</div>`) +
+      (v.items.length < 300 ? '' : `<div class="note">${v.search ? '더 있습니다. 낱말을 더 넣어 보세요.' : '더 오래된 것은 위에서 찾을 수 있습니다.'}</div>`) + '</div>' };
   },
   clear(v) {
     v.what ??= { history: true, cookies: false, cache: false, permissions: false };
@@ -439,7 +440,7 @@ const VIEWS = {
     const { logins, never } = call('vaultLogins');
     return { title: '비밀번호', right: button('more', '금고 메뉴', 'view', 'data-view="vaultMenu"'), html:
       logins.map((l) => row('view', `data-view="login" data-origin="${esc(l.origin)}" data-user="${esc(l.user)}"`, site('', host(l.origin)), host(l.origin), l.user || '(아이디 없음)')).join('') +
-      (logins.length ? '' : '<div class="empty">저장한 비밀번호가 없습니다. 로그인하면 저장할지 묻습니다.</div>') +
+      (logins.length ? '' : `<div class="empty">저장한 비밀번호가 없습니다. 로그인하면 저장할지 묻습니다.</div>${row('passwordsImport', '', icon('download'), '다른 브라우저의 비밀번호 가져오기', 'Chrome, Edge 등의 비밀번호 설정에서 내보낸 CSV 파일')}`) +
       (never.length ? `<h2>저장하지 않는 사이트</h2>${never.map((o) => `<div class="line"><span class="row">${esc(host(o))}</span>${button('close', '다시 묻기', 'vaultAskAgain', `data-origin="${esc(o)}"`)}</div>`).join('')}` : '') };
   },
   login(v) {
@@ -454,6 +455,7 @@ const VIEWS = {
       <div class="note">복사한 비밀번호는 30초 뒤 클립보드에서 지웁니다.</div>`}` };
   },
   vaultMenu: () => ({ sheet: true, title: '금고', html: row('vaultLock', '', icon('key'), '지금 잠그기') + row('view', 'data-view="vaultChange"', icon('edit'), '금고 비밀번호 바꾸기') +
+    row('passwordsImport', '', icon('download'), '다른 브라우저의 비밀번호 가져오기', 'Chrome, Edge 등의 비밀번호 설정에서 내보낸 CSV 파일') +
     row('vaultExport', '', icon('share'), '금고 파일 내보내기', '암호화된 그대로입니다. PC와 같은 형식입니다') + row('view', 'data-view="vaultDestroy"', icon('trash'), '금고 삭제') }),
   vaultChange: () => ({ sheet: true, title: '금고 비밀번호 바꾸기', html: ['password:지금 비밀번호', 'new:새 비밀번호 (10자 이상)', 'again:한 번 더'].map((f) => { const [id, name] = f.split(':');
     return `<label class="field">${name}<input class="input" id="${id}" type="password" autocomplete="off" ${id === 'again' ? 'data-last' : ''}></label>`; }).join('') + (message ? `<div class="note wrong">${esc(message)}</div>` : '') +
@@ -519,7 +521,7 @@ function render(now = false) {
   if (!what) { back(); return; }  // what it was about is gone
   const from = way;
   way = '';
-  if (!stack.some((s) => s.view === 'tabs')) away('toast');
+  if (toastFor && !stack.some((s) => s.view === toastFor)) away('toast');
   if (!what.sheet) {
     draw('page', v, what, from);
     away('sheet');
@@ -594,16 +596,20 @@ function draw(name, v, what, from) {
   if (at) { at.focus(); const old = kept.values.find(([id]) => id === kept.focus); if (old?.[2] != null) try { at.setSelectionRange(old[2], old[2]); } catch { /* not a text field */ } }
 }
 
-// What was closed can come back for as long as this lies at the bottom.
 let toastTimer = 0;
-function closed({ undo }) {
-  if (!undo) return;
+let toastFor = '';  // the view it goes away with
+function say(html, view = '') {
   const el = $('toast');
   settle(el);
-  el.innerHTML = `<span>${undo > 1 ? `탭 ${undo}개를 닫았습니다` : '탭을 닫았습니다'}</span><button class="btn quiet" data-op="undoClose">되돌리기</button>`;
+  toastFor = view;
+  el.innerHTML = html;
   if (el.hidden) { el.hidden = false; move(el, { transform: 'translateY(16px)', opacity: 0 }); }
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => away('toast'), 6000);
+}
+// What was closed can come back for as long as this lies at the bottom.
+function closed({ undo }) {
+  if (undo) say(`<span>${undo > 1 ? `탭 ${undo}개를 닫았습니다` : '탭을 닫았습니다'}</span><button class="btn quiet" data-op="undoClose">되돌리기</button>`, 'tabs');
 }
 
 function drawSuggestions() {
@@ -763,8 +769,31 @@ document.addEventListener('click', (ev) => {
   const { op, ...d } = el.dataset;
   if (TAPS[op]) TAPS[op](d, el); else call(op, d.id ? { id: Number(d.id) } : {});
 });
+// For the WebView a finger that rests a little (400 ms) is no tap, and mostly nothing
+// comes of it. No button here has another meaning for that, so it counts when the finger
+// is lifted. Now and then a click does come, late: not a second one then.
+let press = null;
+let counted = 0;
+document.addEventListener('pointerdown', (ev) => {
+  press = ev.isPrimary ? { el: ev.target.closest('button:not(:disabled), select'), x: ev.clientX, y: ev.clientY, at: ev.timeStamp } : null;
+}, true);
+document.addEventListener('pointerup', (ev) => {
+  const was = press;
+  if (!was?.el || ev.timeStamp - was.at < 300 || Math.hypot(ev.clientX - was.x, ev.clientY - was.y) > 12) return;
+  setTimeout(() => {
+    if (press !== was || !was.el.isConnected) return;
+    if (was.el.tagName === 'SELECT') { try { was.el.showPicker(); } catch { /* it is open */ } } else was.el.click();
+    counted = performance.now();
+  }, 80);
+}, true);
+document.addEventListener('click', (ev) => {
+  if (!ev.isTrusted) return;
+  press = null;
+  if (performance.now() - counted < 400) { ev.stopPropagation(); ev.preventDefault(); }
+}, true);
 document.addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Enter' || ev.isComposing || !(ev.target instanceof HTMLInputElement) || ev.target.type === 'search') return;
+  if (ev.key !== 'Enter' || ev.isComposing || !(ev.target instanceof HTMLInputElement)) return;
+  if (ev.target.type === 'search') { ev.target.blur(); return; }  // it was looking all along; now the list needs the room
   const fields = [...front().querySelectorAll('input.input')];
   const next = fields[fields.indexOf(ev.target) + 1];
   if (next) next.focus(); else { ev.target.blur(); front().querySelector('[data-enter]')?.click(); }
@@ -887,6 +916,7 @@ window.thbSuggest = (what) => {
   suggestions = what;
   if (touched) drawLater = true; else drawSuggestions();
 };
+window.thbSay = (text) => say(`<span>${esc(text)}</span>`);
 window.thbResult = (n, ok, text) => { const then = waiting.get(n); waiting.delete(n); if (then) then(ok, text); };
 window.thbBack = () => { if (suggestions || stack.length < 2) return false; return back(); };
 // The app takes the panel away when this is over (LEAVING in Panel.kt).

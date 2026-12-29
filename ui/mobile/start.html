@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="mobile.css">
 <style>
   body {
-    margin: 0; min-height: 100vh; padding: 12vh var(--s4) var(--s5);
+    user-select: none; margin: 0; min-height: 100vh; padding: 12vh var(--s4) var(--s5);
     display: flex; flex-direction: column; align-items: center; gap: var(--s5);
     background: linear-gradient(180deg, light-dark(#f7f9fc, #202226), light-dark(#eef2f8, #1b1d20)) fixed;
   }
@@ -77,6 +77,15 @@
       });
       document.getElementById(where).hidden = false;
     }
+    // What stands for a button is one for a finger that rests on it as well, see panel.js.
+    let press = null;
+    addEventListener('pointerdown', (ev) => { press = { el: ev.target.closest('a[href="type"], a[href="shortcuts"]'), at: ev.timeStamp }; });
+    addEventListener('click', () => { press = null; }, true);
+    addEventListener('pointercancel', () => { press = null; });
+    addEventListener('pointerup', (ev) => {
+      const was = press;
+      if (was?.el && ev.timeStamp - was.at > 300) setTimeout(() => { if (press === was) was.el.click(); }, 80);
+    });
     if (!data.private) {
       show('shortcuts', data.shortcuts);
       // The app opens its own panel for this: a page cannot change them.

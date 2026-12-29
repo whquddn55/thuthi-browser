@@ -338,6 +338,30 @@ class Vault(context: Context, private val changed: () -> Unit) {
         return write().also { changed() }
     }
 
+    /** Those of another browser. What is there already stays. Returns how many are new, or null if it did not work. */
+    fun saveAll(entries: List<PasswordFile.Entry>): Int? {
+        if (!isOpen) return null
+        val before = logins.toList()
+        withKey(LOGINS) { key ->
+            for (entry in entries) {
+                if (!Urls.acceptsPasswords(entry.origin) || find(entry.origin, entry.user) != null) continue
+                val plain = entry.password.toByteArray()
+                logins += Login(entry.origin, entry.user, 0, seal(key, plain, aboutLogin(entry.origin, entry.user)))
+                plain.fill(0)
+            }
+        }
+        touch()
+        val count = logins.size - before.size
+        if (count == 0) return 0
+        val fine = write()
+        if (!fine) {
+            logins.clear()
+            logins += before
+        }
+        changed()
+        return count.takeIf { fine }
+    }
+
     fun remove(origin: String, user: String): Boolean {
         if (!isOpen || !logins.removeAll { it.origin == origin && it.user == user }) return false
         touch()

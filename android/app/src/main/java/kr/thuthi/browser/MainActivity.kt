@@ -816,7 +816,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (tapped) start()
-        else if (tab === tabs.active) ask("다른 앱을 열까요?", "${Urls.host(tab.url)} 에서 다른 앱을 열려고 합니다.", "취소", "열기", {}, start)
+        else if (tab === tabs.active) ask("다른 앱을 열까요?", "${Urls.host(tab.url)} 에서 다른 앱을 열려고 합니다.", "취소", "열기", {
+            // Such links say where to go on without the app.
+            val fallback = intent.getStringExtra("browser_fallback_url")
+            if (Urls.isWeb(fallback)) navigate(tab, fallback!!) else stayed(tab)
+        }, start)
+    }
+
+    /** What was asked for did not become a page, so the address is again that of the one that is there. */
+    fun stayed(tab: Tab) {
+        val web = tab.web ?: return
+        handler.post {
+            val at = web.copyBackForwardList().currentItem?.url
+            if (tab.web !== web || at == null || tab.url == at) return@post
+            tab.url = at
+            tab.progress = 100
+            showProgress(tab)
+            changed()
+        }
     }
 
     // ---- tabs
@@ -1090,8 +1107,10 @@ class MainActivity : ComponentActivity() {
         if (noticeAbout == "login" to tab.id || noticeAbout == "language" to tab.id) closeNotice()
     }
 
-    fun notice(text: String, action: String? = null, run: () -> Unit = {}) =
-        offer(null, text, if (action == null) emptyList() else listOf(action to run))
+    fun notice(text: String, action: String? = null, run: () -> Unit = {}) {
+        if (panel.isOpen) panel.say(text)
+        if (!panel.isOpen || action != null) offer(null, text, if (action == null) emptyList() else listOf(action to run))
+    }
 
     private fun offer(about: Any?, text: String, actions: List<Pair<String, () -> Unit>>, declined: () -> Unit = {}) {
         handler.removeCallbacks(hideNotice)
@@ -1151,8 +1170,8 @@ class MainActivity : ComponentActivity() {
 
     // Nothing is filled in unless the user taps it.
     fun offerLogin(tab: Tab) {
-        if (tab !== tabs.active || noticeAbout == "save" to tab.id) return
         val about = "login" to tab.id
+        if (tab !== tabs.active || (noticeShown && noticeAbout in listOf("save" to tab.id, about))) return
         when (vault.state) {
             "locked" -> offer(about, "저장한 비밀번호를 쓰려면 금고를 여세요", listOf("금고 열기" to { panel.show("passwords", "fill") }))
             "open" -> {

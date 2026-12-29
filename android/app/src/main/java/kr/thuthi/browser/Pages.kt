@@ -10,6 +10,7 @@ import android.view.View
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -85,6 +86,7 @@ class Pages(private val app: MainActivity) {
         web.webChromeClient = Chrome(tab)
         web.setDownloadListener { url, agent, disposition, type, _ ->
             app.downloads.start(tab, url, agent, disposition, type)
+            app.stayed(tab)
         }
         web.setFindListener { at, count, done -> if (done) app.showFound(tab, at, count) }
         web.setOnLongClickListener { app.showLinkMenu(tab, web) }
@@ -246,6 +248,13 @@ class Pages(private val app: MainActivity) {
                 tab.loginOrigin = origin
                 app.offerLogin(tab)
             }
+            // In the field: offered again, if it was put away, but not with every letter.
+            "field" -> {
+                val typed = try { JSONObject(value).optString("typed") } catch (_: Exception) { return }
+                tab.loginFrame = from
+                tab.loginOrigin = origin
+                if (typed.isEmpty()) app.offerLogin(tab)
+            }
             "user" -> tab.lastUser = value.trim().take(500)
             "login" -> {
                 val o = try { JSONObject(value) } catch (_: Exception) { return }
@@ -371,6 +380,14 @@ class Pages(private val app: MainActivity) {
         override fun onReceivedIcon(view: WebView, icon: Bitmap) {
             tab.icon = Images.dataUrl(icon, 32)
             app.changed()
+        }
+
+        override fun onJsBeforeUnload(view: WebView, url: String, message: String?, result: JsResult): Boolean {
+            // Its answer goes to the page, so there has to be one, whoever is in front.
+            if (app.isFinishing) return false
+            app.ask("이 페이지에서 나갈까요?", "입력한 내용이 저장되지 않을 수 있습니다.", "머무르기", "나가기",
+                { result.cancel(); app.stayed(tab) }) { result.confirm() }
+            return true
         }
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, message: Message): Boolean {
