@@ -1,1 +1,2 @@
 # Our builds that scripts/fetch-cef.sh takes instead of the official ones: platform, SHA-256, address.
+linux64 e11582f9ae84582154949d3d87da9a05cfa60b6b83413477a1a9c0e1f97038d4 https://github.com/whquddn55/thuthi-browser/releases/download/engine-158.0.7/cef-158.0.7-linux64-ffmpeg.tar.bz2
