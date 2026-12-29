@@ -124,6 +124,8 @@ class BrowserTab : public QObject,
   void setManager(BrowserTabs* manager);
   // True the first time it is asked about the page now shown.
   bool noteVisit() { return std::exchange(visited_url_, url_) != url_; }
+  // Whether the page at url() is the one on the screen, not one on its way.
+  bool arrived() const { return url_ == arrived_url_; }
   void setInitialUrl(const QString& url) { url_ = url; }
   // Shows a saved tab without loading it until it is activated.
   void setRestored(const QString& url, const QString& title,
@@ -435,6 +437,8 @@ class BrowserTab : public QObject,
   CefRefPtr<CefBrowserView> browser_view_;
   QString title_;
   QString url_;
+  QString arrived_url_;
+  bool asked_ = false;  // for a page, which has not begun to load
   QString visited_url_;
   QString favicon_url_;  // data: URL
   QString favicon_source_;

@@ -205,8 +205,22 @@
   const agentOf = (id) => (state.agents || []).find((a) => a.tabIds.includes(id));
 
   // Only what changed is replaced: a click needs the element it began on.
+  // What is under a pressed button must stay the same until it is let go, or
+  // the click is lost.
+  let pressed = null;
+  let drawLater = false;
+  document.addEventListener('mousedown', (ev) => { pressed = ev.target.closest('button'); }, true);
+  for (const end of ['mouseup', 'dragend', 'blur']) {
+    window.addEventListener(end, () => setTimeout(() => {
+      pressed = null;
+      if (drawLater) { drawLater = false; render(state); }
+    }), end !== 'blur');
+  }
   function patch(el, html) {
-    if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+    if (el.__html === html) return;
+    if (pressed && el.contains(pressed) || el === pressed) { drawLater = true; return; }
+    el.__html = html;
+    el.innerHTML = html;
   }
   function tabsHtml(aside) {
     let before = null;

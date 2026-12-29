@@ -1064,6 +1064,52 @@ def test_download_panel(b):
     b.expect("cancel", lambda: [f.name for f in folder.glob("*")], ["file.bin"])
 
 
+def visited(path, web):
+    path.write_text(json.dumps([{"title": name, "url": f"{web}/{name}.html", "time": int(time.time() * 1000) - i * 1000}
+                                for i, name in enumerate(("guide", "b", "type", "links"), 1)]))
+
+
+@test("a.html", FILES={".local/share/thuthi-browser/thuthi-history.json": visited})
+def test_history(b):
+    kept = lambda: [h["title"] for h in b.data("thuthi-history.json")]
+    b.key("ctrl+h")
+    time.sleep(.7)
+    for row in range(1, 4):  # the pages opened behind do not move the list
+        b.click(1000, 258 + 44 * row, button=2)
+        time.sleep(.4)
+    b.expect("opened behind", b.names, "*a guide b type")
+    b.key("Escape", "ctrl+h")
+    time.sleep(.7)
+    b.type("guide")
+    time.sleep(.6)
+    b.click(1000, 258)
+    b.expect("found and opened by the first click", b.names, "*guide guide b type")
+    b.key("ctrl+h")
+    time.sleep(.7)
+    b.type("html")
+    time.sleep(.6)
+    b.expect("all of them", lambda: len(kept()), 9, 6)
+    b.click(1261, 258)
+    time.sleep(.3)
+    b.click(1261, 258)
+    b.expect("two entries deleted", lambda: len(kept()), 7, 6)
+    b.key("Escape", "ctrl+l")
+    b.type(b.url("file.bin\n"))
+    b.expect("a file", lambda: (b.dir / "Downloads/file.bin").exists(), True)
+    b.expect("leaves the page and its address", lambda: b.active()["url"], b.url("guide.html"))
+
+
+@test("a.html")
+def test_many_tabs(b):
+    for _ in range(20):
+        b.key("ctrl+t")
+        time.sleep(.15)
+    b.expect("opened", lambda: len(b.tabs()), 21)
+    time.sleep(.6)
+    b.click(1029, 77)
+    b.expect("the last one is all in view, with its X", lambda: len(b.tabs()), 20)
+
+
 @test("a.html", "b.html")
 def test_typing_in_a_panel(b):
     b.click(1236, 117)
@@ -1766,6 +1812,9 @@ def test_favorites(b):
     b.type("thb://chrome/settings.html#import\n")
     time.sleep(1.5)
     b.click(1100, 240)
+    time.sleep(.5)
+    b.click(454, 358)  # no passwords, which would need a vault
+    b.click(1095, 464)
     b.expect("imported", lambda: [t for _, t in favorites() if t in ("Imported", "Work", "Inner")],
              ["Imported", "Work", "Inner"])
 

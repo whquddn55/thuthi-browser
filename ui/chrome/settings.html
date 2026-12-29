@@ -340,7 +340,7 @@
       let afterVault = null;  // the import that goes on once the vault is open
       let pressed = false;
       window.addEventListener('mousedown', () => { pressed = true; }, true);
-      for (const end of ['mouseup', 'dragend', 'blur']) window.addEventListener(end, () => setTimeout(() => { pressed = false; }), true);
+      for (const end of ['mouseup', 'dragend', 'blur']) window.addEventListener(end, () => setTimeout(() => { pressed = false; }), end !== 'blur');
       async function refresh() {
         const res = await fetch('/api/state', { cache: 'no-store' });
         const next = res.ok && await res.json();
@@ -563,8 +563,9 @@
       });
       function copied(index) {
         const button = $('vault').querySelector(`[data-login=copy][data-index="${index}"]`);
-        if (button) button.textContent = '복사됨';
-        setTimeout(redraw, 1500);
+        if (!button) return;
+        button.textContent = '복사됨';
+        setTimeout(() => { button.textContent = '복사'; }, 1500);  // only this: something may be typed in a field
       }
       $('vault').addEventListener('submit', async (ev) => {
         ev.preventDefault();

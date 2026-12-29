@@ -679,6 +679,8 @@
     }
     const star = document.getElementById('addressStar');
     star.classList.toggle('active', !!s.bookmarked);
+    const { url: shownUrl = '' } = s.tabs.find((t) => t.active) || {};
+    star.disabled = !shownUrl || shownUrl === 'about:blank' || shownUrl.startsWith('thb://chrome/newtab');
     star.title = (s.bookmarked ? '즐겨찾기 편집' : '즐겨찾기에 추가') + ' (Ctrl+D)';
     for (const el of document.querySelectorAll('[data-panel]')) {
       el.classList.toggle('open', s.overlay === el.dataset.panel && (el.dataset.folder || '') === (s.overlayFolder || ''));
@@ -780,6 +782,13 @@
     items.forEach((el, i) => { el.hidden = i >= first; });
   }
   window.addEventListener('resize', fitFavbar);
+  // A new tab is still narrow when it is moved into view.
+  const showActive = () => {
+    const active = state && document.querySelector(`[data-tab="${state.activeId}"]`);
+    if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+  window.addEventListener('resize', showActive);
+  document.addEventListener('animationend', (ev) => { if (ev.animationName === 'tab-in') showActive(); });
 
   function moveFavDrag(ev) {
     if (!(ev.buttons & 1)) { endFavDrag(false); return; }
@@ -939,10 +948,7 @@
     updateToolbar(s);
     const maximized = !!(s.window && s.window.maximized);
     setIcon(document.getElementById('winMaxBtn'), maximized ? 'winRestore' : 'winMax', maximized ? '이전 크기로 복원' : '최대화');
-    if (s.activeId !== lastActiveId) {
-      const active = document.querySelector(`[data-tab="${s.activeId}"]`);
-      if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
+    if (s.activeId !== lastActiveId) showActive();
     lastActiveId = s.activeId;
     // Animate only tabs opened after the first paint.
     if (!document.body.classList.contains('ready')) {

@@ -112,6 +112,7 @@ void BrowserTab::loadUrl(const QString& url) {
     return;
   }
   url_ = target;
+  asked_ = true;
   pendingUrl_ = target;
   discardTimer_.stop();
   if (!browser_) {
@@ -1548,6 +1549,14 @@ void BrowserTab::OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
                                       bool canGoForward) {
   // Fires as soon as a navigation starts, before the server answers.
   loading_ = isLoading;
+  // A file that was fetched, or a page that was stopped on the way: what is
+  // on the screen is still the page from before.
+  // This may also be the end of the page before the one just asked for.
+  if (isLoading) {
+    asked_ = false;
+  } else if (!asked_ && !arrived_url_.isEmpty()) {
+    url_ = arrived_url_;
+  }
   emit metaChanged();
 }
 
@@ -1563,7 +1572,7 @@ void BrowserTab::OnLoadStart(CefRefPtr<CefBrowser> browser,
                              CefRefPtr<CefFrame> frame,
                              TransitionType transition_type) {
   if (isShownPage(frame)) {
-    url_ = frame->GetURL().ToString().c_str();
+    url_ = arrived_url_ = frame->GetURL().ToString().c_str();
     sound_frames_.clear();
     players_.clear();
     login_origin_.clear();
@@ -1580,7 +1589,7 @@ void BrowserTab::OnLoadEnd(CefRefPtr<CefBrowser> browser,
                            CefRefPtr<CefFrame> frame,
                            int httpStatusCode) {
   if (isShownPage(frame)) {
-    url_ = frame->GetURL().ToString().c_str();
+    url_ = arrived_url_ = frame->GetURL().ToString().c_str();
     emit metaChanged();
     // Not on "loading stopped": the crash itself reports that as well.
     if (refocus_ && url_.startsWith("thb://chrome/error.html")) {
@@ -1597,6 +1606,7 @@ void BrowserTab::OnAddressChange(CefRefPtr<CefBrowser> browser,
   settings_coming_ = false;
   const QString next = QString::fromStdString(url.ToString());
   changeBackground(next.startsWith("thb:"));  // back to a page kept as it was
+  arrived_url_ = next;
   if (next == url_) return;
   url_ = next;
   emit metaChanged();

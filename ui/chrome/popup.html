@@ -215,6 +215,13 @@
   // Work takes a while, and by its end something else may be open.
   const closePanel = (type) => { if (TYPE === type) act('closeOverlay', { panel: type }); };
   // Close first: the menu is gone the moment it is used.
+  // Says in the panel why it did not work.
+  async function attempt(op, extra) {
+    const reply = await act(op, extra) || { ok: false, error: '브라우저가 답하지 않습니다' };
+    MESSAGE = reply.ok ? '' : reply.error;
+    render(true);
+    return reply;
+  }
   async function run(op, extra) {
     await act('closeOverlay');
     return act(op, extra);
@@ -236,6 +243,11 @@
                    : `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  // Pages of ours are nothing to keep, and an empty one is no favorite.
+  const cannot = (s, what) => {
+    const { url = '' } = (s.tabs || []).find((t) => t.active) || {};
+    return !url || url === 'about:blank' || url.startsWith(what === 'favorite' ? 'thb://chrome/newtab' : 'thb:') ? 'disabled' : '';
+  };
   function itemHtml(op, icon, label, hint, extraAttr = '', cls = '') {
     return `<button class="item ${cls}" data-op="${op}" ${extraAttr}>` +
       `<span class="ico">${icon}</span><span class="label">${esc(label)}</span>` +
@@ -269,7 +281,7 @@
       ${itemHtml('openFind', I.search, '페이지에서 찾기', 'Ctrl+F')}
       ${itemHtml('openOverlay', I.translate, '페이지 번역', '', 'data-sub="translate"')}
       ${itemHtml('openOverlay', I.camera, '화면 캡처', 'Ctrl+Shift+S', 'data-sub="capture"')}
-      ${itemHtml('savePage', I.save, '페이지 저장', 'Ctrl+S')}
+      ${itemHtml('savePage', I.save, '페이지 저장', 'Ctrl+S', cannot(s, 'page'))}
       ${itemHtml('openOverlay', I.print, '인쇄', 'Ctrl+P', 'data-sub="print"')}
       ${itemHtml('devTools', I.code, '개발자 도구', 'F12')}
       ${itemHtml('toggleFullscreen', I.fullscreen, s.window && s.window.fullscreen ? '전체 화면 종료' : '전체 화면', 'F11')}
@@ -365,7 +377,7 @@
     const body = favs.length ? `<div class="list">${rows(0, 0)}</div>`
       : `<div class="empty">즐겨찾기가 없습니다.<br>주소 표시줄의 ★나 Ctrl+D로 추가하세요.</div>`;
     return panelHeader('즐겨찾기', `${favs.filter(f => !f.folder).length}개`) + body +
-      `<div class="footer"><button class="btn primary" data-op="editFavorite">${I.star}<span>${s.bookmarked ? '현재 페이지 편집' : '현재 페이지 추가'}</span></button>
+      `<div class="footer"><button class="btn primary" data-op="editFavorite" ${cannot(s, 'favorite')}>${I.star}<span>${s.bookmarked ? '현재 페이지 편집' : '현재 페이지 추가'}</span></button>
         <button class="btn" data-op="newFolder">${I.folder}<span>새 폴더</span></button><span class="grow"></span>
         <button class="btn" data-op="openSettings" data-section="import">가져오기</button></div>`;
   }
@@ -398,7 +410,7 @@
       <div class="divider"></div>
       ${itemHtml('editFavoriteItem', I.pencil, many ? '이름 바꾸기' : '편집', '', at)}
       ${itemHtml('removeFavoriteItem', I.trash, '삭제', '', at, 'danger')}
-      <div class="divider"></div>` : itemHtml('editFavorite', I.star, s.bookmarked ? '현재 페이지 편집' : '현재 페이지 추가', 'Ctrl+D')) + `
+      <div class="divider"></div>` : itemHtml('editFavorite', I.star, s.bookmarked ? '현재 페이지 편집' : '현재 페이지 추가', 'Ctrl+D', cannot(s, 'favorite'))) + `
       ${itemHtml('newFolder', I.folder, '새 폴더')}
       ${itemHtml('openOverlay', I.star, '모든 즐겨찾기', 'Ctrl+Shift+O', 'data-sub="favorites"')}
       ${itemHtml('favoritesBar', I.close, '즐겨찾기 막대 숨기기', 'Ctrl+Shift+B')}
@@ -420,7 +432,7 @@
     add(0, 1);
     return panelHeader(FAV_ADDED ? (f.folder ? '새 폴더를 만들었습니다' : '즐겨찾기에 추가했습니다') : f.folder ? '폴더 편집' : '즐겨찾기 편집') +
       `<div class="content">
-        <div class="field"><label for="favTitle">이름</label><input class="input" id="favTitle" value="${esc(f.title)}" spellcheck="false"></div>
+        <div class="field"><label for="favTitle">이름</label><input class="input" id="favTitle" value="${esc(f.title)}" spellcheck="false" data-focus></div>
         ${f.folder || FAV_ADDED ? '' : `<div class="field"><label for="favUrl">주소</label><input class="input" id="favUrl" value="${esc(f.url)}" spellcheck="false"></div>`}
         <div class="field"><label for="favParent">폴더</label><select class="input" id="favParent"><option value="0">즐겨찾기 막대</option>${options.join('')}</select></div>
         <div class="actions">
@@ -504,22 +516,30 @@
           <button class="icon-btn" data-op="removeHistory" data-url="${esc(h.url)}" data-time="${Number(h.time) || 0}" title="삭제">${I.trash}</button>
         </div>`).join('');
   function renderHistory(s) {
-    const hist = s.history || [];
+    const hist = historyShown = historyShown || s.history || [];
     const body = !hist.length ? `<div class="empty">방문 기록이 없습니다.</div>`
-      : `<div class="content" style="padding-bottom:var(--s1);flex:none"><input class="input" id="historySearch" placeholder="기록 검색" aria-label="기록 검색" spellcheck="false" value="${esc(historyQuery)}"></div>
+      : `<div class="content" style="padding-bottom:var(--s1);flex:none"><input class="input" id="historySearch" placeholder="기록 검색" aria-label="기록 검색" spellcheck="false" autocomplete="off" data-focus value="${esc(historyQuery)}"></div>
         <div class="list" id="historyList">${historyList(s)}</div>`;
     return panelHeader('기록', `${s.historySize || 0}개`) + body +
       `<div class="footer"><button class="btn" data-op="openOverlay" data-sub="cleardata">${I.trash}<span>인터넷 사용 기록 지우기</span></button></div>`;
   }
   let historyQuery = '';
   let historyFound = null;
+  // As it was when the panel opened: pages opened from here behind it would
+  // move the others away from under the mouse.
+  let historyShown = null;
+  function forgetHistory(entry) {
+    const others = (list) => list && list.filter((h) => h.url !== entry.url || String(Number(h.time) || 0) !== entry.time);
+    historyShown = others(historyShown);
+    historyFound = others(historyFound);
+  }
   function historyList(s) {
     const more = (text) => `<div class="caption">${text}</div>`;
     if (historyFound) return (historyRows(historyFound) || '<div class="empty">찾는 기록이 없습니다.</div>') +
       (historyFound.length < 200 ? '' : more('더 있습니다. 낱말을 더 넣어 보세요.'));
     const closed = closedRows((s.closed || []).slice(0, 5));
-    return (closed ? `<div class="caption">최근에 닫은 탭</div>${closed}<div class="caption">방문 기록</div>` : '') + historyRows(s.history) +
-      (s.historySize > s.history.length ? more('더 오래된 기록은 위에서 찾을 수 있습니다.') : '');
+    return (closed ? `<div class="caption">최근에 닫은 탭</div>${closed}<div class="caption">방문 기록</div>` : '') + historyRows(historyShown) +
+      (s.historySize > (s.history || []).length ? more('더 오래된 기록은 위에서 찾을 수 있습니다.') : '');
   }
   document.addEventListener('input', async (ev) => {
     if (ev.target.id === 'tabQuery') { TAB_QUERY = ev.target.value; drawTabs(true); }
@@ -545,7 +565,7 @@
           <button class="icon-btn" data-op="removeWorkspace" data-id="${w.id}" title="삭제">${I.trash}</button>
         </div>`).join('') + `</div>`;
     }
-    return panelHeader('작업 공간', `${list.length}개`) + body +
+    return panelHeader('작업 공간', `${list.length}개`) + body + messageRow() +
       `<div class="footer"><input id="wsName" class="input" placeholder="작업 공간 이름" aria-label="작업 공간 이름" spellcheck="false"><button class="btn primary" data-op="saveWorkspace">${I.plus}<span>현재 탭 저장</span></button></div>`;
   }
 
@@ -681,6 +701,7 @@
        <input class="input" type="password" id="vaultPassword" placeholder="새 금고 비밀번호 (10자 이상)" aria-label="새 금고 비밀번호" autocomplete="off" data-focus>
        <input class="input" type="password" id="vaultRepeat" placeholder="한 번 더 입력" aria-label="금고 비밀번호 확인" autocomplete="off">`
     : `<input class="input" type="password" id="vaultPassword" placeholder="금고 비밀번호" aria-label="금고 비밀번호" autocomplete="off" data-focus>`;
+  const messageRow = () => MESSAGE ? `<div class="content">${message()}</div>` : '';
   const message = () => MESSAGE ? `<div class="note bad" role="alert">${esc(MESSAGE)}</div>` : '';
   // Opens the vault with what was typed, or makes it. True when it is open.
   async function openVault() {
@@ -831,7 +852,7 @@
         <div class="note">현재 페이지를 PDF 파일로 만들어 다운로드 폴더에 저장합니다.</div>
         <div class="actions">
           <button class="btn" data-op="closeOverlay">취소</button>
-          <button class="btn primary" data-op="printPdf" ${tab ? '' : 'disabled'}>${I.print}<span>PDF로 저장</span></button>
+          <button class="btn primary" data-op="printPdf" ${cannot(s, 'page')}>${I.print}<span>PDF로 저장</span></button>
         </div>
       </div>`;
   }
@@ -872,7 +893,7 @@
     window.addEventListener(end, () => setTimeout(() => {
       pressed = false;
       if (drawLater) { drawLater = false; render(); }
-    }), true);
+    }), end !== 'blur');  // of the window, not of the field that was pressed away from
   }
   function render(force) {
     if (!state || !state.ok || !RENDER[TYPE]) return;
@@ -884,7 +905,7 @@
     const active = document.activeElement;
     if (!force && lastRenderKey && active && /^(INPUT|SELECT)$/.test(active.tagName)) return;
     // What was typed so far stays, except for passwords that were used.
-    const typed = [...app.querySelectorAll('input:not([type=password]):not([type=checkbox])')].map((el) => [el.id, el.value]);
+    const typed = [...app.querySelectorAll('input:not([type=password]):not([type=checkbox])')].filter((el) => force || el.value !== el.defaultValue).map((el) => [el.id, el.value]);
     const list = app.querySelector('.list, .menu');
     const scroll = list ? list.scrollTop : 0;
     let panel = app.firstElementChild;
@@ -895,10 +916,10 @@
     }
     panel.innerHTML = html;
     lastRenderKey = html;
+    for (const [id, value] of typed) { const el = id && document.getElementById(id); if (el) el.value = value; }
     if (force) {
-      for (const [id, value] of typed) { const el = id && document.getElementById(id); if (el) el.value = value; }
       const field = panel.querySelector('[data-focus]');
-      if (field) field.focus();
+      if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
     }
     const next = app.querySelector('.list, .menu');
     if (next) next.scrollTop = scroll;
@@ -969,7 +990,7 @@
       return;
     }
     historyQuery = '';
-    historyFound = null;
+    historyFound = historyShown = null;
     TAB_QUERY = '';
     FOLDER = FOLDER_TOP = Number(o.folder) || 0;
     FOLDER_FROM = Number(o.from) || 0;
@@ -997,7 +1018,7 @@
     if (TYPE === 'phone') act('linkLook');
     if (TYPE === 'phone' && linkedPhone(state)) act('linkTabs');
     const field = app.querySelector('[data-focus]');
-    if (field && state.overlay) field.focus();
+    if (field && state.overlay) { field.focus(); field.select(); }
     if (TYPE === 'tabsearch') select(lines()[0]);
   };
   window.thbState = (s) => { state = s; render(); };
@@ -1122,7 +1143,12 @@
       case 'takeFill': act('takeFill', { index: d.index }); break;
       case 'takeOffer': {
         const o = OFFERS[d.index];
-        if (o.kind === 'tab') act('activate', { id: o.tabId });
+        if (o.kind === 'tab') {
+          // An empty tab opened only to find another one is done with.
+          const current = state.tabs.find((t) => t.active);
+          await act('activate', { id: o.tabId });
+          if (current && state.tabs.length > 1 && current.url === 'thb://chrome/newtab.html') act('close', { id: current.id });
+        }
         else act('navigate', { url: o.url });
         break;
       }
@@ -1169,15 +1195,21 @@
       case 'tabToWindow': run(op, { id: d.id }); break;
       case 'reload': case 'close': case 'openWorkspace': run(op, { id: d.id }); break;
       case 'navigate': run('navigate', { url: d.url }); break;
-      case 'removeHistory': act(op, { url: d.url, time: d.time }); break;
-      case 'removeFavorite': case 'removeWorkspace': case 'openDownload': case 'showDownload': case 'cancelDownload':
+      case 'removeHistory':
+        await act(op, { url: d.url, time: d.time });
+        forgetHistory(d);
+        render(true);
+        break;
+      case 'openDownload': case 'showDownload': attempt(op, { id: d.id }); break;
+      case 'removeFavorite': case 'removeWorkspace': case 'cancelDownload':
       case 'retryDownload': case 'forgetDownload': act(op, { id: d.id }); break;
       case 'saveWorkspace': {
         const input = document.getElementById('wsName');
-        const name = input.value;
-        input.value = '';
         input.blur();
-        act('saveWorkspace', { name });
+        if ((await attempt('saveWorkspace', { name: input.value })).ok) {
+          const field = document.getElementById('wsName');
+          if (field) field.value = '';
+        }
         break;
       }
       case 'groupCreate': {
@@ -1201,7 +1233,7 @@
     if (ev.isComposing) return;
     if (ev.key === 'Escape') { ev.preventDefault(); act('closeOverlay'); }
     // The field keeps the keys while they choose a line.
-    if (ev.target.id === 'tabQuery' && /^(ArrowDown|ArrowUp|Enter)$/.test(ev.key)) { ev.preventDefault(); chooseLine(ev.key); return; }
+    if (/^(tabQuery|historySearch)$/.test(ev.target.id) && /^(ArrowDown|ArrowUp|Enter)$/.test(ev.key)) { ev.preventDefault(); chooseLine(ev.key); return; }
     if (ev.key !== 'Enter') return;
     if (!ev.target.form && ev.target.matches('input, select') && enter(ev.target)) ev.preventDefault();
   });

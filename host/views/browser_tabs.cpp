@@ -548,6 +548,12 @@ void BrowserTabs::setActiveIndex(int index) {
   activeIndex_ = index;
   return_to_ = 0;
   tabs_.at(activeIndex_)->setActive(true);
+  // The tab on the screen is one that can be seen in the strip.
+  TabGroup* group = groupById(tabs_.at(activeIndex_)->groupId());
+  if (group && group->collapsed) {
+    group->collapsed = false;
+    emit groupsChanged();
+  }
   emit tabsChanged();
   emit activeChanged();
   emit activeMetaChanged();

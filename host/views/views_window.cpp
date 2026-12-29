@@ -162,7 +162,6 @@ int panelWidth(const QString& type) {
   return 380;
 }
 
-// Belongs to the text in the address bar, which goes on being typed.
 // Lists that go with what is typed elsewhere and leave the keyboard there.
 bool isSuggest(const QString& type) {
   return type == "suggest" || type == "fill";
@@ -520,7 +519,10 @@ ViewsWindow::ViewsWindow(const WindowOptions& options)
   });
   connect(tabs, &BrowserTabs::tabMetaChanged, this, [this, data](int id) {
     BrowserTab* tab = tabs_->tabById(id);
-    if (!tab || tab->loading() || tab->isAside() || tab->discarded()) return;
+    if (!tab || tab->loading() || tab->isAside() || tab->discarded() ||
+        !tab->arrived()) {
+      return;
+    }
     if (!tabs_->isPrivate() && !isInternalUiUrl(tab->url())) {
       data->recordVisit(tab->url(), tab->title(), tab->noteVisit());
     }
@@ -2591,7 +2593,8 @@ void ViewsWindow::showOverlay(const QString& type, const QJsonObject& params,
 
   const bool wants_typing =
       !passive &&
-      (type == "logins" || type == "savelogin" || type == "tabsearch");
+      (type == "logins" || type == "savelogin" || type == "tabsearch" ||
+       type == "history" || type == "favedit");
   if (!passive && !isSuggest(type)) {
     // Pages ask for permissions while the user is typing into them. Taking the
     // focus then would send the rest of the text to the toolbar.
