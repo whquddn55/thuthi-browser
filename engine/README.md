@@ -12,6 +12,8 @@ Canonical's, with the decoders (`packaging/get-codecs.sh`).
 
 - `CEF_VERSION`: the version, as in the names of the official archives.
 - `BUILD_NOW`: the platforms to build. Changing it starts `.github/workflows/engine.yml`.
+  To carry on from the tree that a stopped build left (kept for seven days):
+  `{"platforms": ["macosarm64"], "resume_run": "<run id>", "resume_part": "02"}`.
 - `build.sh`: one stage of the work. A job may run for six hours, so a build is a chain of jobs that hand the half-built
   tree to each other (`engine-platform.yml`). `platforms/` and `lib/` hold what differs between the systems.
 - The engines end up as artifacts of the run, `cef-distrib-<platform>`. The objects are kept for 90 days, so that the next

@@ -36,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       list: ${{ steps.list.outputs.list }}
+      resume_run: ${{ steps.list.outputs.resume_run }}
+      resume_part: ${{ steps.list.outputs.resume_part }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +45,13 @@ jobs:
       - id: list
         env:
           PLATFORMS: ${{ inputs.platforms }}
-        run: echo "list=$(jq -ce 'arrays' <<< "${PLATFORMS:-$(cat engine/BUILD_NOW)}")" | tee -a "$GITHUB_OUTPUT"
+        # A list of platforms, or an object with that list as "platforms" and the
+        # tree to carry on from as "resume_run" and "resume_part" (see below).
+        run: |
+          jq -re 'if type == "array" then {platforms: .} else . end
+            | "list=\(.platforms | arrays | tojson)",
+              "resume_run=\(.resume_run // "")", "resume_part=\(.resume_part // "")"' \
+            <<< "${PLATFORMS:-$(cat engine/BUILD_NOW)}" | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: platforms
@@ -56,6 +64,6 @@ jobs:
     with:
       platform: ${{ matrix.platform }}
       runner: ${{ startsWith(matrix.platform, 'linux64') && 'ubuntu-24.04' || matrix.platform == 'windows64' && 'windows-2025' || 'xcode-27' }}
-      resume_run: ${{ inputs.resume_run }}
-      resume_part: ${{ inputs.resume_part }}
+      resume_run: ${{ inputs.resume_run || needs.platforms.outputs.resume_run }}
+      resume_part: ${{ inputs.resume_part || needs.platforms.outputs.resume_part }}
       clean: ${{ inputs.clean == true }}
