@@ -1,0 +1,51 @@
+name: engine
+
+# Builds the browser engine (CEF) from its official sources with H.264, AAC and
+# HEVC, which the official builds leave out. See engine/README.md.
+#
+# Starts when engine/CEF_VERSION changes, or by hand. Takes most of a day. The
+# engines stay as artifacts of the run (cef-distrib-<platform>, 30 days).
+# Nothing is published here, and nothing may be: the newest release of this
+# repository is where installed browsers look for updates.
+
+on:
+  push:
+    paths: [engine/CEF_VERSION]
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: linux64, windows64, macosarm64, macosx64 as a JSON list; empty = all
+        default: ""
+      resume_run:
+        description: Carry on from the build tree that another run left (its run id)
+        default: ""
+      resume_part:
+        description: The number of that tree's job, as in cef-state-<platform>-<part>
+        default: ""
+      clean:
+        description: Build everything, without the objects of the previous build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write # deleting the build trees that the next job unpacked
+
+concurrency:
+  group: engine-${{ inputs.platforms || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platforms || '["linux64","windows64","macosarm64","macosx64"]') }}
+    uses: ./.github/workflows/engine-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.platform == 'linux64' && 'ubuntu-24.04' || matrix.platform == 'windows64' && 'windows-2025' || 'xcode-27' }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
+      clean: ${{ inputs.clean == true }}
