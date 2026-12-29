@@ -8,7 +8,7 @@ macOS have their own decoders, so the engines for them know the formats and carr
 Chromium does this for H.264 already; `patches/system_decoders.patch` does it for AAC. On Linux there is
 no such thing to count on. `linux64` carries FFmpeg's decoders; it is for one's own computer and must not be published.
 `linux64-ffmpeg` carries none and has FFmpeg as a file of its own, `libffmpeg.so`, which the user's computer replaces by
-one with the decoders.
+Canonical's, with the decoders (`packaging/get-codecs.sh`).
 
 - `CEF_VERSION`: the version, as in the names of the official archives.
 - `BUILD_NOW`: the platforms to build. Changing it starts `.github/workflows/engine.yml`.
@@ -19,7 +19,8 @@ one with the decoders.
 
 It takes 8 hours (Linux) to 20 hours (macOS x64).
 
-When the version changes, check what the branch needs in
+When the version changes, get the numbers for `packaging/get-codecs.sh` with `find-codecs.py`, and check what the branch
+needs in
 <https://chromiumembedded.github.io/cef/branches_and_building>: `XCODE_VERSION` in `lib/macos.sh`, the Windows SDK in
 `lib/windows.sh`.
 

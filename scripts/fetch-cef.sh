@@ -2,8 +2,9 @@
 # Download the CEF minimal binary distribution for a platform into third_party/cef.
 # Usage: scripts/fetch-cef.sh linux64|macosx64|macosarm64|windows64|windows32|...
 # Optional: scripts/fetch-cef.sh <platform> <cef_version_prefix>
-# The default is the version the host is written against. "latest" takes the
-# newest stable build instead.
+# The default is our own build of the version the host is written against, which
+# plays H.264 and AAC (engine/), where engine/engines.txt has one. A version, or
+# "latest" for the newest stable one, takes the official build instead.
 set -euo pipefail
 
 PLATFORM="${1:-}"
@@ -11,10 +12,24 @@ if [[ -z "$PLATFORM" ]]; then
   echo "usage: $0 <linux64|macosx64|macosarm64|windows64|windows32>" >&2
   exit 1
 fi
-PREFIX="${2:-158.0.7}"
-[[ "$PREFIX" == latest ]] && PREFIX=""
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/third_party/cef"
+
+if [[ -z "${2:-}" ]] && read -r _ SHA256 URL < <(grep "^$PLATFORM " "$ROOT/engine/engines.txt" | tr -d '\r'); then
+  echo "Downloading $URL"
+  FILE="$ROOT/third_party/cef/engine.tar.bz2"
+  curl -fL --retry 3 -o "$FILE" "$URL"
+  echo "$SHA256  $FILE" | sha256sum -c -
+  NAME="$(tar -tf "$FILE" | sed -n '1s|/.*||p')"
+  rm -rf "${ROOT:?}/third_party/cef/${NAME:?}"
+  tar -xf "$FILE" -C "$ROOT/third_party/cef"
+  rm -f "$FILE"
+  echo "Extracted: $ROOT/third_party/cef/$NAME"
+  exit
+fi
+
+PREFIX="${2:-158.0.7}"
+[[ "$PREFIX" == latest ]] && PREFIX=""
 INDEX="$ROOT/third_party/cef/index.json"
 curl -fsSL "https://cef-builds.spotifycdn.com/index.json" -o "$INDEX"
 

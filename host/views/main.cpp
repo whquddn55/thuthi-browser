@@ -27,6 +27,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #endif
+#if defined(OS_LINUX)
+#include "linux_codecs.h"
+#endif
 #if defined(OS_WIN)
 #include <windows.h>
 #include <shellapi.h>
@@ -170,6 +173,10 @@ static int RunApp(const CefMainArgs& main_args, int argc, char* argv[],
 
   PbBridge::instance()->setSockets(cdp_server.serverName(),
                                    control_server.serverName());
+
+#if defined(OS_LINUX)
+  GetCodecs();
+#endif
 
   QTimer pump_timer;
   if (!cef_loop) {

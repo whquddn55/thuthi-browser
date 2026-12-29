@@ -163,6 +163,15 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", self.path[len("/to/"):])
             self.send_header("Content-Length", "0")
             return self.end_headers()
+        if path.startswith("/video/"):
+            name = path.removeprefix("/video/") or "index.html"
+            body = (pathlib.Path(__file__).parent / "video" / pathlib.Path(name).name).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", {"html": "text/html", "mp4": "video/mp4",
+                                              "m4a": "audio/mp4"}[name.rsplit(".")[-1]])
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         sandboxed = path.startswith("/sandboxed/")
         path = path.removeprefix("/sandboxed")
         body = b"x" * 300000 if path == "/file.bin" else PAGES.get(path, "").encode()
@@ -609,6 +618,12 @@ def test_address_bar(b):
     b.key("Escape", "Escape")
     b.type("ok")
     b.expect("Esc gives the page its focus back", lambda: b.active()["title"], "v:ok")
+
+
+@test("video/")
+def test_video_plays(b):
+    b.expect("H.264 and AAC", lambda: b.active()["title"],
+             "plays: video file ok, video pieces ok, sound file ok, sound pieces ok", 15)
 
 
 @test("type.html")

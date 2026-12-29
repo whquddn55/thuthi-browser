@@ -222,6 +222,10 @@ QString Unpack(const QString& archive, const QByteArray& sha256,
     return QStringLiteral(
         "새 버전을 풀지 못했습니다. 디스크에 빈 공간이 있는지 확인해 주세요");
   }
+#if defined(Q_OS_LINUX)
+  // Without them it is a browser all the same, and tries again itself.
+  Run("/bin/sh", {into + "/get-codecs.sh"}, stop);
+#endif
   QFile::remove(archive);
   return QString();
 }

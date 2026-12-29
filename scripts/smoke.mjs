@@ -13,7 +13,13 @@ const name = (what) => process.platform === 'win32' ? `\\\\.\\pipe\\thb-smoke-${
 const control = name('control');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+const clips = new URL('../tests/video/', import.meta.url);
 const server = http.createServer((request, answer) => {
+  const clip = request.url.match(/^\/video\/([a-z0-9.]*)$/)?.[1];
+  if (clip !== undefined) {
+    answer.setHeader('Content-Type', clip.endsWith('.mp4') ? 'video/mp4' : clip.endsWith('.m4a') ? 'audio/mp4' : 'text/html');
+    return answer.end(fs.readFileSync(new URL(clip || 'index.html', clips)));
+  }
   answer.setHeader('Content-Type', 'text/html');
   answer.end('<title>no script</title><h1>It works</h1><a href="/wheel" style="position:fixed;inset:0"></a><script>document.title = "ran " + (6 * 7)</script>');
 }).listen(0, '127.0.0.1');
@@ -28,15 +34,17 @@ let ended = null;
 browser.on('error', (error) => { ended = String(error); });
 browser.on('exit', (code, signal) => { ended = `it ended: ${signal || code}`; });
 
-const tabs = () => new Promise((done) => {
-  const request = http.get({ socketPath: control, path: '/tabs', timeout: 3000 }, (answer) => {
+const ask = (path, body) => new Promise((done) => {
+  const request = http.request({ socketPath: control, path, timeout: 3000, method: body ? 'POST' : 'GET' }, (answer) => {
     let text = '';
     answer.on('data', (more) => { text += more; });
-    answer.on('end', () => { try { done(JSON.parse(text).tabs); } catch { done(null); } });
+    answer.on('end', () => { try { done(JSON.parse(text)); } catch { done(null); } });
   });
   request.on('error', () => done(null));
   request.on('timeout', () => { request.destroy(); done(null); });
+  request.end(body && JSON.stringify(body));
 });
+const tabs = async () => (await ask('/tabs'))?.tabs;
 
 let last = null;
 let fine = false;
@@ -55,6 +63,22 @@ if (fine) {
   const open = pages.filter((line) => line.includes('--no-sandbox')).length;
   console.log(`sandbox: ${pages.length} page processes, ${open} without`);
   if ((process.platform !== 'linux' || process.env.SANDBOX) && (open || !pages.length)) wrong = 'no sandbox';
+}
+
+// The formats of most video. Windows and macOS decode the picture on the graphics
+// card, which a build machine may lack: then the browser has to say so.
+if (fine) {
+  await ask('/tabs', { url: `${url}video/`, activate: true });
+  let tab = null;
+  for (let i = 0; i < 40 && !tab?.title.startsWith('plays:'); i++) {
+    await sleep(500);
+    tab = (await tabs())?.find((one) => one.url === `${url}video/`) || tab;
+  }
+  const title = tab?.title || 'video: no answer';
+  console.log(title);
+  if (tab) await ask('/tabs/close', { id: tab.id });
+  const picture = process.platform === 'linux' ? 'ok' : '(ok|no)';
+  if (!new RegExp(`^plays: video file ${picture}, video pieces ${picture}, sound file ok, sound pieces ok$`).test(title)) wrong = 'H.264 and AAC do not play';
 }
 
 const mac = process.platform === 'darwin';

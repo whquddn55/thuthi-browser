@@ -167,10 +167,18 @@ scripts/strip-runtime.sh
 - `signing/` — 업데이트 서명 열쇠와 맥 인증서. git에 넣지 않는다. 잃어버리면 이미 설치한 사람에게 업데이트를 보낼 수 없다. `scripts/make-signing-keys.sh`가 만들었다.
 - `scripts/release.sh <바뀐 점 파일>` — 배포. `VERSION`을 올려 커밋·푸시하고 돌린다. CI가 그 커밋의 데스크톱 묶음을 초안에 올리면, 여기서 폰 앱을 빌드하고 `update.json`을 서명해 공개한다.
 - `scripts/try-update.mjs` — 설치한 브라우저가 실제로 업데이트되는지 본다. `later-version.mjs`가 만든 다음 버전으로 CI가 세 운영체제에서 돌린다. 맥은 `mac-permission.sh`로 권한이 남는지도 본다.
-- `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 검증한 158.0.7로 고정.
+- `scripts/fetch-cef.sh <platform> [버전|latest]` — CEF minimal 배포판 받기. 기본은 `engine/engines.txt`에 있는 우리 엔진(SHA-256 고정), 거기 없으면 공식 158.0.7.
+- `engine/` — CEF를 직접 빌드한다. 공식 빌드에는 H.264·AAC(웹 영상 대부분)가 없다. 자세한 것은 `engine/README.md`.
+  - 특허 때문에 **푸는 부품이 든 것(`linux64`)은 배포하지 않는다.** 이 PC에서만 쓴다.
+  - 윈도우·맥은 시스템이 푼다. H.264는 Chromium이 이미 그렇게 하고, AAC는 `patches/system_decoders.patch`가 한다.
+  - 리눅스 배포용(`linux64-ffmpeg`)은 `libffmpeg.so`가 따로 있다. `packaging/get-codecs.sh`가 사용자의 PC에서 Canonical의 것을 받아 바꿔 넣는다.
+    설치(`install.sh`), 업데이트(`updater.cpp`), 시작할 때(`linux_codecs.cpp`)가 같은 스크립트를 부른다. 엔진 버전을 올리면 `engine/find-codecs.py`로 숫자를 다시 뽑는다.
+  - `engine/BUILD_NOW`를 바꿔 푸시하면 GitHub에서 빌드한다(8~20시간).
+  - 엔진을 GitHub 릴리스에 올릴 때는 늘 `--prerelease --latest=false`다. 설치된 브라우저는 `releases/latest`에서 업데이트를 찾는다.
 - `scripts/smoke.mjs <실행 파일>` — 묶은 브라우저를 따로 켜서 페이지가 도는지 본다. CI가 네 플랫폼에서 돌린다.
 - `scripts/poc-cdp.mjs` — Playwright `connectOverCDP('ws+unix://...')` 점검.
 - `tests/phone.py` — 시험용 폰.
+- `tests/video/` — H.264·AAC 재생 시험 페이지. `ui_test.py`(`video_plays`)와 `smoke.mjs`가 연다.
 - `tests/ui_test.py` — 실제 마우스·키보드로 하는 UI 회귀 시험 (Linux/X11).
 - `.github/workflows/build.yml` — Linux/Windows/macOS(x64·arm64) 빌드·패키징, 리눅스에서 UI 시험.
 

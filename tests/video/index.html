@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Plays H.264 and AAC, the formats of most video on the web, as a file and in pieces, as video sites do.
+     Its title says what came out: "plays: ..." with ok, no (the browser says that it cannot) or what went wrong. -->
+<title>playing</title>
+<body>
+<script>
+const VIDEO = 'avc1.64000d', SOUND = 'mp4a.40.2';
+
+async function play(url, type, pieces) {
+  const video = document.body.appendChild(document.createElement('video'));
+  const known = pieces ? MediaSource.isTypeSupported(type) : video.canPlayType(type) !== '';
+  if (!known) return 'no';
+  video.muted = true;
+  const over = new Promise((done) => {
+    video.onended = () => done('');
+    video.onerror = () => done(video.error.message || `error ${video.error.code}`);
+    setTimeout(() => done(`stopped at ${video.currentTime}`), 9000);
+  });
+  if (pieces) {
+    const source = new MediaSource();
+    source.onsourceopen = async () => {
+      const buffer = source.addSourceBuffer(type);
+      buffer.onupdateend = () => { if (source.readyState === 'open') source.endOfStream(); };
+      buffer.appendBuffer(await (await fetch(url)).arrayBuffer());
+    };
+    video.src = URL.createObjectURL(source);
+  } else video.src = url;
+  video.play().catch(() => {});
+  const wrong = await over;
+  if (wrong) return wrong;
+  if (!video.webkitAudioDecodedByteCount) return 'no sound came out';
+  if (type.startsWith('video') && !(video.webkitDecodedFrameCount > 30 && video.videoWidth === 320)) return 'no picture came out';
+  return 'ok';
+}
+
+(async () => {
+  const both = `video/mp4; codecs="${VIDEO},${SOUND}"`, sound = `audio/mp4; codecs="${SOUND}"`;
+  const results = await Promise.all([play('clip.mp4', both, false), play('clip.mp4', both, true), play('clip.m4a', sound, false), play('clip.m4a', sound, true)]);
+  document.title = 'plays: ' + ['video file', 'video pieces', 'sound file', 'sound pieces'].map((name, i) => `${name} ${results[i]}`).join(', ');
+})();
+</script>

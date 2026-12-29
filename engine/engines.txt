@@ -1,0 +1,1 @@
+# Our builds that scripts/fetch-cef.sh takes instead of the official ones: platform, SHA-256, address.

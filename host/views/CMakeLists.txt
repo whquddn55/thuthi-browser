@@ -123,11 +123,17 @@ if(OS_LINUX)
   # Reuse the runtime files already copied by the POC target.
   set(CEF_APP_OUT_DIR "${CMAKE_BINARY_DIR}/host/poc/Release")
 
-  add_executable(${CEF_APP_TARGET} ${VIEWS_SRCS})
+  add_executable(${CEF_APP_TARGET} ${VIEWS_SRCS} linux_codecs.cpp)
   SET_EXECUTABLE_TARGET_PROPERTIES(${CEF_APP_TARGET})
   target_include_directories(${CEF_APP_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${MONOCYPHER_DIR})
   target_compile_options(${CEF_APP_TARGET} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
+  # What libcef.so needs is next to it, and libffmpeg.so may need linux_codecs.cpp.
+  target_link_options(${CEF_APP_TARGET} PRIVATE
+    "-Wl,-rpath-link,${CEF_BINARY_DIR}" "-Wl,--export-dynamic-symbol=__isoc23_*")
+  add_custom_command(TARGET ${CEF_APP_TARGET} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_SOURCE_DIR}/packaging/get-codecs.sh" "${CEF_APP_OUT_DIR}/")
   target_link_libraries(${CEF_APP_TARGET} PRIVATE
     Qt6::Core Qt6::Network
     libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS}

@@ -77,6 +77,8 @@ elif [ "$here" != "$app" ]; then
   tar -xzf "$work/app.tar.gz" -C "$work"
 fi
 if [ -d "$work/thuthi-browser" ]; then
+  sh "$work/thuthi-browser/get-codecs.sh" ||
+    say "영상 재생에 필요한 부품을 지금은 받지 못했습니다. 브라우저를 켜면 다시 받습니다."
   not_running "$app"
   mkdir -p "$(dirname "$app")"
   rm -rf "$app"
