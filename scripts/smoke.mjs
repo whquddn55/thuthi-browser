@@ -78,7 +78,10 @@ if (fine) {
   console.log(title);
   if (tab) await ask('/tabs/close', { id: tab.id });
   const picture = process.platform === 'linux' ? 'ok' : '(ok|no)';
-  if (!new RegExp(`^plays: video file ${picture}, video pieces ${picture}, sound file ok, sound pieces ok$`).test(title)) wrong = 'H.264 and AAC do not play';
+  // The official engines play neither: ours are listed there (scripts/fetch-cef.sh).
+  const system = { 'linux-x64': 'linux64', 'win32-x64': 'windows64', 'darwin-x64': 'macosx64', 'darwin-arm64': 'macosarm64' }[`${process.platform}-${process.arch}`];
+  const ours = fs.readFileSync(new URL('../engine/engines.txt', import.meta.url), 'utf8').split('\n').some((line) => line.startsWith(`${system} `));
+  if (ours && !new RegExp(`^plays: video file ${picture}, video pieces ${picture}, sound file ok, sound pieces ok$`).test(title)) wrong = 'H.264 and AAC do not play';
 }
 
 const mac = process.platform === 'darwin';
