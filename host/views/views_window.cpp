@@ -3404,6 +3404,8 @@ QJsonObject ViewsWindow::handleChromeAction(const QJsonObject& params) {
     Tailnet::instance()->look();
   } else if (op == "linkFavorites") {
     PhoneLink::instance()->setSyncFavorites(paramBool(params, "on"));
+  } else if (op == "linkLogins") {
+    PhoneLink::instance()->setSyncLogins(paramBool(params, "on"));
   } else if (op == "linkTabs") {
     PhoneLink::instance()->askForTabs();
   } else if (op == "linkVault") {

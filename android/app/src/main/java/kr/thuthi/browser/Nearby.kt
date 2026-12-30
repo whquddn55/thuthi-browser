@@ -165,7 +165,7 @@ class Nearby(private val app: MainActivity, private val link: Link) {
         asking = true
         app.changed()
         dialog = app.ask("$name 와(과) 연결할까요?",
-            "같은 Tailscale에 있는 PC입니다 ($address). 연결하면 즐겨찾기를 함께 쓰고, 서로의 열린 탭을 보고, 페이지를 주고받습니다. 모두 두 기기 사이에서만 오갑니다. 비밀번호와 시크릿 탭은 보내지 않습니다.",
+            "같은 Tailscale에 있는 PC입니다 ($address). 연결하면 즐겨찾기와 로그인 상태를 함께 쓰고, 서로의 열린 탭을 보고, 페이지를 주고받습니다. 모두 두 기기 사이에서만 오갑니다. 비밀번호와 시크릿 탭은 보내지 않습니다.",
             "안 함", "연결", {
                 asking = false
                 dialog = null

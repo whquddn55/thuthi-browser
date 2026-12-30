@@ -158,6 +158,23 @@ class RulesTest {
         for (bad in listOf("", "back,tabs", "menu,menu", "menu,nothing", "menu,back,forward,newTab,tabs,home,star,find")) assertFalse(Toolbar.valid(bad))
     }
 
+    @Test fun logins() {
+        for ((host, site) in listOf(".naver.com" to "naver.com", "nid.naver.com" to "naver.com", "www.shop.co.kr" to "shop.co.kr", "127.0.0.1" to "127.0.0.1", "localhost" to "localhost")) {
+            assertEquals(site, SharedLogins.siteOf(host))
+        }
+        assertFalse(SharedLogins.shared(SharedLogins.siteOf("accounts.google.co.kr")))
+        assertTrue(SharedLogins.better(setOf(), setOf("sid")))
+        assertTrue(SharedLogins.better(setOf("JSESSIONID"), setOf("sid")))
+        assertFalse(SharedLogins.better(setOf("sid"), setOf("sid"))) // logged in at both
+        assertFalse(SharedLogins.better(setOf("sid", "seen"), setOf("seen"))) // logged out there
+        assertFalse(SharedLogins.better(setOf("sid"), setOf("other")))
+
+        val wide = SharedLogins.parse("sid=a=b; domain=.x.com; path=/in; expires=Wed, 30 Dec 2037 10:00:00 GMT; secure; httponly; samesite=lax", "www.x.com")!!
+        assertEquals("sid=a=b; Path=/in; Domain=x.com; Expires=Wed, 30 Dec 2037 10:00:00 GMT; Secure; HttpOnly; SameSite=lax", SharedLogins.line(wide))
+        assertEquals("sid=1; Path=/; HttpOnly", SharedLogins.line(SharedLogins.parse("sid=1; domain=www.x.com; path=/; httponly", "www.x.com")!!))
+        assertTrue(SharedLogins.parse("__cf_bm=1; path=/", "x.com") == null)
+    }
+
     @Test fun updates() {
         assertTrue(Updater.later("0.10.0", "0.9.9"))
         assertTrue(Updater.later("1.0", "0.9.9"))

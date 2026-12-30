@@ -30,6 +30,9 @@ class QTcpSocket;
 // line of the phone is hello. What must not get lost is kept until its ack, and
 // sent again with the same id when the phone comes back.
 //
+// Logins (logins_sync.*) are never kept in a file on the way: they are sent
+// again until the other side has them.
+//
 // Passwords are only sent as the encrypted file of the vault, and only when the
 // user says so.
 class PhoneLink : public QObject {
@@ -42,7 +45,7 @@ class PhoneLink : public QObject {
   void shutdown();
 
   // {state: none | linking | linked, name, connected, waiting, favorites,
-  // tabs}. Not the key: this goes to every page of ours.
+  // logins, tabs}. Not the key: this goes to every page of ours.
   QJsonObject json() const;
   bool idle() const { return state_ == "none"; }
   bool linked() const { return state_ == "linked"; }
@@ -52,6 +55,7 @@ class PhoneLink : public QObject {
   QJsonObject begin();
   void unlink();
   void setSyncFavorites(bool on);
+  void setSyncLogins(bool on);
 
   bool sendPage(const QString& url, const QString& title);
   bool sendVault();
@@ -89,6 +93,8 @@ class PhoneLink : public QObject {
   void keep(const QJsonObject& message);  // until the phone has it
   void sendTabs();
 
+  void sendSwitches();
+  void sendLogins();
   void syncFavorites();
   void receiveFavorites(const QJsonObject& message);
   void rememberState(const QString& hash, const SharedFavorites& items);
@@ -114,6 +120,12 @@ class PhoneLink : public QObject {
   QString told_;    // the last one sent to it
   QHash<QString, QJsonArray> states_;  // by hash; what a change started from
   QStringList state_order_;
+
+  // Off for a phone that was linked when nobody was told about it.
+  bool sync_logins_ = false;
+  QJsonObject logins_seen_;  // what the phone offered, {site: hash}
+  QByteArray logins_id_, logins_sent_;  // of the last message, and its hash
+  QByteArray logins_told_;              // the hash of what the phone has
 
   QJsonArray tabs_;
   bool tabs_known_ = false;

@@ -63,6 +63,15 @@ class Link(private val app: MainActivity) {
     // over a state that was made from the one it has.
     var syncFavorites = true
         private set
+    // Off for a computer that was linked when nobody was told about it.
+    var syncLogins = false
+        private set
+    @Volatile private var loginsSeen = JSONObject() // what the computer offered, {site: hash}
+    private var loginsId = ""
+    private var loginsSent = ""
+    private var loginsTold = "" // what it has
+    private val jar = Executors.newSingleThreadExecutor()
+
     private var agreed = "" // the last state that came from there
     private var told = "" // the last one sent
     private var begun = false
@@ -92,6 +101,8 @@ class Link(private val app: MainActivity) {
         state = "linked"
         name = o.optString("name")
         syncFavorites = o.optBoolean("favorites", true)
+        syncLogins = o.optBoolean("logins")
+        loginsSeen = o.optJSONObject("loginsSeen") ?: JSONObject()
         agreed = o.optString("agreed")
         told = o.optString("told")
         begun = o.optBoolean("begun")
@@ -107,7 +118,7 @@ class Link(private val app: MainActivity) {
     private fun save() {
         if (!linked) return
         val o = JSONObject().put("version", 2).put("secret", to64(secret)).put("address", address).put("port", port).put("name", name)
-            .put("favorites", syncFavorites).put("agreed", agreed).put("told", told).put("begun", begun)
+            .put("favorites", syncFavorites).put("logins", syncLogins).put("loginsSeen", loginsSeen).put("agreed", agreed).put("told", told).put("begun", begun)
             .put("known", JSONArray(known.toList())).put("vault", vault)
             .put("outbox", JSONArray(outbox.map { JSONObject().put("id", it.id).put("message", it.message) }))
         tabs?.let { o.put("tabs", it) }
@@ -117,7 +128,7 @@ class Link(private val app: MainActivity) {
 
     /** Not the key: this goes to the panel. */
     fun json(): JSONObject = JSONObject().put("state", state).put("name", name).put("connected", connected)
-        .put("favorites", syncFavorites).put("waiting", outbox.count { it.message.optString("k") == "page" }).put("tabs", tabs ?: JSONArray())
+        .put("favorites", syncFavorites).put("logins", syncLogins).put("waiting", outbox.count { it.message.optString("k") == "page" }).put("tabs", tabs ?: JSONArray())
         .put("tailnet", tailnet ?: JSONObject()).put("tabsKnown", tabs != null).put("vault", vault.isNotEmpty())
 
     // ---- beginning and end
@@ -154,6 +165,9 @@ class Link(private val app: MainActivity) {
         address = ""; name = ""; agreed = ""; told = ""; vault = ""; tabsTold = ""
         begun = false
         syncFavorites = true
+        syncLogins = false
+        loginsSeen = JSONObject()
+        loginsId = ""; loginsSent = ""; loginsTold = ""
         tabs = null
         tailnet = null
         app.data.erase(FILE)
@@ -166,7 +180,8 @@ class Link(private val app: MainActivity) {
         front = on
         if (on) retry() else {
             if (connected && openTabs().toString() != tabsTold) sendTabs() // to be seen there while the app is away
-            stop()
+            // The user may have logged in somewhere.
+            if (connected && syncLogins) sendLogins { if (!front) stop() } else stop()
         }
     }
 
@@ -242,7 +257,7 @@ class Link(private val app: MainActivity) {
 
     private fun reached(to: Socket) {
         socket = to
-        send(JSONObject().put("k", "hello").put("name", phoneName()))
+        send(JSONObject().put("k", "hello").put("name", phoneName()).put("logins", true))
         handler.postDelayed(ask, ASK)
     }
 
@@ -302,7 +317,7 @@ class Link(private val app: MainActivity) {
             handle(message)
         }
         // It keeps these until it knows that they are here.
-        if (linked && message.optString("k") in KEPT) send(JSONObject().put("k", "ack").put("of", id))
+        if (linked && message.optString("k") in KEPT && !(message.optString("k") == "logins" && !takesLogins)) send(JSONObject().put("k", "ack").put("of", id))
     }
 
     private fun handle(message: JSONObject) {
@@ -316,10 +331,12 @@ class Link(private val app: MainActivity) {
             if (new) app.notice("$name 와(과) 연결했습니다")
             // What changed there meanwhile comes as a message of its own.
             if (new) syncFavorites = message.optBoolean("favorites", true)
+            if (new) syncLogins = message.optBoolean("logins")
             for (out in outbox) pack(out)?.let(::write)
             sync()
             sendTabs()
             askForTabs()
+            sendLogins()
             app.changed()
             return
         }
@@ -330,7 +347,10 @@ class Link(private val app: MainActivity) {
                 end(false)
                 app.data.set("linkComputer", false) // or it would be back in a moment
             }
-            "ack" -> outbox.removeAll { it.id == message.optString("of") }
+            "ack" -> {
+                if (message.optString("of") == loginsId) loginsTold = loginsSent
+                outbox.removeAll { it.id == message.optString("of") }
+            }
             "page" -> {
                 val url = message.optString("url")
                 if (Urls.isWeb(url)) app.openFromComputer(url, message.optString("title"))
@@ -349,7 +369,12 @@ class Link(private val app: MainActivity) {
             "sync" -> {
                 syncFavorites = message.optBoolean("favorites")
                 if (syncFavorites) sync(true)
+                if (message.has("logins")) {
+                    syncLogins = message.optBoolean("logins")
+                    sendLogins()
+                }
             }
+            "logins" -> takeLogins(message.optJSONArray("sites") ?: JSONArray())
             "favorites" -> takeFavorites(message)
         }
         app.changed()
@@ -417,8 +442,62 @@ class Link(private val app: MainActivity) {
     fun setSyncFavorites(on: Boolean) {
         if (!linked || on == syncFavorites) return
         syncFavorites = on
-        keep(JSONObject().put("k", "sync").put("favorites", on))
+        sendSwitches()
         if (on) sync(true)
+    }
+
+    private fun sendSwitches() {
+        outbox.removeAll { it.message.optString("k") == "sync" }
+        keep(JSONObject().put("k", "sync").put("favorites", syncFavorites).put("logins", syncLogins))
+    }
+
+    // ---- logins
+
+    // Not while a program may drive the pages here.
+    private val takesLogins get() = syncLogins && !app.data.flag("remote")
+
+    fun setSyncLogins(on: Boolean) {
+        if (!linked || on == syncLogins) return
+        syncLogins = on
+        sendSwitches()
+        if (on) {
+            sendLogins()
+            askForTabs() // it sends its own along
+        }
+    }
+
+    private fun sendLogins(then: () -> Unit = {}) {
+        if (!connected || !takesLogins) return then()
+        val visited = app.data.history.map { it.url }
+        val key = secret
+        jar.execute {
+            val sites = runCatching { SharedLogins.gather(visited) }.getOrDefault(JSONArray())
+            handler.post {
+                val text = sites.toString()
+                if (connected && takesLogins && secret === key && sites.length() > 0) {
+                    val now = Crypto.hash(text.toByteArray(), 16).hex()
+                    if (now != loginsTold) {
+                        loginsId = Crypto.random(ID).hex()
+                        loginsSent = now
+                        pack(Outgoing(loginsId, JSONObject().put("k", "logins").put("sites", sites)))?.let(::write)
+                    }
+                }
+                then()
+            }
+        }
+    }
+
+    private fun takeLogins(sites: JSONArray) {
+        if (!takesLogins) return
+        val key = secret
+        jar.execute {
+            val next = runCatching { SharedLogins.take(sites, loginsSeen) }.getOrNull() ?: return@execute
+            handler.post {
+                if (!linked || secret !== key) return@post
+                loginsSeen = next
+                save()
+            }
+        }
     }
 
     private fun sync(again: Boolean = false) {
@@ -457,7 +536,7 @@ class Link(private val app: MainActivity) {
         private const val MOST = 4 shl 20
         private const val LONGEST = 6 shl 20
         private const val ASK = 30_000L
-        private val KEPT = setOf("page", "vault", "favorites", "sync")
+        private val KEPT = setOf("page", "vault", "favorites", "sync", "logins")
         private val ABOUT = "thuthi-browser link 2".toByteArray()
 
         private fun to64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)

@@ -245,12 +245,12 @@ void Tailnet::plan() {
     return;
   }
   if (timer_.isActive()) return;
-  // Each knock wakes the phone, so less and less often.
+  // Each knock wakes the phone, so less often after a while. But the app only
+  // answers while it is in front, which is often for less than a minute.
   const qint64 minutes = since_.isValid() ? since_.elapsed() / 60000 : 0;
-  timer_.start(state_ != "on"         ? 5 * 60 * 1000
-               : minutes < 10         ? 15 * 1000
-               : minutes < 24 * 60    ? 60 * 1000
-                                      : 5 * 60 * 1000);
+  timer_.start(state_ != "on"      ? 60 * 1000
+               : minutes < 24 * 60 ? 15 * 1000
+                                   : 30 * 1000);
 }
 
 void Tailnet::tick() {

@@ -72,6 +72,8 @@ set(VIEWS_SRCS
   page_files.h
   pb_bridge.cpp
   pb_bridge.h
+  logins_sync.cpp
+  logins_sync.h
   phone_link.cpp
   phone_link.h
   safe_storage.cpp

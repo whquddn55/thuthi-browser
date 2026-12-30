@@ -127,7 +127,7 @@ class Phone:
         self.socket = socket.create_connection(("127.0.0.1", self.port), timeout=5)
         self.buffer = b""
         if name:
-            self.send({"k": "hello", "name": name})
+            self.send({"k": "hello", "name": name, "logins": True})
             return self.expect("hello")[1]
 
     def hang_up(self):
@@ -159,7 +159,7 @@ class Phone:
             plain = unseal(self.sub("key to phone"), base64.b64decode(line))
             message = json.loads(zlib.decompress(plain[12:]))
             self.got.append((plain[:8].hex(), message))
-            if message["k"] in ("page", "vault", "favorites", "sync"):
+            if message["k"] in ("page", "vault", "favorites", "sync", "logins"):
                 self.send({"k": "ack", "of": plain[:8].hex()})
         else:
             self.got.append(("", {"k": "still here"}))

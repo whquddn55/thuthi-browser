@@ -141,6 +141,22 @@ SHOTS = None
 class Pages(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path == "/cookies.html":  # its title is what the browser sent
+            asked = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+            has = [c for c in (self.headers["Cookie"] or "").split("; ") if c]
+            self.send_response(200)
+            if "set" in asked:
+                self.send_header("Set-Cookie", asked["set"] + "; Path=/; HttpOnly; Max-Age=99999")
+                has = [c for c in has if c.split("=")[0] != asked["set"].split("=")[0]] + [asked["set"]]
+            if "drop" in asked:
+                self.send_header("Set-Cookie", asked["drop"] + "=; Path=/; Max-Age=0")
+                has = [c for c in has if c.split("=")[0] != asked["drop"]]
+            body = f"<title>{'; '.join(has) or 'nobody'}</title><h1>cookies</h1>".encode()
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/slow.bin":
             return self.slow_file()
         if path == "/login.html" and self.headers.get("Authorization") != \
@@ -2475,6 +2491,71 @@ def test_phone_over_tailscale(b):
     door.close()
 
 
+@test("a.html", **with_phone())
+def test_logins_with_the_phone(b):
+    title = lambda: b.active()["title"]
+    def go(page):
+        b.key("ctrl+l")
+        b.type(b.web + page + "\n")
+    cookie = lambda n, v, host="127.0.0.1", only=True, **more: {
+        "n": n, "v": v, "h": host, "p": "/", "s": False, "o": only, "e": int(time.time() * 1000) + 10 ** 9, **more}
+    offer = lambda site, *cookies: (other.send({"k": "logins", "sites": [{"s": site, "c": list(cookies)}]}),
+                                    other.expect("ack"), time.sleep(.8))
+    kept = lambda: json.loads((b.profile / "thuthi-link.json").read_text())
+
+    go("/cookies.html?set=sid=mine")
+    b.expect("logged in here", title, "sid=mine")
+    other = link_phone(b)
+    b.key("ctrl+1")
+    other.send({"k": "askTabs"})
+    sites = {s["s"]: s["c"] for s in other.expect("logins")[1]["sites"]}
+    assert [(c["n"], c["v"], c["h"], c["o"]) for c in sites["127.0.0.1"]] == [("sid", "mine", "127.0.0.1", True)], sites
+    # What the phone has already is not sent again.
+    time.sleep(.6)
+    other.forget()
+    other.send({"k": "askTabs"})
+    other.expect("tabs")
+    time.sleep(1)
+    other.receive()
+    assert not [m for _, m in other.got if m["k"] == "logins"], other.got
+
+    # Whoever is logged in stays that, whatever the phone has.
+    offer("127.0.0.1", cookie("sid", "theirs"))
+    offer("127.0.0.1", cookie("seen", "1"))
+    offer("127.0.0.1", cookie("open", "1", only=False))
+    go("/cookies.html?1")
+    b.expect("still mine", title, "sid=mine")
+    # Nor does it say one site and mean another.
+    offer("other.example", cookie("evil", "1"))
+    go("/cookies.html?2")
+    b.expect("nothing else", title, "sid=mine")
+    go("/cookies.html?drop=sid")
+    b.expect("logged out", title, "nobody")
+    full = (cookie("sid", "phone"), cookie("theme", "dark", only=False))
+    offer("127.0.0.1", *full)
+    go("/cookies.html?3")
+    b.expect("logged in by the phone", lambda: sorted(title().split("; ")), ["sid=phone", "theme=dark"])
+    # Logging out here lasts, though the phone still has it.
+    go("/cookies.html?drop=sid")
+    b.expect("logged out again", title, "theme=dark")
+    offer("127.0.0.1", *full)
+    go("/cookies.html?4")
+    b.expect("it does not come back", title, "theme=dark")
+    # Switched off, nothing comes or goes. No values in our own file.
+    other.send({"k": "sync", "favorites": True, "logins": False})
+    other.expect("ack")
+    offer("127.0.0.1", cookie("sid", "late"))
+    go("/cookies.html?set=sid=again")
+    b.expect("again", lambda: "sid=again" in title(), True)
+    other.forget()
+    other.send({"k": "askTabs"})
+    other.expect("tabs")
+    time.sleep(1)
+    other.receive()
+    assert not [m for _, m in other.got if m["k"] == "logins"], other.got
+    assert kept()["logins"] is False and "phone" not in json.dumps(kept()["loginsSeen"])
+
+
 @test("type.html", **with_phone())
 def test_vault_to_the_phone(b):
     make_vault(b)
@@ -2485,7 +2566,7 @@ def test_vault_to_the_phone(b):
     assert not [m for _, m in other.got if m["k"] == "vault"]
     b.key("ctrl+2")
     time.sleep(.6)
-    b.click(1100, 350)
+    b.click(1100, 430)
     _, message = other.expect("vault")
     mine = json.loads((b.profile / "thuthi-vault.json").read_text())
     assert json.loads(message["file"]) == mine and set(mine) >= {"kdf", "key", "data"}

@@ -397,7 +397,7 @@ const VIEWS = {
       if (!v.looked) { v.looked = true; setTimeout(() => call('linkLook')); }
       const near = S.nearby;
       return { title: 'PC 연결', html: `
-      <div class="note" style="margin-top:0">PC용 thuthi-browser와 연결하면 보던 페이지를 서로 보내고, PC에 열린 탭을 보고, 즐겨찾기를 함께 씁니다. Tailscale로 두 기기끼리만 주고받습니다.</div>
+      <div class="note" style="margin-top:0">PC용 thuthi-browser와 연결하면 보던 페이지를 서로 보내고, PC에 열린 탭을 보고, 즐겨찾기와 로그인 상태를 함께 씁니다. Tailscale로 두 기기끼리만 주고받습니다.</div>
       ${near.address ? `<div class="empty small"><div class="spinner"></div>${near.asking ? 'PC를 찾았습니다.' : 'PC를 찾는 중입니다. 같은 Tailscale 계정의 PC에서 thuthi-browser를 켜 두면 곧 물어봅니다. 1분이 지나도 못 찾으면 PC 설정의 휴대폰 연결에서 스위치가 켜져 있는지 확인하세요.'}</div>
       <div class="note">이 폰의 Tailscale 주소 ${esc(near.address)}</div>`
         : `<div class="note" style="margin-top:0">이 폰에서 Tailscale이 꺼져 있습니다. 켜면 저절로 연결됩니다.</div><div class="actions"><button class="btn primary" data-op="openTailscale">Tailscale 열기</button></div>`}
@@ -421,6 +421,7 @@ const VIEWS = {
   },
   pcMenu: () => S.link.state === 'linked' ? { sheet: true, title: S.link.name, html: `
       <button class="row wide" role="switch" aria-checked="${S.link.favorites}" data-op="linkFavorites"><span class="text"><span class="name">즐겨찾기 함께 쓰기</span><span class="desc">한쪽에서 추가하거나 지우면 다른 쪽에도 반영됩니다</span></span><span class="switch"></span></button>
+      <button class="row wide" role="switch" aria-checked="${S.link.logins}" data-op="linkLogins"><span class="text"><span class="name">로그인 상태 함께 쓰기</span><span class="desc">가 본 사이트에 한쪽에서 로그인해 두면 다른 쪽에서도 로그인되어 있습니다. 구글은 따로 로그인해야 합니다</span></span><span class="switch"></span></button>
       <div class="actions"><button class="btn danger" data-op="linkEnd">연결 끊기</button></div>` } : null,
 
   passwords(v) {

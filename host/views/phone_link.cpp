@@ -1,5 +1,6 @@
 #include "phone_link.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
 #include <QHostAddress>
@@ -16,6 +17,7 @@
 #include "all_tabs.h"
 #include "app.h"
 #include "browser_tab.h"
+#include "logins_sync.h"
 #include "monocypher.h"
 #include "tailnet.h"
 #include "user_data.h"
@@ -150,6 +152,7 @@ QJsonObject PhoneLink::json() const {
   o["name"] = name_;
   o["connected"] = phone_ != nullptr;
   o["favorites"] = sync_favorites_;
+  o["logins"] = sync_logins_;
   o["waiting"] = static_cast<int>(
       std::count_if(outbox_.begin(), outbox_.end(), [](const Outgoing& out) {
         const QString kind = out.message["k"].toString();
@@ -212,6 +215,11 @@ void PhoneLink::forget() {
   states_.clear();
   state_order_.clear();
   sync_favorites_ = true;
+  sync_logins_ = false;
+  logins_seen_ = QJsonObject();
+  logins_id_.clear();
+  logins_sent_.clear();
+  logins_told_.clear();
   tabs_ = QJsonArray();
   tabs_known_ = false;
   QFile::remove(LinkPath());
@@ -221,8 +229,23 @@ void PhoneLink::forget() {
 void PhoneLink::setSyncFavorites(bool on) {
   if (!linked() || on == sync_favorites_) return;
   sync_favorites_ = on;
-  keep({{"k", "sync"}, {"favorites", on}});
+  sendSwitches();
   emit changed();
+}
+
+void PhoneLink::setSyncLogins(bool on) {
+  if (!linked() || on == sync_logins_) return;
+  sync_logins_ = on;
+  sendSwitches();
+  if (on) sendLogins();
+  emit changed();
+}
+
+void PhoneLink::sendSwitches() {
+  outbox_.removeIf([](const Outgoing& out) {
+    return out.message["k"].toString() == "sync";
+  });
+  keep({{"k", "sync"}, {"favorites", sync_favorites_}, {"logins", sync_logins_}});
 }
 
 void PhoneLink::load() {
@@ -240,6 +263,8 @@ void PhoneLink::load() {
   state_ = "linked";
   name_ = o["name"].toString();
   sync_favorites_ = o["favorites"].toBool(true);
+  sync_logins_ = o["logins"].toBool();
+  logins_seen_ = o["loginsSeen"].toObject();
   agreed_ = o["agreed"].toString();
   told_ = o["told"].toString();
   for (const QJsonValue& v : o["known"].toArray()) {
@@ -267,6 +292,8 @@ void PhoneLink::save() {
   o["secret"] = QString::fromLatin1(secret_.toBase64());
   o["name"] = name_;
   o["favorites"] = sync_favorites_;
+  o["logins"] = sync_logins_;
+  o["loginsSeen"] = logins_seen_;
   o["agreed"] = agreed_;
   o["told"] = told_;
   QJsonArray known, states, outbox;
@@ -421,7 +448,8 @@ bool PhoneLink::receive(QTcpSocket* socket, const QByteArray& line) {
     }
   }
   if (!linked()) return true;
-  if (kind == "page" || kind == "favorites" || kind == "sync") {
+  if (kind == "page" || kind == "favorites" || kind == "sync" ||
+      kind == "logins") {
     send({{"k", "ack"}, {"of", QString::fromLatin1(id.toHex())}});
   }
   save();
@@ -438,12 +466,15 @@ void PhoneLink::hello(QTcpSocket* socket, const QJsonObject& message) {
   phone_ = socket;
   silence_.start(kSilence);
   linking_.stop();
+  // The app told the user about logins when it asked, if it knows of them.
+  if (state_ == "linking") sync_logins_ = message["logins"].toBool();
   state_ = "linked";
   name_ = CleanFavoriteText(message["name"].toString()).left(60);
   if (name_.trimmed().isEmpty()) name_ = QStringLiteral("휴대폰");
   send({{"k", "hello"},
         {"name", QSysInfo::machineHostName()},
-        {"favorites", sync_favorites_}});
+        {"favorites", sync_favorites_},
+        {"logins", sync_logins_}});
   for (const Outgoing& out : std::as_const(outbox_)) write(out);
   emit changed();
 }
@@ -456,6 +487,7 @@ void PhoneLink::handle(const QJsonObject& message) {
   } else if (kind == "ack") {
     const QByteArray of =
         QByteArray::fromHex(message["of"].toString().toLatin1());
+    if (!of.isEmpty() && of == logins_id_) logins_told_ = logins_sent_;
     outbox_.removeIf([&of](const Outgoing& out) { return out.id == of; });
     emit changed();
   } else if (kind == "page") {
@@ -464,7 +496,9 @@ void PhoneLink::handle(const QJsonObject& message) {
       emit pageReceived(url, CleanFavoriteText(message["title"].toString()));
     }
   } else if (kind == "askTabs") {
+    // Asked for whenever the app comes to the front.
     Tailnet::instance()->read([this]() { sendTabs(); });
+    sendLogins();
   } else if (kind == "tabs") {
     tabs_ = QJsonArray();
     for (const QJsonValue& v : message["tabs"].toArray()) {
@@ -478,7 +512,19 @@ void PhoneLink::handle(const QJsonObject& message) {
     emit changed();
   } else if (kind == "sync") {
     sync_favorites_ = message["favorites"].toBool();
+    if (message.contains("logins")) {
+      const bool was_on = std::exchange(sync_logins_, message["logins"].toBool());
+      if (sync_logins_ && !was_on) sendLogins();
+    }
     emit changed();
+  } else if (kind == "logins") {
+    if (!sync_logins_) return;
+    TakeLogins(message["sites"].toArray(), logins_seen_,
+               [this, secret = secret_](const QJsonObject& seen) {
+                 if (!linked() || secret != secret_) return;
+                 logins_seen_ = seen;
+                 save();
+               });
   } else if (kind == "favorites") {
     receiveFavorites(message);
   } else if (kind == "check" && sync_favorites_) {
@@ -547,6 +593,20 @@ bool PhoneLink::sendVault() {
   keep({{"k", "vault"}, {"file", text}});
   emit changed();
   return true;
+}
+
+void PhoneLink::sendLogins() {
+  if (!linked() || !sync_logins_ || !phone_) return;
+  GatherLogins([this, secret = secret_](const QJsonArray& sites) {
+    if (!linked() || !sync_logins_ || !phone_ || secret != secret_) return;
+    const QByteArray hash = QCryptographicHash::hash(
+        QJsonDocument(sites).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256);
+    if (sites.isEmpty() || hash == logins_told_) return;
+    logins_id_ = RandomBytes(kIdSize);
+    logins_sent_ = hash;
+    write({logins_id_, {{"k", "logins"}, {"sites", sites}}});
+  });
 }
 
 void PhoneLink::askForTabs() { send({{"k", "askTabs"}}); }

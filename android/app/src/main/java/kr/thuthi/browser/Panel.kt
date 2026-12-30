@@ -382,6 +382,7 @@ class Panel(private val app: MainActivity) {
             "updateInstall" -> app.updater.install()
             "updateNotes" -> app.updater.next?.let { next -> close(); app.select(app.newTab(next.page, false)) }
             "linkAsk" -> app.link.askForTabs()
+            "linkLogins" -> app.link.setSyncLogins(!app.link.syncLogins)
             "linkFavorites" -> app.link.setSyncFavorites(!app.link.syncFavorites)
             "linkSend" -> tab?.takeIf { !it.private }?.let { close(); app.sendToComputer(it.url, it.title) }
             "linkVault" -> app.link.takeVault()
