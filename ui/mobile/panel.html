@@ -105,7 +105,9 @@
   .tab .head .icon { width: 36px; height: var(--h2); }
   .tab .head svg { width: 18px; height: 18px; }
   .tab .open { flex: 1; min-height: 0; width: 100%; display: block; overflow: hidden; background: var(--surface); }
-  .tab .open img { width: 100%; display: block; }
+  .tab .open > img { width: 100%; display: block; }
+  .tab .open:not(:has(> img)) { display: flex; }
+  .tab .open > .site { margin: auto; }
   .tab .more { position: absolute; right: 6px; bottom: 6px; width: 36px; height: 36px; background: var(--raised); border: 1px solid var(--line); }
   #toast { position: fixed; left: var(--s4); right: var(--s4); bottom: var(--s4); display: flex; align-items: center; gap: var(--s2); min-height: var(--h4); padding: 0 var(--s2) 0 var(--s4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r4); box-shadow: var(--shadow); }
   #toast span { flex: 1; min-width: 0; }

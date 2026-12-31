@@ -89,6 +89,8 @@
     }
     function say() {
       if (!document.head || (scale === 1 && !desktop && !ours)) return;
+      // A page often comes in one piece: then its word was there before anybody listened.
+      if (!said) said = [...document.querySelectorAll('meta')].filter((node) => node !== ours && isViewport(node)).at(-1) || null;
       if (!said && !document.body) return;  // it may still come
       if (!ours) { ours = document.createElement('meta'); ours.name = 'viewport'; }
       written = wanted();

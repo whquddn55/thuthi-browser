@@ -268,7 +268,7 @@ class Panel(private val app: MainActivity) {
             "openNew" -> { close(); app.select(app.newTab(a.getString("url"), a.optBoolean("private"))) }
             "edit" -> return JSONObject().put("done", app.editAddress(a.getString("text")))
 
-            "thumbnails" -> return JSONObject().apply { tabs.all.forEach { put("${it.id}", it.thumbnail) } }
+            "thumbnails" -> return JSONObject().apply { tabs.all.forEach { put("${it.id}", tabs.picture(it)) } }
             "select" -> chosen()?.let { close(); app.select(it) }
             "closeTab" -> return closed(listOfNotNull(chosen()))
             "closeAll" -> return closed(tabs.all.filter { it.private == a.optBoolean("private") })

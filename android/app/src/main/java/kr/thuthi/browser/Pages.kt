@@ -338,6 +338,7 @@ class Pages(private val app: MainActivity) {
             tab.progress = 100
             tab.title = view.title.orEmpty()
             tab.secure = url.startsWith("https://") && view.certificate != null && Urls.host(url) !in trusted
+            app.pictureSoon(tab)
             app.changed()
         }
 

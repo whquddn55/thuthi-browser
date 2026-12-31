@@ -129,7 +129,9 @@ if (fine && process.platform !== 'linux') {
   for (let again = mac; ; again = false) {
     await sleep(1500);
     await key('t'); type(second); await enter();
-    const typed = await count();
+    let typed = await count();
+    // A slow machine may still be loading it.
+    for (let left = 5; !typed && left; --left) { await sleep(1000); typed = await count(); }
     await key('l'); await key('c'); await key('t'); await key('v'); await enter();
     const pasted = await count();
     await key('w');

@@ -19,6 +19,7 @@ class Tabs(private val app: MainActivity) {
     var active: Tab? = null
     private var nextId = 1
     private val states = File(app.filesDir, "tabs").apply { mkdirs() }
+    private val pictures = File(app.filesDir, "tab-pictures").apply { mkdirs() }
 
     fun add(private: Boolean, opener: Tab?): Tab {
         val tab = Tab(nextId++, private)
@@ -28,6 +29,21 @@ class Tabs(private val app: MainActivity) {
         val at = opener?.let { o -> all.indexOfLast { it === o || it.opener == o.id } } ?: -1
         if (at < 0) all += tab else all.add(at + 1, tab)
         return tab
+    }
+
+    /** What the tab looked like when it was last in front, also before a restart. */
+    fun picture(tab: Tab): String {
+        if (tab.thumbnail.isEmpty() && !tab.private) {
+            val file = File(pictures, "${tab.id}")
+            if (file.exists()) try { tab.thumbnail = Images.jpegUrl(file.readBytes()) } catch (_: Exception) {}
+        }
+        return tab.thumbnail
+    }
+
+    fun setPicture(tab: Tab, jpeg: ByteArray) {
+        if (tab !in all) return
+        tab.thumbnail = Images.jpegUrl(jpeg)
+        if (!tab.private && !tab.agent) try { File(pictures, "${tab.id}").writeBytes(jpeg) } catch (_: Exception) {}
     }
 
     /** The tab to show when |tab| is closed: the one it came from, else its neighbour. */
@@ -53,9 +69,11 @@ class Tabs(private val app: MainActivity) {
             closed += Closed(tab, all.indexOf(tab), groups.find { it.id == tab.group }, active === tab, step)
             while (closed.size > 25 && closed.first().step != step) closed.removeAt(0)
         }
+        picture(tab) // for when it comes back
         all -= tab
         if (active === tab) active = null
         File(states, "${tab.id}").delete()
+        File(pictures, "${tab.id}").delete()
         tidyGroups()
         save()
     }
@@ -66,6 +84,7 @@ class Tabs(private val app: MainActivity) {
             val tab = one.tab
             all.add(one.at.coerceIn(0, all.size), tab)
             tab.progress = 100
+            if (tab.thumbnail.isNotEmpty()) setPicture(tab, android.util.Base64.decode(tab.thumbnail.substringAfter(','), 0))
             // Its group may be gone, and its number may be that of a new one.
             val now = groups.find { it.id == tab.group }
             if (one.group == null || now != null && now !== one.group) tab.group = 0
@@ -135,7 +154,7 @@ class Tabs(private val app: MainActivity) {
             nextId = (all.maxOfOrNull { it.id } ?: 0) + 1
             active = all.find { it.id == o.optInt("active") } ?: all.lastOrNull()
         }
-        states.listFiles()?.forEach { file -> if (all.none { "${it.id}" == file.name }) file.delete() }
+        for (folder in listOf(states, pictures)) folder.listFiles()?.forEach { file -> if (all.none { "${it.id}" == file.name }) file.delete() }
     }
 
     private fun state(id: Int): Bundle? {

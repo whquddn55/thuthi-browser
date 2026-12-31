@@ -129,7 +129,7 @@ const VIEWS = {
     const mine = S.tabs.filter((t) => t.private === v.private);
     const card = (t) => `<div class="tab ${t.active ? 'active' : ''}" data-move="tab${t.id}" data-id="${t.id}">
       <div class="head">${t.icon ? `<img src="${esc(t.icon)}" alt="">` : ''}${t.muted ? icon('mute') : t.playing ? icon('sound') : ''}<span class="name">${esc(titleOf(t))}</span>${button('close', '탭 닫기', 'closeTab', `data-id="${t.id}"`)}</div>
-      <button class="open" data-op="select" data-id="${t.id}" aria-label="${esc(titleOf(t))}">${v.thumbnails[t.id] ? `<img src="${v.thumbnails[t.id]}" alt="">` : ''}</button>
+      <button class="open" data-op="select" data-id="${t.id}" aria-label="${esc(titleOf(t))}">${v.thumbnails[t.id] ? `<img src="${v.thumbnails[t.id]}" alt="">` : site(t.icon, titleOf(t))}</button>
       ${button('more', '탭 메뉴', 'view', `data-view="tab" data-id="${t.id}"`).replace('"icon"', '"icon more"')}
     </div>`;
     const grid = (list) => list.length ? `<div class="tabs">${list.map(card).join('')}</div>` : '';

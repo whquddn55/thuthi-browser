@@ -870,7 +870,7 @@ class MainActivity : ComponentActivity() {
         tab.used = System.currentTimeMillis()
         // In the window from the start, else the page has no size.
         it.visibility = if (tab.agent) View.VISIBLE else View.INVISIBLE
-        it.setOnScrollChangeListener { view, _, y, _, before -> pageScrolled(tab, view as WebView, y - before) }
+        it.setOnScrollChangeListener { view, _, y, _, before -> pageScrolled(tab, view as WebView, y - before); pictureSoon(tab) }
         content.addView(it, 0, FrameLayout.LayoutParams(-1, -1))
         tabs.sleep(Tabs.AWAKE)
     }
@@ -967,6 +967,7 @@ class MainActivity : ComponentActivity() {
         if (tab.isNew) addressBar.requestFocus() else web.requestFocus()
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!tab.private)
         tabs.save()
+        pictureSoon(tab)
         changed()
     }
 
@@ -1055,6 +1056,19 @@ class MainActivity : ComponentActivity() {
         capture { panel.show("tabs") }
     }
 
+    private val picture = Runnable {
+        val tab = tabs.active
+        // Only while nothing but the page is there to be seen.
+        if (front && tab != null && tab.progress == 100 && !panel.covers && fullscreen == null && !address.hasFocus()) capture {}
+    }
+
+    /** Once it has come to rest. By the time a tab is left it is too late for a picture. */
+    fun pictureSoon(tab: Tab) {
+        if (tab !== tabs.active) return
+        handler.removeCallbacks(picture)
+        handler.postDelayed(picture, 900)
+    }
+
     /** What the tab looks like, for the list of tabs. */
     private fun capture(then: () -> Unit) {
         val tab = tabs.active
@@ -1064,7 +1078,7 @@ class MainActivity : ComponentActivity() {
         val bitmap = Bitmap.createBitmap(width, (width.toLong() * content.height / content.width).toInt().coerceIn(1, 900), Bitmap.Config.ARGB_8888)
         try {
             PixelCopy.request(window, Rect(at[0], at[1], at[0] + content.width, at[1] + content.height), bitmap, {
-                if (it == PixelCopy.SUCCESS) tab.thumbnail = Images.jpegUrl(bitmap)
+                if (it == PixelCopy.SUCCESS) tabs.setPicture(tab, Images.jpeg(bitmap))
                 then()
             }, handler)
         } catch (_: IllegalArgumentException) {
