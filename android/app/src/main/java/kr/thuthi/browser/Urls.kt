@@ -94,6 +94,17 @@ object Urls {
         }
     }
 
+    /** The address of the same page for computers, when this is one for phones (m.example.com). */
+    fun forComputer(url: String): String? {
+        val m = Regex("^(https?://)([^/?#\\\\@]+)(.*)$", RegexOption.DOT_MATCHES_ALL).find(url) ?: return null
+        val (scheme, host, rest) = m.destructured
+        val parts = host.split('.')
+        val at = parts.indexOfFirst { it.lowercase() == "m" || it.lowercase() == "mobile" }
+        // ko.m.wikipedia.org has it in the middle. What is left has to be a name still.
+        if (at !in 0..1 || parts.size - at < 3) return null
+        return scheme + (parts.take(at) + parts.drop(at + 1)).joinToString(".") + rest
+    }
+
     fun host(url: String?): String = origin(url).substringAfter("://")
 
     /** Whether passwords are kept: only where nobody on the way can read the page. */

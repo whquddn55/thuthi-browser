@@ -25,6 +25,7 @@ class Tabs(private val app: MainActivity) {
         val tab = Tab(nextId++, private)
         tab.opener = opener?.id ?: 0
         tab.agent = opener?.agent == true
+        tab.desktop = opener?.desktop == true
         // Next to where it came from, after the others from there.
         val at = opener?.let { o -> all.indexOfLast { it === o || it.opener == o.id } } ?: -1
         if (at < 0) all += tab else all.add(at + 1, tab)
@@ -105,6 +106,8 @@ class Tabs(private val app: MainActivity) {
     fun sleep(keep: Int) {
         val awake = all.filter { it.web != null && it !== active && !it.agent }
         for (tab in awake.sortedBy { it.used }.take((awake.size + 1 - keep).coerceAtLeast(0))) {
+            // The page that waits for the answer of a popup, such as a payment.
+            if (all.any { it.popup && it.opener == tab.id }) continue
             if (tab.isPlaying || System.currentTimeMillis() - tab.used < 5000) continue
             tab.state = Bundle().also { tab.web?.saveState(it) }.takeIf { !it.isEmpty }
             app.discard(tab)
@@ -130,6 +133,7 @@ class Tabs(private val app: MainActivity) {
             .put("tabs", JSONArray(kept.map {
                 JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("icon", it.icon)
                     .put("group", it.group).put("desktop", it.desktop)
+                    .put("opener", it.opener).put("muted", it.muted).put("phoneHost", it.phoneHost)
             })).toString())
     }
 
@@ -148,6 +152,9 @@ class Tabs(private val app: MainActivity) {
                 tab.icon = t.optString("icon")
                 tab.group = t.optInt("group")
                 tab.desktop = t.optBoolean("desktop")
+                tab.opener = t.optInt("opener")
+                tab.muted = t.optBoolean("muted")
+                tab.phoneHost = t.optString("phoneHost")
                 tab.state = state(tab.id)
                 all += tab
             }

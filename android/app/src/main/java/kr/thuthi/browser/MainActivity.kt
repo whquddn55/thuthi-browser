@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        tabs.active?.web?.onResume()
+        tabs.active?.let { if (it.web == null && ready) select(it) else it.web?.onResume() }
         if (ready) changed()
     }
 
@@ -310,7 +310,7 @@ class MainActivity : ComponentActivity() {
             when {
                 address.hasFocus() -> address.setText("")
                 tab == null -> Unit
-                tab.progress < 100 -> tab.web?.stopLoading()
+                tab.progress < 100 -> stop(tab)
                 else -> reload(tab)
             }
         }
@@ -420,13 +420,13 @@ class MainActivity : ComponentActivity() {
         val web = Urls.isWeb(tab.url)
         hideKeyboard()
         when (id) {
-            "back" -> tab.web?.goBack()
+            "back" -> if (tab.web?.canGoBack() == true) tab.web?.goBack() else if (leadsBack(tab)) leaveTab(tab)
             "forward" -> tab.web?.goForward()
             "newTab" -> select(newTab(Urls.NEW_TAB, tab.private))
             "tabs" -> showTabs()
             "menu" -> panel.show("menu")
             "home" -> navigate(tab, Urls.NEW_TAB)
-            "reload" -> if (tab.progress < 100) tab.web?.stopLoading() else reload(tab)
+            "reload" -> if (tab.progress < 100) stop(tab) else reload(tab)
             "star" -> if (web) toggleFavorite(tab)
             "favorites", "history", "downloads", "passwords", "pc" -> panel.show(id)
             "share" -> if (web) share(tab.url, tab.title)
@@ -441,15 +441,45 @@ class MainActivity : ComponentActivity() {
     fun toggleFavorite(tab: Tab) {
         val had = data.favoriteOf(tab.url)
         if (had != null) data.removeFavorite(had.id) else data.addFavorite(tab.url, tab.title, tab.icon)
+        startChanged()
         toolbar["star"]?.let(::pop)
         changed()
     }
 
     fun toggleDesktop(tab: Tab) {
         tab.desktop = !tab.desktop
-        // Not reloaded: that would keep how far it was zoomed in, and show a corner.
-        tab.web?.let { pages.applySettings(tab, it); it.loadUrl(tab.url) }
+        tab.phoneOnly.clear()
+        tab.left = ""
+        tab.web?.let { web ->
+            pages.applySettings(tab, web)
+            // A site leads phones to another address, and seldom back from there.
+            val to = if (tab.desktop) addressFor(tab, web.originalUrl?.takeIf { Urls.isWeb(it) && Urls.host(it) != Urls.host(tab.url) } ?: tab.url)
+                else addressForPhone(tab)
+            // The way there may be remembered from before.
+            web.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+            // Not reloaded: that would keep how far it was zoomed in, and show a corner.
+            web.loadUrl(to)
+        }
+        tabs.save()
         changed()
+    }
+
+    /** Where to go for |url|: for computers not to m.example.com, unless there is nothing else. */
+    fun addressFor(tab: Tab, url: String): String {
+        if (!tab.desktop || Urls.host(url) in tab.phoneOnly) return url
+        val other = Urls.forComputer(url) ?: return url
+        tab.left = url
+        tab.phoneHost = Urls.host(url)
+        return other
+    }
+
+    private fun addressForPhone(tab: Tab): String {
+        val phone = tab.phoneHost.ifEmpty { return tab.url }
+        tab.phoneHost = ""
+        val computer = Urls.host(Urls.forComputer("https://$phone/"))
+        if (Urls.host(tab.url).removePrefix("www.") != computer.removePrefix("www.")) return tab.url
+        tab.left = tab.url
+        return tab.url.replaceFirst(Regex("//[^/?#]+"), "//$phone")
     }
 
     private fun toTop(tab: Tab) {
@@ -656,7 +686,7 @@ class MainActivity : ComponentActivity() {
         val isWeb = Urls.isWeb(tab.url)
         for ((id, view) in toolbar) {
             val on = when (id) {
-                "back" -> tab.web?.canGoBack() == true
+                "back" -> tab.web?.canGoBack() == true || leadsBack(tab)
                 "forward" -> tab.web?.canGoForward() == true
                 "star", "share", "find", "translate", "desktop" -> isWeb
                 else -> true
@@ -783,8 +813,9 @@ class MainActivity : ComponentActivity() {
     }
 
     fun navigate(tab: Tab, url: String) {
-        tab.url = url
-        wake(tab).loadUrl(url)
+        tab.left = ""
+        tab.url = addressFor(tab, url)
+        wake(tab).loadUrl(tab.url)
         tab.web?.requestFocus()
         changed()
     }
@@ -816,19 +847,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (tapped) start()
+        if (tapped) { start(); stayed(tab, true) }
         else if (tab === tabs.active) ask("다른 앱을 열까요?", "${Urls.host(tab.url)} 에서 다른 앱을 열려고 합니다.", "취소", "열기", {
             // Such links say where to go on without the app.
             val fallback = intent.getStringExtra("browser_fallback_url")
-            if (Urls.isWeb(fallback)) navigate(tab, fallback!!) else stayed(tab)
-        }, start)
+            if (Urls.isWeb(fallback)) navigate(tab, fallback!!) else stayed(tab, true)
+        }, { start(); stayed(tab, true) })
     }
 
     /** What was asked for did not become a page, so the address is again that of the one that is there. */
-    fun stayed(tab: Tab) {
+    fun stayed(tab: Tab, done: Boolean = false) {
         val web = tab.web ?: return
         handler.post {
             val at = web.copyBackForwardList().currentItem?.url
+            // A tab that was opened only for this has nothing to show.
+            if (done && tab.web === web && tab.opener != 0 && (at == null || at == "about:blank")) {
+                web.evaluateJavascript("document.body ? document.body.childNodes.length : 0") { inside ->
+                    if (tab.web !== web || inside != "0") return@evaluateJavascript
+                    tab.url = "about:blank"
+                    close(tab)
+                }
+                return@post
+            }
             if (tab.web !== web || at == null || tab.url == at) return@post
             tab.url = at
             tab.progress = 100
@@ -855,9 +895,10 @@ class MainActivity : ComponentActivity() {
         val tab = tabs.add(private, opener)
         if (opener != null) tab.group = opener.group
         if (url != null) {
-            tab.url = url
-            wake(tab).loadUrl(url)
+            tab.url = addressFor(tab, url)
+            wake(tab).loadUrl(tab.url)
         } else {
+            tab.popup = true
             tab.url = "about:blank"
             wake(tab)
         }
@@ -935,8 +976,10 @@ class MainActivity : ComponentActivity() {
         // Behind a panel nobody sees it move.
         val animated = before != null && before !== tab && before.web != null && ready && !panel.covers
         if (before !== tab) {
+            leaveFullscreen()
             closeFind()
-            closeNotice()
+            // What was only said stays for its few seconds.
+            if (noticeAbout != null) closeNotice()
             showBars()
             // One that is still on its way must not stay in between.
             for (other in tabs.all) if (other !== tab) putAway(other)
@@ -968,6 +1011,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!tab.private)
         tabs.save()
         pictureSoon(tab)
+        offerTranslation(tab)
         changed()
     }
 
@@ -1013,6 +1057,7 @@ class MainActivity : ComponentActivity() {
     fun discard(tab: Tab) {
         val web = tab.web ?: return
         tab.web = null
+        tab.popup = false
         tab.newPage()
         content.removeView(web)
         web.destroy()
@@ -1042,9 +1087,19 @@ class MainActivity : ComponentActivity() {
 
     val canBePrivate get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) && !data.flag("remote")
 
-    fun pageDied(tab: Tab, web: WebView) {
+    fun pageDied(tab: Tab, web: WebView, crashed: Boolean) {
         if (tab.web !== web) return
         val url = tab.url
+        val now = SystemClock.elapsedRealtime()
+        if (tab === tabs.active) leaveFullscreen()
+        // The phone took the memory for something else. It comes back when it is looked at.
+        if (!crashed && (tab.diedAt == 0L || now - tab.diedAt > 20_000)) {
+            tab.diedAt = now
+            tab.state = Bundle().also { web.saveState(it) }.takeIf { !it.isEmpty }
+            discard(tab)
+            if (tab === tabs.active && front) select(tab)
+            return
+        }
         discard(tab)
         tab.state = null
         tab.url = if (Urls.isOwn(url)) url else Urls.OWN + "failed?url=" + Uri.encode(url)
@@ -1095,13 +1150,22 @@ class MainActivity : ComponentActivity() {
             findBar.visibility == View.VISIBLE -> closeFind()
             tab == null -> finish()
             tab.web?.canGoBack() == true -> tab.web?.goBack()
-            tab.fromApp -> {
-                moveTaskToBack(true)
-                closeTab(tab)
-            }
-            tab.opener != 0 && tabs.all.any { it.id == tab.opener } -> closeTab(tab)
+            leadsBack(tab) -> leaveTab(tab)
             else -> moveTaskToBack(true)
         }
+    }
+
+    /** Before its first page is whoever opened the tab. */
+    private fun leadsBack(tab: Tab) = tab.fromApp || tab.opener != 0 && tabs.all.any { it.id == tab.opener }
+
+    private fun leaveTab(tab: Tab) {
+        if (tab.fromApp) moveTaskToBack(true)
+        closeTab(tab)
+    }
+
+    private fun stop(tab: Tab) {
+        tab.web?.stopLoading()
+        stayed(tab)
     }
 
     // ---- messages below the address
@@ -1115,6 +1179,7 @@ class MainActivity : ComponentActivity() {
         noticeAbout = null
         noticeShown = false
         Motion.vanish(noticeBar, -dp(12).toFloat())
+        handler.post { tabs.active?.let(::offerTranslation) } // it may have waited
     }
 
     /** What was offered about a page goes with it, but not what comes after it. */
@@ -1161,8 +1226,9 @@ class MainActivity : ComponentActivity() {
 
     fun offerTranslation(tab: Tab) {
         val to = data.text("translateTo")
-        if (tab !== tabs.active || !Urls.isWeb(tab.url) || !data.flag("offerTranslation") || tab.translated.isNotEmpty() || tab.problem.isNotEmpty() || noticeShown) return
+        if (tab !== tabs.active || !Urls.isWeb(tab.url) || !data.flag("offerTranslation") || tab.translated.isNotEmpty() || tab.problem.isNotEmpty() || tab.language.isEmpty() || tab.offered || noticeShown) return
         if (tab.language == to || tab.language.startsWith(to) || !translator.knows(tab.language)) return
+        tab.offered = true
         offer("language" to tab.id, "이 페이지를 번역할까요?", listOf("번역" to { translate(tab, tab.language, to) }))
     }
 
@@ -1194,12 +1260,13 @@ class MainActivity : ComponentActivity() {
                 if (logins.isEmpty()) return
                 val first = logins.first().user
                 offer(about, "저장한 비밀번호가 있습니다", if (logins.size == 1) listOf((first.ifEmpty { "채우기" }) to { fill(tab, first) })
-                    else listOf("고르기" to { panel.show("fill") }))
+                    else listOf("고르기" to { if (vault.isOpen) panel.show("fill") else panel.show("passwords", "fill") }))
             }
         }
     }
 
     fun fill(tab: Tab, user: String) {
+        if (!vault.isOpen) return panel.show("passwords", "fill") // it locked itself since
         val password = vault.password(tab.loginOrigin, user) ?: return
         pages.fill(tab, user, password)
         filledAt = SystemClock.elapsedRealtime()
@@ -1267,6 +1334,9 @@ class MainActivity : ComponentActivity() {
         granted = null
     }
 
+    private fun names(wanted: List<String>) =
+        wanted.mapNotNull { mapOf("camera" to "카메라", "microphone" to "마이크", "location" to "위치")[it] }.joinToString("와 ")
+
     /** Asks for the site first, and then Android asks for the app. */
     fun permit(tab: Tab, origin: String, wanted: List<String>, answer: (Boolean) -> Unit) {
         if (origin.isEmpty() || tab !== tabs.active || !Urls.acceptsPasswords(origin)) return answer(false)
@@ -1281,18 +1351,23 @@ class MainActivity : ComponentActivity() {
         val go = {
             val missing = system.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             val location = "location" in wanted && missing.size < 2
+            fun told(given: Boolean) {
+                answer(given)
+                if (!given) notice("이 앱에 ${names(wanted)} 권한이 없습니다", "설정 열기") {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
             if (missing.isEmpty() || location) answer(true)
             else if (granted != null) answer(false)
             else {
-                granted = answer
+                granted = ::told
                 askSystem.launch(missing.toTypedArray())
             }
         }
         val decided = wanted.map { data.permission(origin, it) }
         if (decided.any { it == false }) return answer(false)
         if (decided.all { it == true }) return go()
-        val names = mapOf("camera" to "카메라", "microphone" to "마이크", "location" to "위치")
-        ask("${Urls.host(origin)}", "이 사이트에서 ${wanted.mapNotNull { names[it] }.joinToString("와 ")}를 쓰려고 합니다.", "차단", "허용", {
+        ask("${Urls.host(origin)}", "이 사이트에서 ${names(wanted)}를 쓰려고 합니다.", "차단", "허용", {
             if (!tab.private) wanted.forEach { data.setPermission(origin, it, false) }
             answer(false)
         }) {
@@ -1379,7 +1454,7 @@ class MainActivity : ComponentActivity() {
                 add("copy", "이미지 복사") { downloads.picture(tab, image) { uri, _ -> copyPicture(uri) } }
                 add("share", "이미지 공유") { downloads.picture(tab, image, ::sharePicture) }
             }
-            add("download", "이미지 내려받기") { downloads.start(tab, image, tab.web?.settings?.userAgentString, null, null) }
+            add("download", "이미지 내려받기") { downloads.start(tab, image, tab.web?.settings?.userAgentString, null, Downloads.pictureType(image)) }
         }
         showChoices(name.ifEmpty { Urls.host(link ?: image).ifEmpty { "이미지" } }, link.orEmpty(), image.orEmpty(), choices)
     }
@@ -1500,17 +1575,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private var where: ((Uri) -> Unit)? = null
+    private var nowhere: (() -> Unit)? = null
     private val askWhere = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.data?.takeIf { result.resultCode == RESULT_OK }?.let { where?.invoke(it) }
+        result.data?.data?.takeIf { result.resultCode == RESULT_OK }?.let { where?.invoke(it) } ?: nowhere?.invoke()
         where = null
+        nowhere = null
     }
 
-    fun chooseWhere(name: String, type: String, then: (Uri) -> Unit) {
+    fun chooseWhere(name: String, type: String, refused: () -> Unit = {}, then: (Uri) -> Unit) {
+        nowhere?.invoke()
         where = then
+        nowhere = refused
         askWhere.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, name))
     }
 
     fun chooseFile(then: (Uri) -> Unit) {
+        nowhere?.invoke()
+        nowhere = null
         where = then
         askWhere.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
     }
@@ -1533,8 +1614,8 @@ class MainActivity : ComponentActivity() {
         photo = null
     }
 
-    fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {
-        files?.onReceiveValue(null)
+    fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams, asked: Boolean = false) {
+        if (!asked) files?.onReceiveValue(null)
         files = callback
         val types = params.acceptTypes.filter { it.isNotBlank() }
         val open = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -1544,7 +1625,12 @@ class MainActivity : ComponentActivity() {
         val chooser = Intent.createChooser(open, null)
         val pictures = types.any { it.startsWith("image/") || it in listOf(".jpg", ".jpeg", ".png") }
         // With CAMERA in the manifest Android wants it granted even for the camera app.
-        if (pictures && checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        val may = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (pictures && !may && granted == null && !asked) {
+            granted = { if (files === callback) chooseFiles(callback, params, true) }
+            return askSystem.launch(arrayOf(android.Manifest.permission.CAMERA))
+        }
+        if (pictures && may) {
             val file = File(cacheDir, "camera").apply { deleteRecursively(); mkdirs() }.resolve("${System.currentTimeMillis()}.jpg")
             photo = FileProvider.getUriForFile(this, "$packageName.files", file)
             val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photo)
@@ -1621,6 +1707,7 @@ class MainActivity : ComponentActivity() {
     fun applySetting(key: String) {
         when (key) {
             "theme" -> applyTheme()
+            "searchEngine" -> startChanged()
             "textSize" -> tabs.all.forEach { tab -> tab.web?.let { pages.applySettings(tab, it) } }
             "uiSize" -> resizeBars()
             "addressBottom" -> arrange()

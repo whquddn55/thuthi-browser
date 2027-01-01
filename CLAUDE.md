@@ -157,6 +157,8 @@ scripts/strip-runtime.sh
   - 크기 조절은 글자만이 아니라 전체를 바꾼다. `textZoom`만 쓰면 여백과 그림이 그대로라 어긋난다.
     - 웹 페이지: `inject.js`가 페이지의 `<meta name=viewport>`를 배율에 맞게 다시 말한다. 화면에 맞추는 페이지는 폭 320까지만 커지고 나머지는 `textZoom`이 맡는다(그보다 좁으면 오른쪽이 잘리는 사이트가 많다). "PC 화면"의 폭 980도 여기서 정한다. 우리 페이지에는 `data-own`을 붙인다.
     - 패널: `thbState`가 자기 viewport를 바꾼다. 네이티브 막대: 크기를 `dp()`가 아니라 `bar()`로 적는다. 바뀌면 `buildBars()`가 다시 만든다.
+  - "PC 화면"은 이름만 바꿔서는 안 된다. `m.naver.com` 같은 폰 전용 주소는 PC에도 폰 화면을 준다. 그래서 `addressFor()`가 `m.`을 뺀 주소로 가고,
+    그런 주소가 없거나 다시 `m.`으로 돌려보내면 `goBackFrom()`·`phoneOnly`가 원래 주소로 되돌린다. 그 탭에서 연 탭도 PC 화면이다. 고치면 네 경우(폰 전용, 기억된 301, 되돌려 보냄, 404)를 다 본다.
   - 새 탭·오류 페이지는 `https://thuthi-browser.invalid/`이고 `Pages.kt`가 답한다. 시작 페이지가 앱에 부탁하는 것(`/type` 주소창 열기, `/shortcuts` 바로가기 편집)은
     우리 페이지에서 온 이동만 듣는다(`Urls.isOwn(view.url)`). 바로가기를 바꾸는 일은 패널에서만 한다.
   - `Gestures.kt`: 당겨서 새로 고침(`Pull`)과 주소 표시줄 쓸기(`SwipeBar`). 당기기는 페이지가 맨 위에서 더 갈 곳이 없을 때(`onOverScrolled`) 시작하고,

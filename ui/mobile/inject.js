@@ -13,12 +13,27 @@
 
   // A file the page made itself: WebView reports neither its name nor its content.
   let name = '';
-  const remember = (a) => { if (a && a.hasAttribute('download')) name = a.getAttribute('download'); };
+  const remember = (a) => {
+    if (!a || !a.hasAttribute('download')) return;
+    name = a.getAttribute('download');
+    const url = a.href;
+    if (!/^(blob|data):/.test(url)) return;
+    if (url.startsWith('blob:')) handing.add(url);
+    tell('called', stringify({ name, url: url.slice(0, 200) }));
+  };
+  // Many pages take the file back right after the click, before the app has it.
+  const handing = new Set();
+  const revoke = URL.revokeObjectURL.bind(URL);
+  const later = window.setTimeout.bind(window);
+  URL.revokeObjectURL = (url) => { if (handing.has(String(url))) later(() => { handing.delete(String(url)); revoke(url); }, 60000); else revoke(url); };
   window.addEventListener('click', (ev) => {
     remember(ev.target instanceof Element ? ev.target.closest('a[download]') : null);
   }, { capture: true, passive: true });
   const click = HTMLElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () { remember(this); return click.call(this); };
+
+  const dispatch = EventTarget.prototype.dispatchEvent;
+  HTMLAnchorElement.prototype.dispatchEvent = function (ev) { if (ev?.type === 'click') remember(this); return dispatch.call(this, ev); };
 
   const fetching = window.fetch.bind(window);
   async function hand(url) {

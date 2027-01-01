@@ -30,6 +30,9 @@
     });
   }
 
+  // A frame that is taken away says nothing more.
+  listen('pagehide', () => { playing.clear(); if (heard) tell('media', String(heard = 0)); });
+
   // ---- Logins
   // Not only there but to be seen: a page must not collect passwords in fields
   // the user does not know of.

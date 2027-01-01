@@ -86,7 +86,7 @@ class Pages(private val app: MainActivity) {
         web.webChromeClient = Chrome(tab)
         web.setDownloadListener { url, agent, disposition, type, _ ->
             app.downloads.start(tab, url, agent, disposition, type)
-            app.stayed(tab)
+            app.stayed(tab, true)
         }
         web.setFindListener { at, count, done -> if (done) app.showFound(tab, at, count) }
         web.setOnLongClickListener { app.showLinkMenu(tab, web) }
@@ -215,6 +215,10 @@ class Pages(private val app: MainActivity) {
                 tab.language = value.take(12)
                 app.offerTranslation(tab)
             }
+            "called" -> {
+                val o = try { JSONObject(value) } catch (_: Exception) { return }
+                tab.file = Tab.Made(from, o.optString("name"), o.optString("url"))
+            }
             "texts" -> app.translator.answer(tab, value) { send(from, "translated", it) }
             "file" -> app.downloads.part(tab, value)
             "file-failed" -> app.notice("파일을 내려받지 못했습니다")
@@ -304,7 +308,16 @@ class Pages(private val app: MainActivity) {
                 }
             }
             val scheme = request.url.scheme?.lowercase() ?: return false
-            if (scheme in INSIDE) return false
+            if (scheme in INSIDE) {
+                if (!request.isForMainFrame || !tab.desktop || Urls.forComputer(url) == null) return false
+                val host = Urls.host(url)
+                // Its page for computers led back here: there is none.
+                if (Urls.host(tab.left) == host) { tab.phoneOnly += host; tab.left = "" }
+                val other = app.addressFor(tab, url)
+                if (other == url) return false
+                view.post { view.loadUrl(other) }
+                return true
+            }
             if (request.isForMainFrame || request.hasGesture()) app.openOutside(tab, url, request.hasGesture())
             return true
         }
@@ -322,13 +335,30 @@ class Pages(private val app: MainActivity) {
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             tab.url = url
+            tab.secure = isSafe(view, url)
             if (!tab.private && !tab.agent && !isReload && tab.problem.isEmpty()) app.data.visit(url, view.title.orEmpty())
             app.changed()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame && Urls.isWeb(request.url.toString())) tab.problem = error.description.toString()
+            if (request.isForMainFrame && Urls.isWeb(request.url.toString()) && !goBackFrom(view)) tab.problem = error.description.toString()
         }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame) goBackFrom(view)
+        }
+
+        /** The address for computers, or for phones, that was made up does not exist. */
+        private fun goBackFrom(view: WebView): Boolean {
+            val to = tab.left.ifEmpty { return false }
+            tab.left = ""
+            tab.phoneOnly += Urls.host(to)
+            view.post { if (tab.web === view) view.loadUrl(to) }
+            return true
+        }
+
+        private fun isSafe(view: WebView, url: String) =
+            url.startsWith("https://") && view.certificate != null && Urls.host(url) !in trusted
 
         override fun onPageFinished(view: WebView, url: String) {
             // Written into the page that stands there already, so that going back
@@ -336,8 +366,10 @@ class Pages(private val app: MainActivity) {
             if (tab.problem.isNotEmpty()) view.evaluateJavascript(
                 "document.open();document.write(${JSONObject.quote(failurePage(url, tab.problem))});document.close()", null)
             tab.progress = 100
+            tab.left = ""
+            view.settings.cacheMode = WebSettings.LOAD_DEFAULT
             tab.title = view.title.orEmpty()
-            tab.secure = url.startsWith("https://") && view.certificate != null && Urls.host(url) !in trusted
+            tab.secure = isSafe(view, url)
             app.pictureSoon(tab)
             app.changed()
         }
@@ -348,7 +380,7 @@ class Pages(private val app: MainActivity) {
             if (Urls.host(view.url) != host && Urls.host(tab.url) != host) return handler.cancel()
             app.ask("이 연결은 안전하지 않습니다",
                 "$host 의 보안 인증서를 믿을 수 없습니다. 다른 사람이 내용을 보거나 바꿀 수 있습니다.",
-                "돌아가기", "위험을 알고 열기", { handler.cancel() }) {
+                "돌아가기", "위험을 알고 열기", { handler.cancel(); app.stayed(tab) }) {
                 trusted += host
                 handler.proceed()
             }
@@ -359,7 +391,7 @@ class Pages(private val app: MainActivity) {
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            app.pageDied(tab, view)
+            app.pageDied(tab, view, detail.didCrash())
             return true
         }
     }

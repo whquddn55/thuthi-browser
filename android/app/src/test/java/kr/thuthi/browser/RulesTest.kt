@@ -193,4 +193,12 @@ class RulesTest {
         refused(sealed(file), "android-x64", true)
         refused(sealed(file.put("sha256", "../x")), "android-arm64", true)
     }
+
+    @Test fun addressesForComputers() {
+        assertEquals("https://naver.com/", Urls.forComputer("https://m.naver.com/"))
+        assertEquals("https://blog.naver.com/a?b=m.c#d", Urls.forComputer("https://m.blog.naver.com/a?b=m.c#d"))
+        assertEquals("https://ko.wikipedia.org/wiki/A", Urls.forComputer("https://ko.m.wikipedia.org/wiki/A"))
+        assertEquals("http://site.test:8080/", Urls.forComputer("http://mobile.site.test:8080/"))
+        for (none in listOf("https://naver.com/", "https://m.com/", "https://www.a.com/m.b.com/", "about:blank", "https://me.naver.com/")) assertNull(none, Urls.forComputer(none))
+    }
 }

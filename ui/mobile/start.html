@@ -70,7 +70,7 @@
     }
     function show(where, sites) {
       for (const { title, url, icon } of sites) add(where, title, url, (tile) => {
-        const color = COLORS[new URL(url).host];
+        const color = COLORS[url.split('/')[2]];
         if (icon) tile.appendChild(new Image()).src = icon;
         else tile.dataset.letter = [...title][0] || '•';  // not part of the text of the link
         if (color && !icon) { tile.style.background = color; tile.style.color = '#fff'; tile.style.borderColor = 'transparent'; }

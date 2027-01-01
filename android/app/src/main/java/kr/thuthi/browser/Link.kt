@@ -525,7 +525,10 @@ class Link(private val app: MainActivity) {
         }
         val items = SharedFavorites.fromWire(message.getJSONArray("items"))
         agreed = hash(items)
-        if (agreed != now) app.data.replaceFavorites(SharedFavorites.adopt(items, app.data.favorites))
+        if (agreed != now) {
+            app.data.replaceFavorites(SharedFavorites.adopt(items, app.data.favorites))
+            app.startChanged()
+        }
         told = hash(mine())
     }
 

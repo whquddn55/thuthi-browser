@@ -60,27 +60,35 @@ class Downloads(private val app: MainActivity) {
 
     fun start(tab: Tab, url: String, agent: String?, disposition: String?, type: String?) {
         when {
-            url.startsWith("blob:") -> tab.frames.toList().forEach { app.pages.send(it, "download", url, blobOrigin(url)) }
-            url.startsWith("data:") -> data(url)
+            url.startsWith("blob:") -> {
+                // Any frame of that origin could read it, but one is enough.
+                val from = tab.file?.takeIf { it.url == url }?.from ?: tab.main?.takeIf { blobOrigin(url) == Urls.origin(tab.web?.url) }
+                (if (from != null) listOf(from) else tab.frames.toList()).forEach { app.pages.send(it, "download", url, blobOrigin(url)) }
+            }
+            url.startsWith("data:") -> data(url, tab.file?.takeIf { url.startsWith(it.url) }?.name.orEmpty())
             Urls.isWeb(url) -> {
                 val name = fileName(url, disposition, type)
                 val cookie = app.pages.cookies(tab).getCookie(url).orEmpty()
                 val referrer = Urls.origin(tab.url)
                 if (app.data.flag("askDownload")) {
-                    app.chooseWhere(name, plain(type)) { fetch(url, agent.orEmpty(), cookie, referrer, name, plain(type), it) }
+                    app.chooseWhere(name, kind(type, name)) { fetch(url, agent.orEmpty(), cookie, referrer, name, kind(type, name), it) }
                 } else {
-                    enqueue(url, agent.orEmpty(), cookie, referrer, name, plain(type))
+                    enqueue(url, agent.orEmpty(), cookie, referrer, name, kind(type, name))
                 }
             }
         }
     }
 
     private fun blobOrigin(url: String) = Urls.origin(url.removePrefix("blob:"))
-    private fun plain(type: String?) = type.orEmpty().substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+    private fun plain(type: String?) = type.orEmpty().substringBefore(';').trim().ifEmpty { ANY }
+
+    /** Many servers do not say what a file is, but its name does. */
+    private fun kind(type: String?, name: String) = plain(type).takeIf { it != ANY && it != "binary/octet-stream" && it != "application/force-download" }
+        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: ANY
 
     private fun enqueue(url: String, agent: String, cookie: String, referrer: String, name: String, type: String) {
         val request = try {
-            DownloadManager.Request(Uri.parse(url)).setTitle(name).setMimeType(type)
+            DownloadManager.Request(Uri.parse(url)).setTitle(name).apply { if (type != ANY) setMimeType(type) }
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
                 .addRequestHeader("User-Agent", agent)
@@ -218,13 +226,13 @@ class Downloads(private val app: MainActivity) {
             plain(head.removePrefix("data:").substringBefore(";base64"))
     }
 
-    private fun data(url: String) {
+    private fun data(url: String, name: String) {
         val (bytes, type) = try {
             decode(url)
         } catch (_: Exception) {
             return app.notice("파일을 내려받지 못했습니다")
         }
-        val out = made("", type) ?: return
+        val out = made(name, type) ?: return
         out.second.use { it.write(bytes) }
         finish(out.first)
     }
@@ -266,8 +274,27 @@ class Downloads(private val app: MainActivity) {
     }
 
     private fun finish(item: Item) {
-        app.contentResolver.update(Uri.parse(item.uri), ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-        ended(item, "done")
+        val from = Uri.parse(item.uri)
+        if (!app.data.flag("askDownload")) {
+            app.contentResolver.update(from, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            return ended(item, "done")
+        }
+        app.chooseWhere(item.name, item.type, {
+            app.contentResolver.delete(from, null, null)
+            ended(item, "cancelled")
+        }) { to ->
+            worker.execute {
+                val fine = try {
+                    app.contentResolver.openInputStream(from)!!.use { input -> app.contentResolver.openOutputStream(to, "w")!!.use { input.copyTo(it) } }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                app.contentResolver.delete(from, null, null)
+                item.uri = to.toString()
+                app.runOnUiThread { ended(item, if (fine) "done" else "failed") }
+            }
+        }
     }
 
     // ---- the list
@@ -304,8 +331,10 @@ class Downloads(private val app: MainActivity) {
         val item = items.find { it.id == id } ?: return
         val uri = if (item.system >= 0) manager.getUriForDownloadedFile(item.system) else Uri.parse(item.uri)
         if (uri == null) return app.notice("파일이 없습니다")
+        val type = kind(item.type, item.name).takeIf { it != ANY }
+            ?: (if (item.system >= 0) manager.getMimeTypeForDownloadedFile(item.system) else null) ?: ANY
         try {
-            app.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, item.type)
+            app.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (_: Exception) {
             app.notice("이 파일을 열 수 있는 앱이 없습니다")
@@ -328,7 +357,13 @@ class Downloads(private val app: MainActivity) {
 
     companion object {
         private const val PRIVATE = "private-"
+        private const val ANY = "application/octet-stream"
         private const val MOST_PICTURE = 30 shl 20
+
+        /** A picture whose address does not say what it is: viewers look for themselves, but want the name of one. */
+        fun pictureType(url: String): String? =
+            if (MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(url).lowercase())?.startsWith("image/") == true) null
+            else "image/jpeg"
 
         fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim('.', ' ').take(120)
 

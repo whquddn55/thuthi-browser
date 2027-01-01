@@ -6,6 +6,8 @@ const call = (op, args = {}) => JSON.parse(thbApp.call(op, JSON.stringify(args))
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const COLORS = { blue: '#8ab4f8', red: '#f28b82', yellow: '#fdd663', green: '#81c995', pink: '#ff8bcb', purple: '#c58af9', cyan: '#78d9ec', orange: '#fcad70', grey: '#9aa0a6' };
 const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어', de: '독일어', it: '이탈리아어', pt: '포르투갈어', ru: '러시아어', vi: '베트남어', th: '태국어', id: '인도네시아어' };
+// Pages come in more than these.
+const SOURCES = { ...LANGUAGES, tr: '튀르키예어', pl: '폴란드어', nl: '네덜란드어', uk: '우크라이나어', ar: '아랍어', hi: '힌디어', sv: '스웨덴어', cs: '체코어', da: '덴마크어', fi: '핀란드어', no: '노르웨이어', el: '그리스어', he: '히브리어', hu: '헝가리어', ro: '루마니아어', ms: '말레이어', fa: '페르시아어', bn: '벵골어', tl: '타갈로그어' };
 const PATHS = {
   back: 'M11 4L6 9l5 5', close: 'M4 4l10 10M14 4L4 14', plus: 'M9 3.5v11M3.5 9h11', minus: 'M3.5 9h11', more: 'M9 4v.1M9 9v.1M9 14v.1',
   star: 'M9 2.8l1.9 3.9 4.3.6-3.1 3 .7 4.2L9 12.6l-3.8 2 .7-4.2-3.1-3 4.3-.6z', history: 'M9 2.7a6.3 6.3 0 1 0 0 12.6a6.3 6.3 0 1 0 0-12.6M9 5.2V9l2.5 1.6',
@@ -316,11 +318,11 @@ const VIEWS = {
 
   translate() {
     const p = S.page;
-    const known = (code) => LANGUAGES[code] ? code : code.startsWith('zh') ? 'zh' : 'en';
+    const known = (code) => SOURCES[code] ? code : SOURCES[code.slice(0, 2)] ? code.slice(0, 2) : 'en';
     const from = known(p.language || 'en');
     const to = S.settings.translateTo === from ? (from === 'ko' ? 'en' : 'ko') : S.settings.translateTo;
-    const select = (id, name, value) => `<label class="field">${name}<select class="input" id="${id}">${Object.entries(LANGUAGES).map(([c, n]) => `<option value="${c}" ${c === value ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
-    return { sheet: true, title: '페이지 번역', html: `${select('from', '원문', from)}${select('to', '번역', to)}
+    const select = (id, name, value, all) => `<label class="field">${name}<select class="input" id="${id}">${Object.entries(all).map(([c, n]) => `<option value="${c}" ${c === value ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    return { sheet: true, title: '페이지 번역', html: `${select('from', '원문', from, SOURCES)}${select('to', '번역', to, LANGUAGES)}
       <div class="note">번역은 이 폰 안에서 하고 내용을 밖으로 보내지 않습니다. 언어마다 처음 한 번은 약 30MB를 내려받습니다.</div>
       <div class="actions">${p.translated ? '<button class="btn" data-op="original">원문 보기</button>' : ''}<button class="btn primary" data-op="translate">번역</button></div>` };
   },
@@ -472,12 +474,29 @@ const VIEWS = {
 let touched = false;
 let picking = false;
 let drawLater = false;
-document.addEventListener('pointerdown', (ev) => { touched = true; picking = !!ev.target.closest('label, select')?.parentElement.querySelector('select'); }, true);
-for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => setTimeout(() => {
-  touched = false;
-  if (end === 'pointercancel') picking = false;
-  if (drawLater) { drawLater = false; if (suggestions) drawSuggestions(); else render(); }
-}, 60), true);
+let moved = 0;  // when something was scrolled last
+let waits = 0;
+const lift = () => {
+  clearTimeout(waits);
+  // After the click that |press| makes, or that would find its button gone.
+  waits = setTimeout(() => {
+    touched = false;
+    if (drawLater) { drawLater = false; if (suggestions) drawSuggestions(); else render(); }
+  }, 110);
+};
+document.addEventListener('pointerdown', (ev) => { clearTimeout(waits); touched = true; picking = !!ev.target.closest('label, select')?.parentElement.querySelector('select'); }, true);
+document.addEventListener('pointerup', lift, true);
+// The finger is scrolling now. New elements below it would stop that, so it is not over
+// before the finger is gone and the list has come to rest.
+document.addEventListener('pointercancel', () => { picking = false; clearTimeout(waits); waits = setTimeout(lift, 10000); }, true);
+for (const end of ['touchend', 'touchcancel']) document.addEventListener(end, lift, true);
+document.addEventListener('scroll', () => { moved = performance.now(); }, true);
+const scrolling = () => performance.now() - moved < 150;
+function afterScroll() {
+  drawLater = true;
+  clearTimeout(waits);
+  waits = setTimeout(() => { if (scrolling()) afterScroll(); else lift(); }, 160);
+}
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const ease = { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' };
@@ -518,6 +537,7 @@ function render(now = false) {
   const v = top_();
   if (!S || !v) return;
   if ((touched || picking) && !now && front().firstChild) { drawLater = true; return; }
+  if (!now && !way && scrolling() && front().firstChild) { afterScroll(); return; }
   const what = VIEWS[v.view](v);
   if (!what) { back(); return; }  // what it was about is gone
   const from = way;
@@ -603,6 +623,7 @@ function say(html, view = '') {
   const el = $('toast');
   settle(el);
   toastFor = view;
+  el.classList.toggle('over', !view);  // an answer is seen above a sheet, an offer does not cover its buttons
   el.innerHTML = html;
   if (el.hidden) { el.hidden = false; move(el, { transform: 'translateY(16px)', opacity: 0 }); }
   clearTimeout(toastTimer);
@@ -611,6 +632,7 @@ function say(html, view = '') {
 // What was closed can come back for as long as this lies at the bottom.
 function closed({ undo }) {
   if (undo) say(`<span>${undo > 1 ? `탭 ${undo}개를 닫았습니다` : '탭을 닫았습니다'}</span><button class="btn quiet" data-op="undoClose">되돌리기</button>`, 'tabs');
+  else if (toastFor === 'tabs') away('toast');
 }
 
 function drawSuggestions() {
@@ -774,8 +796,9 @@ document.addEventListener('click', (ev) => {
 // comes of it. No button here has another meaning for that, so it counts when the finger
 // is lifted. Now and then a click does come, late: not a second one then.
 let press = null;
-let counted = 0;
+let counted = -1000;
 document.addEventListener('pointerdown', (ev) => {
+  counted = -1000;  // a new finger is a new tap
   press = ev.isPrimary ? { el: ev.target.closest('button:not(:disabled), select'), x: ev.clientX, y: ev.clientY, at: ev.timeStamp } : null;
 }, true);
 document.addEventListener('pointerup', (ev) => {

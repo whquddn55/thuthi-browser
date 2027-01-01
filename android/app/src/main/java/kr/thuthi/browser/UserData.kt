@@ -118,7 +118,7 @@ class UserData(context: Context) {
     fun updateFavorite(id: Int, title: String, url: String, parent: Int) {
         val f = favorites.find { it.id == id } ?: return
         if (title.isNotBlank()) f.title = title.trim()
-        if (!f.folder && url.isNotBlank()) Urls.normalize(url).let { if (Urls.isWeb(it)) f.url = it }
+        if (!f.folder && url.isNotBlank()) Urls.normalize(url).let { if (Urls.isWeb(it) && Urls.origin(it).isNotEmpty()) f.url = it }
         // A folder cannot go into itself.
         if (parent != f.parent && parent !in within(id)) f.parent = folderOr0(parent)
         save()
@@ -356,7 +356,7 @@ class UserData(context: Context) {
         }
 
         private const val DEFAULTS = """{"searchEngine":"google","searchSuggestions":true,"theme":"system","restoreTabs":true,
-            "addressBottom":false,"fixToolbar":true,"fixAddress":false,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"uiSize":100,"desktopSites":false,"blockPopups":false,
+            "addressBottom":false,"fixToolbar":true,"fixAddress":false,"toolbar":"back,forward,newTab,tabs,menu","textSize":100,"uiSize":100,"blockPopups":false,
             "askDownload":false,"savePasswords":true,"linkComputer":true,"lockVault":15,"translateTo":"ko",
             "offerTranslation":true,"remote":false,"autoUpdate":true}"""
         private val CHOICES = mapOf(

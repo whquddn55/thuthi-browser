@@ -309,6 +309,7 @@ class Panel(private val app: MainActivity) {
                 val text = read(uri, 64 shl 20)
                 val items = text?.let(Bookmarks::read).orEmpty()
                 app.notice(if (items.isEmpty()) "즐겨찾기가 들어 있는 파일이 아닙니다" else "즐겨찾기 ${data.importFavorites(items)}개를 가져왔습니다")
+                app.startChanged()
                 refresh()
             }
             "exportFavorites" -> app.chooseWhere("favorites.html", "text/html") { write(it, Bookmarks.write(data.favorites)) }
@@ -335,7 +336,9 @@ class Panel(private val app: MainActivity) {
             "forget" -> data.forget(a.getString("url"), a.getLong("time"))
             "clearData" -> {
                 val what = a.getJSONArray("what")
-                app.clearData((0 until what.length()).map { what.getString(it) }.toSet(), a.optLong("since"))
+                val since = a.optLong("since")
+                close() // or what it says goes away with the panel
+                app.clearData((0 until what.length()).map { what.getString(it) }.toSet(), since)
             }
 
             "downloads" -> return JSONObject().put("running", app.downloads.refresh()).put("items", app.downloads.json())
@@ -393,6 +396,7 @@ class Panel(private val app: MainActivity) {
 
             else -> return vault(op, a, tab)
         }
+        if (op in FAVORITES) app.startChanged()
         app.changed()
         return null
     }
@@ -504,6 +508,7 @@ class Panel(private val app: MainActivity) {
     }
 
     private companion object {
+        val FAVORITES = setOf("updateFavorite", "removeFavorite", "moveFavorite")
         const val LEAVING = 170L // as long as it takes in panel.html
     }
 }

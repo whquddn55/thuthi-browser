@@ -15,6 +15,8 @@ class Tab(val id: Int, val private: Boolean) {
     var thumbnail = "" // data: URL
     var group = 0
     var opener = 0 // the tab to return to
+    var popup = false // of a page that may still talk to it
+    var diedAt = 0L
     var fromApp = false // opened by another app: back leads there
     var used = 0L
 
@@ -29,6 +31,9 @@ class Tab(val id: Int, val private: Boolean) {
     var problem = "" // why the page could not be loaded
     var muted = false
     var desktop = false
+    var left = "" // the address to return to if the other one, for computers or for phones, is none
+    var phoneHost = "" // where the page for phones was
+    val phoneOnly = mutableSetOf<String>() // hosts that have no page for computers
     var secure = false
 
     // What page.js tells, for the page that is there now.
@@ -36,6 +41,9 @@ class Tab(val id: Int, val private: Boolean) {
     var main: JavaScriptReplyProxy? = null
     val audible = HashMap<JavaScriptReplyProxy, Int>()
     var language = ""
+    var offered = false // to translate it
+    class Made(val from: JavaScriptReplyProxy, val name: String, val url: String)
+    var file: Made? = null // the link to a file of its own that was tapped last
     var translated = ""
     var loginFrame: JavaScriptReplyProxy? = null
     var loginOrigin = ""
@@ -51,6 +59,8 @@ class Tab(val id: Int, val private: Boolean) {
         audible.clear()
         main = null
         language = ""
+        offered = false
+        file = null
         translated = ""
         loginFrame = null
         loginOrigin = ""
